@@ -62,16 +62,14 @@ namespace GammonX.Lambda.Handlers
                     var matchId = Guid.Parse(request.QueryStringParameters!["matchId"]);
                     var periodFactory = ItemFactoryCreator.Create<RatingPeriodItem>();
                     var periodSk = string.Format(periodFactory.SKFormat, variant, type, MatchModus.Ranked, matchId);
-                    var periods = Repo is IDynamoDbConsistentReader periodReader
-                        ? await periodReader.GetItemsConsistentlyAsync<RatingPeriodItem>(playerId, periodSk)
-                        : await Repo.GetItemsAsync<RatingPeriodItem>(playerId, periodSk);
+                    var periods = await Repo.GetItemsConsistentlyAsync<RatingPeriodItem>(playerId, periodSk);
                     previousPeriod = periods.SingleOrDefault();
                 }
 
                 var playerRatingFactory = ItemFactoryCreator.Create<PlayerRatingItem>();
                 var sk = string.Format(playerRatingFactory.SKFormat, variant, type);
-                var ratings = calcRatingChange && Repo is IDynamoDbConsistentReader ratingReader
-                    ? await ratingReader.GetItemsConsistentlyAsync<PlayerRatingItem>(playerId, sk)
+                var ratings = calcRatingChange
+                    ? await Repo.GetItemsConsistentlyAsync<PlayerRatingItem>(playerId, sk)
                     : await Repo.GetItemsAsync<PlayerRatingItem>(playerId, sk);
 
                 if (ratings.Count() == 1)
@@ -89,7 +87,7 @@ namespace GammonX.Lambda.Handlers
                     {
                         context.Logger.LogWarning($"Calculating the rating change for Player '{playerId}' was requested but not yet executable.");
                     }
-                    
+
                     return response;
                 }
                 else if (!ratings.Any())
@@ -110,7 +108,7 @@ namespace GammonX.Lambda.Handlers
             {
                 context.Logger.LogError(ex, $"An error occurred while reading player rating. Error '{ex.Message}'.");
                 throw;
-            }            
+            }
         }
     }
 }

@@ -9,6 +9,11 @@ namespace GammonX.DynamoDb.Items
     public interface IItemFactory<T>
 	{
 		/// <summary>
+		/// Gets the logical table where this type is persisted.
+		/// </summary>
+		DynamoDbTableType TableType => DynamoDbTableType.Historical;
+
+		/// <summary>
 		/// Gets the format of the primary key (hash key).
 		/// </summary>
 		string PKFormat { get; }
@@ -59,27 +64,28 @@ namespace GammonX.DynamoDb.Items
 		/// Creates an item factory.
 		/// </summary>
 		/// <typeparam name="T">Type of the related item type.</typeparam>
-		/// <returns>A factory creating <typeparamref name="T2"/>.</returns>
+		/// <returns>A factory creating <typeparamref name="T"/>.</returns>
 		public static IItemFactory<T> Create<T>()
 		{
-			if (typeof(T) == typeof(GameItem))
-				return (IItemFactory<T>)new GameItemFactory();
-			if (typeof(T) == typeof(GameHistoryItem))
-				return (IItemFactory<T>)new GameHistoryItemFactory();
-			if (typeof(T) == typeof(MatchItem))
-				return (IItemFactory<T>)new MatchItemFactory();
-			if (typeof(T) == typeof(MatchHistoryItem))
-				return (IItemFactory<T>)new MatchHistoryItemFactory();
-			if (typeof(T) == typeof(PlayerStatsItem))
-				return (IItemFactory<T>)new PlayerStatsItemFactory();
-            if (typeof(T) == typeof(PlayerRatingItem))
-                return (IItemFactory<T>)new PlayerRatingItemFactory();
-			if (typeof(T) == typeof(PlayerItem))
-				return (IItemFactory<T>) new PlayerItemFactory();
-            if (typeof(T) == typeof(RatingPeriodItem))
-                return (IItemFactory<T>)new RatingPeriodItemFactory();
-
-            throw new InvalidOperationException($"Unknown item type '{typeof(T)}'");
+			object factory = typeof(T) switch
+			{
+				var type when type == typeof(GameItem) => new GameItemFactory(),
+				var type when type == typeof(GameHistoryItem) => new GameHistoryItemFactory(),
+				var type when type == typeof(MatchItem) => new MatchItemFactory(),
+				var type when type == typeof(MatchHistoryItem) => new MatchHistoryItemFactory(),
+				var type when type == typeof(PlayerStatsItem) => new PlayerStatsItemFactory(),
+				var type when type == typeof(PlayerRatingItem) => new PlayerRatingItemFactory(),
+				var type when type == typeof(PlayerItem) => new PlayerItemFactory(),
+				var type when type == typeof(RatingPeriodItem) => new RatingPeriodItemFactory(),
+				var type when type == typeof(MatchLobbyItem) => new MatchLobbyItemFactory(),
+				var type when type == typeof(MatchSessionHeadItem) => new MatchSessionHeadItemFactory(),
+				var type when type == typeof(MatchSessionRevisionItem) => new MatchSessionRevisionItemFactory(),
+				var type when type == typeof(PlayerParticipationItem) => new PlayerParticipationItemFactory(),
+				var type when type == typeof(QueueTicketItem) => new QueueTicketItemFactory(),
+				var type when type == typeof(TurnRegistrationItem) => new TurnRegistrationItemFactory(),
+				_ => throw new InvalidOperationException($"Unknown item type '{typeof(T)}'")
+			};
+			return (IItemFactory<T>)factory;
 		}
 	}
 }

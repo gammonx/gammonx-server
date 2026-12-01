@@ -1,0 +1,54 @@
+using Amazon.DynamoDBv2.Model;
+using GammonX.Models.Helpers;
+using System.Globalization;
+
+namespace GammonX.DynamoDb.Items;
+
+/// <summary>
+/// Maps TurnRegistration records to and from DynamoDB attributes.
+/// </summary>
+public sealed class TurnRegistrationItemFactory() : LiveStateItemFactory<TurnRegistrationItem>("MATCH#{0:N}", "TURN#{0:N}", "TURN#")
+{
+    /// <inheritdoc />
+    public override string GSI1PKFormat => "TURN_DUE";
+
+    /// <inheritdoc />
+    public override string GSI1SKFormat => "{0:D19}#{1:N}#{2:N}";
+
+    /// <inheritdoc />
+    public override string GSI1SKPrefix => string.Empty;
+
+    /// <inheritdoc />
+    protected override void Write(TurnRegistrationItem item, Dictionary<string, AttributeValue> attributes)
+    {
+        attributes[nameof(item.MatchId)] = new(item.MatchId.ToString("D"));
+        attributes[nameof(item.PlayerId)] = new(item.PlayerId.ToString("D"));
+        attributes[nameof(item.Generation)] = new(item.Generation.ToString("D"));
+        attributes[nameof(item.Action)] = new(item.Action);
+        attributes[nameof(item.WarnAt)] = new(DateTimeHelper.FormatUtc(item.WarnAt.UtcDateTime));
+        attributes[nameof(item.ExpiresAt)] = new(DateTimeHelper.FormatUtc(item.ExpiresAt.UtcDateTime));
+        attributes[nameof(item.WarningSent)] = new() { BOOL = item.WarningSent };
+        if (item.GameId is { } gameId)
+        {
+            attributes[nameof(item.GameId)] = new(gameId.ToString("D"));
+        }
+        if (item.TurnNumber is { } turnNumber)
+        {
+            attributes[nameof(item.TurnNumber)] = new() { N = turnNumber.ToString(CultureInfo.InvariantCulture) };
+        }
+    }
+
+    /// <inheritdoc />
+    public override TurnRegistrationItem CreateItem(Dictionary<string, AttributeValue> attributes)
+    {
+        return new(Guid.Parse(attributes[nameof(TurnRegistrationItem.MatchId)].S),
+            Guid.Parse(attributes[nameof(TurnRegistrationItem.PlayerId)].S),
+            Guid.Parse(attributes[nameof(TurnRegistrationItem.Generation)].S),
+            attributes[nameof(TurnRegistrationItem.Action)].S,
+            DateTimeHelper.ParseUtc(attributes[nameof(TurnRegistrationItem.WarnAt)].S),
+            DateTimeHelper.ParseUtc(attributes[nameof(TurnRegistrationItem.ExpiresAt)].S),
+            attributes[nameof(TurnRegistrationItem.WarningSent)].BOOL == true,
+            attributes.TryGetValue(nameof(TurnRegistrationItem.GameId), out var gameId) ? Guid.Parse(gameId.S) : null,
+            attributes.TryGetValue(nameof(TurnRegistrationItem.TurnNumber), out var turnNumber) ? int.Parse(turnNumber.N, CultureInfo.InvariantCulture) : null);
+    }
+}

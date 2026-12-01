@@ -10,9 +10,10 @@ Matchmaking records, live match sessions and turn deadlines must survive a proce
 
 ### 2. Create the independent live-state table
 
-- [ ] Introduce a table setting, proposed as `AWS__DYNAMODB_LIVESTATE_TABLENAME`. Separate client creation from historical-table registration and make initialization repeatable for each schema. Reject identical table names. Keep ratings configuration independent. Select the three live-state repositories as a unit when their implementations pass the checks below.
-- [ ] Define keys for tickets, human reservations, lobbies, session revisions and per-player turn registrations. Define paginated queries for pending tickets by normalized queue and enqueue order, expiring lobbies, and deadlines by next due UTC time. Use direct keys for authoritative reads and conditional writes after discovering candidates. Extend the existing put-only transaction abstraction where updates, deletes and conditions are required.
+- [x] Configure the additional table with `AWS__DYNAMODB_LIVESTATE_TABLENAME`. Either table can be provisioned independently. Configuring both requires distinct names. Ratings use `AWS__DYNAMODB_TABLENAME`. The game server uses its memory providers until the three durable repositories are ready for cutover.
+- [x] Define keys for tickets, human reservations, lobbies, session revisions and per-player turn registrations. The sparse `GSI1` groups pending tickets by normalized queue, expiring lobbies by start deadline and turn registrations by next due time. Each query returns a page and a continuation key. Strong primary-key reads and conditional transactions verify candidates.
 - **Completion check.** Exercise neither table, either table alone and both together. Run initialization twice and concurrently. Verify records land in the intended table and the live-state schema supports each lookup.
+- **Provisioning.** Normal Lambda startup checks each configured table, creates missing tables, validates their schemas and waits for their indexes before accepting invocations. A shared repository routes reads and writes using the item factory and the configured table names.
 
 ### 3. Persist queue, participation and lobby transitions
 

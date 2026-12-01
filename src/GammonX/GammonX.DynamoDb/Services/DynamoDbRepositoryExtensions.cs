@@ -49,9 +49,9 @@ namespace GammonX.DynamoDb.Services
         /// <param name="timeProvider">Clock used for inactivity and update timestamps; defaults to the system clock.</param>
         /// <returns>The winner and loser rating/period pairs, ready for an atomic commit.</returns>
         public static async Task<(PlayerRatingResult Winner, PlayerRatingResult Loser)>CalculateMatchRatingsAsync(
-            this IDynamoDbRepository repo, 
-            MatchItem wonMatch, 
-            MatchItem lostMatch, 
+            this IDynamoDbRepository repo,
+            MatchItem wonMatch,
+            MatchItem lostMatch,
             TimeProvider? timeProvider = null)
         {
             if (wonMatch.Modus != MatchModus.Ranked || lostMatch.Modus != MatchModus.Ranked)
@@ -85,7 +85,7 @@ namespace GammonX.DynamoDb.Services
             string sk,
             MatchItem match)
         {
-            var rating = (await GetRatingItemsAsync<PlayerRatingItem>(repo, playerId, sk)).SingleOrDefault()
+            var rating = (await repo.GetItemsConsistentlyAsync<PlayerRatingItem>(playerId, sk)).SingleOrDefault()
                 ?? PlayerRatingItemFactory.CreateInitial(playerId, match.Variant, match.Type);
 
             return CopyRating(rating);
@@ -180,11 +180,6 @@ namespace GammonX.DynamoDb.Services
         {
             if (recursive)
             {
-                if (repo is not IDynamoDbBatchWriter batchWriter)
-                {
-                    throw new InvalidOperationException("Recursive player deletion requires batch-write support.");
-                }
-
                 var playerRatings = await repo.GetItemsAsync<PlayerRatingItem>(playerId);
                 var playerStats = await repo.GetItemsAsync<PlayerStatsItem>(playerId);
                 var ratingPeriods = await repo.GetItemsAsync<RatingPeriodItem>(playerId);
@@ -193,22 +188,15 @@ namespace GammonX.DynamoDb.Services
                 var ratingPeriodKeys = ratingPeriods.Select(item => (PkId: item.PlayerId, Sk: item.SK)).ToList();
 
                 await Task.WhenAll(
-                    batchWriter.BatchDeleteAsync<PlayerRatingItem>(playerRatingKeys),
-                    batchWriter.BatchDeleteAsync<PlayerStatsItem>(playerStatsKeys),
-                    batchWriter.BatchDeleteAsync<RatingPeriodItem>(ratingPeriodKeys));
+                    repo.BatchDeleteAsync<PlayerRatingItem>(playerRatingKeys),
+                    repo.BatchDeleteAsync<PlayerStatsItem>(playerStatsKeys),
+                    repo.BatchDeleteAsync<RatingPeriodItem>(ratingPeriodKeys));
             }
 
             var playerItemFactory = ItemFactoryCreator.Create<PlayerItem>();
             var deleted = await repo.DeleteAsync<PlayerItem>(playerId, playerItemFactory.SKPrefix);
             if (!deleted)
                 throw new InvalidOperationException($"Failed to delete player '{playerId}'.");
-        }
-
-        private static Task<IEnumerable<T>> GetRatingItemsAsync<T>(IDynamoDbRepository repo, Guid playerId, string sk)
-        {
-            return repo is IDynamoDbConsistentReader consistentReader
-                ? consistentReader.GetItemsConsistentlyAsync<T>(playerId, sk)
-                : repo.GetItemsAsync<T>(playerId, sk);
         }
     }
 }

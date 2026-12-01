@@ -1,0 +1,89 @@
+using System.Globalization;
+
+namespace GammonX.DynamoDb.Items;
+
+/// <summary>
+/// A player's scheduled warning and expiry for an outstanding obligation.
+/// </summary>
+/// <param name="MatchId">Identifier of the associated match.</param>
+/// <param name="PlayerId">Identifier of the player holding the reservation or obligation.</param>
+/// <param name="Generation">Identifier distinguishing this registration from replacements.</param>
+/// <param name="Action">Outstanding action tracked by this registration.</param>
+/// <param name="WarnAt">Instant when the player warning becomes due.</param>
+/// <param name="ExpiresAt">Instant when the registration or lobby expires.</param>
+/// <param name="WarningSent">Whether the warning has been delivered.</param>
+/// <param name="GameId">Game associated with the obligation, when applicable.</param>
+/// <param name="TurnNumber">Turn associated with the obligation, when applicable.</param>
+public sealed record TurnRegistrationItem(
+    Guid MatchId,
+    Guid PlayerId,
+    Guid Generation,
+    string Action,
+    DateTimeOffset WarnAt,
+    DateTimeOffset ExpiresAt,
+    bool WarningSent,
+    Guid? GameId,
+    int? TurnNumber) : LiveStateItem
+{
+    private static readonly IItemFactory<TurnRegistrationItem> Factory = ItemFactoryCreator.Create<TurnRegistrationItem>();
+
+    /// <summary>
+    /// Identifier of the associated match.
+    /// </summary>
+    public Guid MatchId { get; init; } = MatchId;
+
+    /// <summary>
+    /// Identifier of the player holding the reservation or obligation.
+    /// </summary>
+    public Guid PlayerId { get; init; } = PlayerId;
+
+    /// <summary>
+    /// Identifier distinguishing this registration from replacements.
+    /// </summary>
+    public Guid Generation { get; init; } = Generation;
+
+    /// <summary>
+    /// Outstanding action tracked by this registration.
+    /// </summary>
+    public string Action { get; init; } = Action;
+
+    /// <summary>
+    /// Instant when the player warning becomes due.
+    /// </summary>
+    public DateTimeOffset WarnAt { get; init; } = WarnAt;
+
+    /// <summary>
+    /// Instant when the registration or lobby expires.
+    /// </summary>
+    public DateTimeOffset ExpiresAt { get; init; } = ExpiresAt;
+
+    /// <summary>
+    /// Whether the warning has been delivered.
+    /// </summary>
+    public bool WarningSent { get; init; } = WarningSent;
+
+    /// <summary>
+    /// Game associated with the obligation, when applicable.
+    /// </summary>
+    public Guid? GameId { get; init; } = GameId;
+
+    /// <summary>
+    /// Turn associated with the obligation, when applicable.
+    /// </summary>
+    public int? TurnNumber { get; init; } = TurnNumber;
+
+    /// <inheritdoc />
+    public override string ItemType => ItemTypes.TurnRegistrationItemType;
+
+    /// <inheritdoc />
+    public override string PK => string.Format(CultureInfo.InvariantCulture, Factory.PKFormat, MatchId);
+
+    /// <inheritdoc />
+    public override string SK => string.Format(CultureInfo.InvariantCulture, Factory.SKFormat, PlayerId);
+
+    /// <inheritdoc />
+    public override string GSI1PK => Factory.GSI1PKFormat;
+
+    /// <inheritdoc />
+    public override string GSI1SK => string.Format(CultureInfo.InvariantCulture, Factory.GSI1SKFormat, (WarningSent ? ExpiresAt : WarnAt).UtcTicks, MatchId, PlayerId);
+}

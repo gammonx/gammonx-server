@@ -121,6 +121,7 @@ services:
       - AWS__AWS_ACCESS_KEY_ID=local
       - AWS__AWS_SECRET_ACCESS_KEY=local
       - AWS__DYNAMODB_TABLENAME=GammonX
+      - AWS__DYNAMODB_LIVESTATE_TABLENAME=GammonX-LiveState
       - AWS__REGION=
     depends_on:
       - dynamodb-local
@@ -147,6 +148,7 @@ services:
       - AWS__AWS_ACCESS_KEY_ID=local
       - AWS__AWS_SECRET_ACCESS_KEY=local
       - AWS__DYNAMODB_TABLENAME=GammonX
+      - AWS__DYNAMODB_LIVESTATE_TABLENAME=GammonX-LiveState
       - AWS__REGION=
     depends_on:
       - dynamodb-local
@@ -173,6 +175,7 @@ services:
       - AWS__AWS_ACCESS_KEY_ID=local
       - AWS__AWS_SECRET_ACCESS_KEY=local
       - AWS__DYNAMODB_TABLENAME=GammonX
+      - AWS__DYNAMODB_LIVESTATE_TABLENAME=GammonX-LiveState
       - AWS__REGION=
     depends_on:
       - dynamodb-local
@@ -199,6 +202,7 @@ services:
       - AWS__AWS_ACCESS_KEY_ID=local
       - AWS__AWS_SECRET_ACCESS_KEY=local
       - AWS__DYNAMODB_TABLENAME=GammonX
+      - AWS__DYNAMODB_LIVESTATE_TABLENAME=GammonX-LiveState
       - AWS__REGION=
     depends_on:
       - dynamodb-local
@@ -225,6 +229,7 @@ services:
       - AWS__AWS_ACCESS_KEY_ID=local
       - AWS__AWS_SECRET_ACCESS_KEY=local
       - AWS__DYNAMODB_TABLENAME=GammonX
+      - AWS__DYNAMODB_LIVESTATE_TABLENAME=GammonX-LiveState
       - AWS__REGION=
     depends_on:
       - dynamodb-local
@@ -251,6 +256,7 @@ services:
       - AWS__AWS_ACCESS_KEY_ID=local
       - AWS__AWS_SECRET_ACCESS_KEY=local
       - AWS__DYNAMODB_TABLENAME=GammonX
+      - AWS__DYNAMODB_LIVESTATE_TABLENAME=GammonX-LiveState
       - AWS__REGION=
     depends_on:
       - dynamodb-local
@@ -269,6 +275,7 @@ services:
       - AWS__AWS_ACCESS_KEY_ID=local
       - AWS__AWS_SECRET_ACCESS_KEY=local
       - AWS__DYNAMODB_TABLENAME=GammonX
+      - AWS__DYNAMODB_LIVESTATE_TABLENAME=GammonX-LiveState
       - AWS__REGION=
     ports:
       - "4566:4566"

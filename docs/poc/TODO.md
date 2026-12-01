@@ -2,11 +2,6 @@
 - see changelog 
 
 ## Active
-- ?
-
-## TODO
-- invite friend by link
-- leaderboard lambda?
 - make game service stateless
     - or sticky sessions for clients?
     - web socket/SignalR back plan > synchronizes hub contexts between ecs instances via pub/sub
@@ -18,6 +13,15 @@
         - load balancer routes based on hint
         - direct task routing ECS Service Discovery (AWS Cloud Map)
     - dynamodb as cache persistence?
+
+### remaining
+- update docs
+- update local aws stack
+- update local image
+
+## TODO
+- invite friend by link
+- leaderboard lambda?
 - async game/match/rating stat processing by client
     - prepare api gateway
     - client side workflow

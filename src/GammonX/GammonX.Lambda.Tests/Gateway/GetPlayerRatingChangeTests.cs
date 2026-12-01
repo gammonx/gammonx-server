@@ -24,10 +24,9 @@ namespace GammonX.Lambda.Tests.Gateway
             var playerId = Guid.NewGuid();
             var matchId = Guid.NewGuid();
             var repo = new Mock<IDynamoDbRepository>(MockBehavior.Strict);
-            var reader = repo.As<IDynamoDbConsistentReader>();
-            reader.Setup(r => r.GetItemsConsistentlyAsync<RatingPeriodItem>(playerId, $"MATCH#Backgammon#FivePointGame#Ranked#{matchId}"))
+            repo.Setup(r => r.GetItemsConsistentlyAsync<RatingPeriodItem>(playerId, $"MATCH#Backgammon#FivePointGame#Ranked#{matchId}"))
                 .ReturnsAsync(committed ? new[] { new RatingPeriodItem { PlayerRating = 1200 } } : Array.Empty<RatingPeriodItem>());
-            reader.Setup(r => r.GetItemsConsistentlyAsync<PlayerRatingItem>(playerId, "RATING#Backgammon#FivePointGame"))
+            repo.Setup(r => r.GetItemsConsistentlyAsync<PlayerRatingItem>(playerId, "RATING#Backgammon#FivePointGame"))
                 .ReturnsAsync(new[] { new PlayerRatingItem { Rating = currentRating } });
 
             var request = new APIGatewayProxyRequest
@@ -47,7 +46,7 @@ namespace GammonX.Lambda.Tests.Gateway
             Assert.Equal(currentRating, response.Rating);
             Assert.Equal(committed ? (double?)1200 : null, response.PreviousRating);
             Assert.Equal(expectedGain, response.RatingChange);
-            reader.VerifyAll();
+            repo.VerifyAll();
         }
     }
 }

@@ -11,6 +11,8 @@ namespace GammonX.DynamoDb.Repository
     /// </summary>
     public sealed class DynamoDbPutOperation
     {
+        internal DynamoDbTableType TableType { get; }
+
         /// <summary>
         /// Gets the item to be put in the DynamoDB transaction.
         /// </summary>
@@ -32,11 +34,13 @@ namespace GammonX.DynamoDb.Repository
         internal IReadOnlyDictionary<string, AttributeValue> ExpressionAttributeValues { get; }
 
         private DynamoDbPutOperation(
+            DynamoDbTableType tableType,
             Dictionary<string, AttributeValue> item,
             string? conditionExpression,
             IReadOnlyDictionary<string, string>? expressionAttributeNames,
             IReadOnlyDictionary<string, AttributeValue>? expressionAttributeValues)
         {
+            TableType = tableType;
             Item = item;
             ConditionExpression = conditionExpression;
             ExpressionAttributeNames = expressionAttributeNames ?? new Dictionary<string, string>();
@@ -63,6 +67,7 @@ namespace GammonX.DynamoDb.Repository
             var factory = ItemFactoryCreator.Create<T>();
 
             return new DynamoDbPutOperation(
+                factory.TableType,
                 factory.CreateItem(item),
                 conditionExpression,
                 expressionAttributeNames,

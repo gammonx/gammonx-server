@@ -5,7 +5,6 @@ using DotNetEnv;
 using GammonX.DynamoDb;
 using GammonX.DynamoDb.Extensions;
 
-using GammonX.DynamoDb.Repository;
 using GammonX.DynamoDb.Services;
 
 using GammonX.Lambda.Handlers;
@@ -36,7 +35,9 @@ namespace GammonX.Lambda
 		public static IServiceProvider Configure()
 		{
 			if (_provider != null)
+			{
 				return _provider;
+			}
 
 			var services = new ServiceCollection();
 
@@ -64,11 +65,9 @@ namespace GammonX.Lambda
 			var configuration = new ConfigurationBuilder()
 				.AddEnvironmentVariables()
 				.Build();
-			services.Configure<DynamoDbOptions>(configuration.GetSection("AWS"));
 			// -------------------------------------------------------------------------------
 			// SERVICES SETUP
 			// -------------------------------------------------------------------------------
-			services.AddSingleton<IDynamoDbRepository, DynamoDbRepository>();
 			services.AddKeyedTransient<ISqsLambdaHandler, MatchCompletedHandler>(LambdaFunctions.MatchCompletedFunc);
 			services.AddKeyedTransient<ISqsLambdaHandler, GameCompletedHandler>(LambdaFunctions.GameCompletedFunc);
 			services.AddKeyedTransient<ISqsLambdaHandler, PlayerRatingUpdatedHandler>(LambdaFunctions.PlayerRatingUpdatedFunc);

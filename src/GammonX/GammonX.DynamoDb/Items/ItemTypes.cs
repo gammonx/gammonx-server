@@ -2,6 +2,8 @@
 {
 	internal static class ItemTypes
 	{
+		#region Historical Items
+
 		public const string PlayerItemType = "Player";
 
 		public const string PlayerRatingItemType = "PlayerRating";
@@ -17,5 +19,23 @@
 		public const string GameItemType = "Game";
 
 		public const string GameHistoryItemType = "GameHistory";
+
+		#endregion Historical Items
+
+		#region Live State Items
+
+		public const string MatchLobbyItemType = "MatchLobby";
+
+		public const string MatchSessionHeadItemType = "MatchSessionHead";
+
+		public const string MatchSessionRevisionItemType = "MatchSessionRevision";
+
+		public const string PlayerParticipationItemType = "PlayerParticipation";
+
+		public const string QueueTicketItemType = "QueueTicket";
+
+		public const string TurnRegistrationItemType = "TurnRegistration";
+
+		#endregion Live State Items
 	}
 }

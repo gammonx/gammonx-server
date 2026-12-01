@@ -12,6 +12,9 @@ namespace GammonX.Server.Services
 	{
 		// TODO: extract the different queue dictionaries into dynamo db to make game server stateless
 		
+        /// <summary>
+        /// Gets the matchmaking mode of this matchmaking service.
+        /// </summary>
 		public abstract MatchModus Modus { get; }
 
 		protected readonly IPlayerConnectionRepository _playerConnectionRepository;
@@ -30,6 +33,7 @@ namespace GammonX.Server.Services
 		/// Serializes lobby publication, queue cancellation and expiry for this mode.
 		/// </summary>
 		protected MatchParticipation Participation { get; }
+
         private Lock _lobbyGate => Participation.Gate;
 
         private int _lobbyCount;

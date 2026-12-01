@@ -170,29 +170,28 @@ namespace GammonX.DynamoDb.Tests.Items
         {
             var playerId = Guid.NewGuid();
             var initial = PlayerRatingItemFactory.CreateInitial(playerId, MatchVariant.Backgammon, MatchType.FivePointGame);
-            
+
             await _repo.SaveAsync(initial);
-            
-            var transactionWriter = Assert.IsAssignableFrom<IDynamoDbTransactionWriter>(_repo);
-            
+
+
             // We expect the first update to succeed
             var firstUpdate = PlayerRatingItemFactory.CreateInitial(playerId, MatchVariant.Backgammon, MatchType.FivePointGame);
             firstUpdate.Rating = 1250;
             firstUpdate.Revision = 1;
-            
+
             // We expect the second update to fail
             var staleUpdate = PlayerRatingItemFactory.CreateInitial(playerId, MatchVariant.Backgammon, MatchType.FivePointGame);
             staleUpdate.Rating = 1300;
             staleUpdate.Revision = 1;
 
-            await transactionWriter.TransactPutAsync([DynamoDbPutOperation.CreateVersioned(firstUpdate, 0)]);
-            await Assert.ThrowsAsync<TransactionCanceledException>(() => transactionWriter.TransactPutAsync([DynamoDbPutOperation.CreateVersioned(staleUpdate, 0)]));
+            await _repo.TransactPutAsync([DynamoDbPutOperation.CreateVersioned(firstUpdate, 0)]);
+            await Assert.ThrowsAsync<TransactionCanceledException>(() => _repo.TransactPutAsync([DynamoDbPutOperation.CreateVersioned(staleUpdate, 0)]));
 
             var persisted = Assert.Single(await _repo.GetItemsAsync<PlayerRatingItem>(playerId, initial.SK));
-            
+
             Assert.Equal(1250, persisted.Rating);
             Assert.Equal(1, persisted.Revision);
-            
+
             await _repo.DeleteAsync<PlayerRatingItem>(playerId, initial.SK);
         }
     }

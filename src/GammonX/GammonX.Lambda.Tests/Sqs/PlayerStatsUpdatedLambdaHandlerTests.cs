@@ -261,9 +261,8 @@ namespace GammonX.Lambda.Tests.Sqs
 				.Setup(repo => repo.GetItemsByGSIPKAsync<MatchItem>(playerId, "MATCH#Tavli#SevenPointGame#Normal"))
 				.ReturnsAsync(new[] { existingMatch, persistedNewMatch });
 
-			var transactionWriter = repository.As<IDynamoDbTransactionWriter>();
 
-			transactionWriter
+			repository
 				.Setup(writer => writer.TransactPutAsync(It.IsAny<IEnumerable<DynamoDbPutOperation>>()))
 				.Returns(Task.CompletedTask);
 
@@ -287,7 +286,7 @@ namespace GammonX.Lambda.Tests.Sqs
 				repo => repo.GetItemsByGSIPKAsync<MatchItem>(playerId, "MATCH#Tavli#SevenPointGame#Normal"),
 				Times.Once);
 
-			transactionWriter.Verify(
+			repository.Verify(
 				writer => writer.TransactPutAsync(It.Is<IEnumerable<DynamoDbPutOperation>>(operations => operations.Count() == 1)),
 				Times.Once);
 		}
@@ -328,8 +327,7 @@ namespace GammonX.Lambda.Tests.Sqs
 				.Setup(repo => repo.GetItemsByGSIPKAsync<MatchItem>(playerId, "MATCH#Tavli#SevenPointGame#Normal"))
 				.ReturnsAsync(new[] { persistedMatch });
 
-			var transactionWriter = repository.As<IDynamoDbTransactionWriter>();
-			transactionWriter
+			repository
 				.Setup(writer => writer.TransactPutAsync(It.IsAny<IEnumerable<DynamoDbPutOperation>>()))
 				.Returns(Task.CompletedTask);
 
@@ -356,7 +354,7 @@ namespace GammonX.Lambda.Tests.Sqs
 			Assert.Contains(deferredMessageId, response.BatchItemFailures.Select(failure => failure.ItemIdentifier));
 			Assert.DoesNotContain(validMessageId, response.BatchItemFailures.Select(failure => failure.ItemIdentifier));
 			Assert.DoesNotContain($"Processing message with id '{deferredMessageId}'", logger.Buffer.ToString());
-			transactionWriter.Verify(writer => writer.TransactPutAsync(It.IsAny<IEnumerable<DynamoDbPutOperation>>()), Times.Once);
+			repository.Verify(writer => writer.TransactPutAsync(It.IsAny<IEnumerable<DynamoDbPutOperation>>()), Times.Once);
 		}
 
 		[Fact]
@@ -385,13 +383,11 @@ namespace GammonX.Lambda.Tests.Sqs
 			repository
 				.Setup(repo => repo.GetItemsByGSIPKAsync<MatchItem>(playerId, "MATCH#Tavli#SevenPointGame#Normal"))
 				.ReturnsAsync(Array.Empty<MatchItem>());
-			var consistentReader = repository.As<IDynamoDbConsistentReader>();
-			consistentReader
+			repository
 				.Setup(reader => reader.GetItemsConsistentlyAsync<MatchItem>(matchId, "DETAILS#"))
 				.ReturnsAsync(new[] { sourceMatch });
 
-			var transactionWriter = repository.As<IDynamoDbTransactionWriter>();
-			transactionWriter
+			repository
 				.Setup(writer => writer.TransactPutAsync(It.IsAny<IEnumerable<DynamoDbPutOperation>>()))
 				.Returns(Task.CompletedTask);
 
@@ -400,10 +396,10 @@ namespace GammonX.Lambda.Tests.Sqs
 				new TestLambdaContext { Logger = new TestLambdaLogger() });
 
 			Assert.Empty(response.BatchItemFailures);
-			consistentReader.Verify(
+			repository.Verify(
 				reader => reader.GetItemsConsistentlyAsync<MatchItem>(matchId, "DETAILS#"),
 				Times.Once);
-			transactionWriter.Verify(
+			repository.Verify(
 				writer => writer.TransactPutAsync(It.IsAny<IEnumerable<DynamoDbPutOperation>>()),
 				Times.Once);
 		}
@@ -431,13 +427,11 @@ namespace GammonX.Lambda.Tests.Sqs
 			repository
 				.Setup(repo => repo.GetItemsByGSIPKAsync<MatchItem>(playerId, "MATCH#Tavli#SevenPointGame#Normal"))
 				.ReturnsAsync(Array.Empty<MatchItem>());
-			var consistentReader = repository.As<IDynamoDbConsistentReader>();
-			consistentReader
+			repository
 				.Setup(reader => reader.GetItemsConsistentlyAsync<MatchItem>(record.Id, "DETAILS#"))
 				.ReturnsAsync(Array.Empty<MatchItem>());
 
-			var transactionWriter = repository.As<IDynamoDbTransactionWriter>();
-			transactionWriter
+			repository
 				.Setup(writer => writer.TransactPutAsync(It.IsAny<IEnumerable<DynamoDbPutOperation>>()))
 				.Returns(Task.CompletedTask);
 
@@ -446,10 +440,10 @@ namespace GammonX.Lambda.Tests.Sqs
 				new TestLambdaContext { Logger = new TestLambdaLogger() });
 
 			Assert.Empty(response.BatchItemFailures);
-			consistentReader.Verify(
+			repository.Verify(
 				reader => reader.GetItemsConsistentlyAsync<MatchItem>(record.Id, "DETAILS#"),
 				Times.Once);
-			transactionWriter.Verify(
+			repository.Verify(
 				writer => writer.TransactPutAsync(It.IsAny<IEnumerable<DynamoDbPutOperation>>()),
 				Times.Once);
 		}
@@ -464,7 +458,6 @@ namespace GammonX.Lambda.Tests.Sqs
 				.Setup(repo => repo.GetItemsByGSIPKAsync<MatchItem>(playerId, "MATCH#Tavli#SevenPointGame#Normal"))
 				.ReturnsAsync(Array.Empty<MatchItem>());
 
-			var transactionWriter = repository.As<IDynamoDbTransactionWriter>();
 
 			var handler = new PlayerStatsUpdatedHandler(repository.Object);
 
@@ -473,7 +466,7 @@ namespace GammonX.Lambda.Tests.Sqs
 				@event,
 				new TestLambdaContext { Logger = new TestLambdaLogger() });
 
-			transactionWriter.Verify(writer => writer.TransactPutAsync(It.IsAny<IEnumerable<DynamoDbPutOperation>>()), Times.Never);
+			repository.Verify(writer => writer.TransactPutAsync(It.IsAny<IEnumerable<DynamoDbPutOperation>>()), Times.Never);
 			Assert.Contains(@event.Records[0].MessageId, response.BatchItemFailures.Select(failure => failure.ItemIdentifier));
 		}
 
@@ -492,7 +485,7 @@ namespace GammonX.Lambda.Tests.Sqs
 				.Setup(repo => repo.GetItemsByGSIPKAsync<MatchItem>(playerId, "MATCH#Tavli#SevenPointGame#Normal"))
 				.ReturnsAsync(new[] { sourceMatch });
 			repository
-				.Setup(repo => repo.GetItemsAsync<PlayerStatsItem>(playerId, "STATS#Tavli#SevenPointGame#Normal"))
+				.Setup(repo => repo.GetItemsConsistentlyAsync<PlayerStatsItem>(playerId, "STATS#Tavli#SevenPointGame#Normal"))
 				.ReturnsAsync(new[]
 				{
 					new PlayerStatsItem
@@ -505,8 +498,7 @@ namespace GammonX.Lambda.Tests.Sqs
 					}
 				});
 
-			var transactionWriter = repository.As<IDynamoDbTransactionWriter>();
-			transactionWriter
+			repository
 				.Setup(writer => writer.TransactPutAsync(It.IsAny<IEnumerable<DynamoDbPutOperation>>()))
 				.ThrowsAsync(new TransactionCanceledException("stale stats update"));
 

@@ -1,7 +1,6 @@
 ﻿using DotNetEnv;
 
 using GammonX.DynamoDb.Extensions;
-using GammonX.DynamoDb.Repository;
 
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -37,10 +36,6 @@ namespace GammonX.DynamoDb.Tests.Helper
             var configuration = new ConfigurationBuilder()
                 .AddEnvironmentVariables()
                 .Build();
-            services.Configure<DynamoDbOptions>(configuration.GetSection("AWS"));
-
-            services.AddSingleton<IDynamoDbRepository, DynamoDbRepository>();
-
             var awsConfig = configuration.GetSection("AWS");
             services.AddConditionalDynamoDb(awsConfig);
 

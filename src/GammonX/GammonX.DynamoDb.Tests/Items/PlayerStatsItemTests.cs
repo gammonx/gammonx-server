@@ -120,16 +120,15 @@ namespace GammonX.DynamoDb.Tests.Items
         public async Task OlderSourceCannotOverwriteNewerStats()
         {
             var player = ItemFactory.CreatePlayer();
-            var transactionWriter = Assert.IsAssignableFrom<IDynamoDbTransactionWriter>(_repo);
-            var newerStats = ItemFactory.CreatePlayerStats(player, MatchVariant.Tavli, MatchModus.Normal, MatchType.SevenPointGame);
+                        var newerStats = ItemFactory.CreatePlayerStats(player, MatchVariant.Tavli, MatchModus.Normal, MatchType.SevenPointGame);
             newerStats.SourceMatchEndedAt = DateTime.UtcNow;
             var olderStats = ItemFactory.CreatePlayerStats(player, MatchVariant.Tavli, MatchModus.Normal, MatchType.SevenPointGame);
             olderStats.SourceMatchEndedAt = newerStats.SourceMatchEndedAt.Value.AddMinutes(-1);
             olderStats.MatchesPlayed = 1;
 
-            await transactionWriter.TransactPutAsync([CreateConditionalStatsPut(newerStats)]);
+            await _repo.TransactPutAsync([CreateConditionalStatsPut(newerStats)]);
             await Assert.ThrowsAsync<TransactionCanceledException>(() =>
-                transactionWriter.TransactPutAsync([CreateConditionalStatsPut(olderStats)]));
+                _repo.TransactPutAsync([CreateConditionalStatsPut(olderStats)]));
 
             var persisted = Assert.Single(await _repo.GetItemsAsync<PlayerStatsItem>(player.Id, newerStats.SK));
             Assert.Equal(newerStats.SourceMatchEndedAt, persisted.SourceMatchEndedAt);

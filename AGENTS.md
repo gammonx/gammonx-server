@@ -52,6 +52,7 @@
 - document public facing interfaces, properties and classes. Only consider it for added or changed APIs. Always document the full API definition including parameters and return value. Always apply `<inheritdoc />` if applicable
 - write method always with a `{..}` body
 - format classes in this order private fields, public properties, constructors, public methods, internal methods, private methods
+- property documentation must always start with `Gets` or `Gets or sets` depending on the getter/setter
 - comment non-obvious constraints and reasoning in complex code; avoid restating the implementation.
 - apply the AAA (Arrange, Act, Assert) pattern for unit tests
 - never use local time, always use UTC time. `DateTime.UtcNow` or `DateTimeOffset.UtcNow`

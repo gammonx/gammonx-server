@@ -17,9 +17,11 @@ namespace GammonX.Lambda
 {
 	public class Program
 	{
-		public static async Task Main(string[] _)
+		public static async Task Main()
 		{
 			var services = Startup.Configure();
+
+			await Startup.ConfigureDynamoDbTableAsync(services);
 
 			async Task<object> Router(object input, ILambdaContext context)
 			{
