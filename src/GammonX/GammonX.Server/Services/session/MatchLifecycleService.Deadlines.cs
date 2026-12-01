@@ -7,8 +7,6 @@ using GammonX.Server.Models;
 
 using Serilog;
 
-using MatchSessionLease = GammonX.Server.Services.MatchSessionRepository.MatchSessionLease;
-
 namespace GammonX.Server.Services
 {
     internal sealed partial class MatchLifecycleService
@@ -138,7 +136,7 @@ namespace GammonX.Server.Services
         }
 
         internal async Task<bool> ResolveDisconnectExpiryAsync(
-            MatchSessionLease matchLock, 
+            IMatchSessionLease matchLock,
             Guid playerId, 
             Guid matchId, 
             string connectionId, 
@@ -194,30 +192,30 @@ namespace GammonX.Server.Services
             if (matchToResignClone != null && !matchToResignClone.IsMatchOver())
             {
                 matchToResignClone.ResignMatch(playerId);
-                matchLock.Commit();
-                matchLock.TryRemove();
+                await matchLock.CommitAsync();
+                await matchLock.TryRemoveAsync();
                 await SendMatchState(matchLock, ServerEventTypes.MatchEndedEvent, matchToResignClone);
             }
             else
             {
                 // no match was started, we simply close the connections in this case
                 var emptyResponse = new EventResponseContract<EmptyEventPayload>(ServerEventTypes.ForceDisconnectEvent, new EmptyEventPayload());
-                await SendToGroupAsync(ConstructGroupName(matchId), ServerEventTypes.ForceDisconnectEvent, emptyResponse, _shutdown.Token);
+                await _events.SendToGroupAsync(ConstructGroupName(matchId), ServerEventTypes.ForceDisconnectEvent, emptyResponse, _shutdown.Token);
             }
             return false;
         }
 
-        internal void StartTurnTimer(IMatchSessionModel match, Guid playerId)
+        internal async ValueTask StartTurnTimerAsync(IMatchSessionModel match, Guid playerId)
         {
-            if (RegisterTurnDeadline(match, playerId) is { } deadline)
+            if (await RegisterTurnDeadlineAsync(match, playerId) is { } deadline)
             {
                 _ = RunTurnTimerAsync(deadline);
             }
         }
 
-        internal void StartJoinTimer(MatchLobby lobby, IMatchSessionModel? match, Guid playerId, string connectionId)
+        internal async ValueTask StartJoinTimerAsync(MatchLobby lobby, IMatchSessionModel? match, Guid playerId, string connectionId)
         {
-            if (RegisterJoinDeadline(lobby, match, playerId, connectionId) is { } deadline)
+            if (await RegisterJoinDeadlineAsync(lobby, match, playerId, connectionId) is { } deadline)
             {
                 _ = RunTurnTimerAsync(deadline);
             }
@@ -241,20 +239,20 @@ namespace GammonX.Server.Services
             });
         }
 
-        internal TurnDeadline? RegisterTurnDeadline(IMatchSessionModel match, Guid playerId)
+        internal async ValueTask<TurnDeadline?> RegisterTurnDeadlineAsync(IMatchSessionModel match, Guid playerId)
         {
             var player = GetDeadlinePlayer(match, playerId);
             var obligation = GetTurnObligation(match, player);
             var connectionId = player?.ConnectionId;
             if (obligation != null && connectionId != null && connectionId.Length > 0)
             {
-                return RegisterTurnDeadline(match.Id, playerId, connectionId, obligation.Value, match.Modus);
+                return await RegisterTurnDeadlineAsync(match.Id, playerId, connectionId, obligation.Value, match.Modus);
             }
 
             return null;
         }
 
-        private TurnDeadline RegisterTurnDeadline(
+        private ValueTask<TurnDeadline> RegisterTurnDeadlineAsync(
             Guid matchId,
             Guid playerId,
             string connectionId,
@@ -266,20 +264,15 @@ namespace GammonX.Server.Services
             var limit = GetTurnTimeLimit(modus);
             var warnAt = now + limit.Divide(2);
             var expireAt = now + limit;
-            var token = new CancellationTokenSource();
-
-            var deadline = new TurnDeadline(key, token, obligation, connectionId, warnAt, expireAt);
-            _cancellationTokenService.Store(key, deadline.Token);
-
-            return deadline;
+            return _turnRegistrations.RegisterAsync(key, obligation, connectionId, warnAt, expireAt);
         }
 
-        internal TurnDeadline? RegisterJoinDeadline(MatchLobby lobby, IMatchSessionModel? match, Guid playerId, string connectionId)
+        internal async ValueTask<TurnDeadline?> RegisterJoinDeadlineAsync(MatchLobby lobby, IMatchSessionModel? match, Guid playerId, string connectionId)
         {
             if (OwesJoin(lobby, match, playerId))
             {
                 var obligation = new TurnObligation(TurnDeadlineAction.Join);
-                return RegisterTurnDeadline(lobby.MatchId, playerId, connectionId, obligation, null);
+                return await RegisterTurnDeadlineAsync(lobby.MatchId, playerId, connectionId, obligation, null);
             }
             return null;
         }
@@ -307,7 +300,7 @@ namespace GammonX.Server.Services
                 };
 
                 var response = new EventResponseContract<EventTurnTimerPayload>(ServerEventTypes.TurnTimerEvent, payload);
-                await SendToClientAsync(deadline.ConnectionId, ServerEventTypes.TurnTimerEvent, response, cancellation);
+                await _events.SendToClientAsync(deadline.ConnectionId, ServerEventTypes.TurnTimerEvent, response, cancellation);
             }
             catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
             {
@@ -402,7 +395,7 @@ namespace GammonX.Server.Services
             }
 
             var match = matchLock.Get();
-            var stillOwed = IsTurnObligationCurrent(deadline, match);
+            var stillOwed = await IsTurnObligationCurrentAsync(deadline, match);
             // Consume only this generation, even if it no longer applies. Duplicate callbacks
             // and callbacks from a replaced timer must not change the match or its new timer.
             if (!_cancellationTokenService.TryCancel(deadline.Key, deadline.Token) || !stillOwed)
@@ -428,12 +421,12 @@ namespace GammonX.Server.Services
                     break;
             }
 
-            matchLock.Commit();
+            await matchLock.CommitAsync();
             var serverEvent = match!.IsMatchOver() ? ServerEventTypes.MatchEndedEvent : ServerEventTypes.GameEndedEvent;
             await SendMatchState(matchLock, serverEvent, match);
         }
 
-        private bool IsTurnObligationCurrent(TurnDeadline deadline, IMatchSessionModel? match)
+        private async ValueTask<bool> IsTurnObligationCurrentAsync(TurnDeadline deadline, IMatchSessionModel? match)
         {
             var matchId = deadline.Key.MatchId;
             var playerId = deadline.Key.PlayerId;
@@ -447,9 +440,9 @@ namespace GammonX.Server.Services
 
             if (deadline.Obligation.Action == TurnDeadlineAction.Join)
             {
-                var hasLobby = _matchmakingService.TryFindMatchLobby(matchId, out var lobby);
+                var lobby = await _matchmakingService.FindLobbyAsync(matchId);
                 var owesJoin = OwesJoin(lobby, match, playerId);
-                if (currentConnection == null || !hasLobby || lobby == null || !owesJoin)
+                if (currentConnection == null || lobby == null || !owesJoin)
                 {
                     return false;
                 }

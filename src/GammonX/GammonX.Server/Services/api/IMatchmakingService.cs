@@ -13,6 +13,70 @@ namespace GammonX.Server.Services
 	/// </summary>
 	public interface IMatchmakingService
 	{
+        /// <summary>
+		/// Gets the number of published lobbies.
+		/// </summary>
+        int LobbyCount { get; }
+
+        /// <summary>
+		/// Reads a players pending ticket, optionally renewing its polling deadline.
+		/// </summary>
+		/// <param name="playerId">The player id to find.</param>
+		/// <param name="queueId">The queue id to find.</param>
+		/// <param name="renew">If true, the pending entry's last seen timestamp is updated to the current time.</param>
+		/// <returns>The pending queue entry, or null if not found.</returns>
+        ValueTask<QueueEntry?> FindPendingAsync(Guid playerId, Guid queueId, bool renew);
+
+        /// <summary>
+		/// Finds the current match for a participant using their ticket or match ID.
+		/// </summary>
+		/// <param name="playerId">The player id to find.</param>
+		/// <param name="ticketOrMatchId">The queue entry or match id to find.</param>
+		/// <returns>The match id, or null if not found.</returns>
+        ValueTask<Guid?> FindParticipantMatchAsync(Guid playerId, Guid ticketOrMatchId);
+
+        /// <summary>
+		/// Looks up a pre-start lobby by its match ID or a participants ticket.
+		/// </summary>
+		/// <param name="matchOrTicketId">The match id or queue entry id to find.</param>
+		/// <returns>The match lobby, or null if not found.</returns>
+        ValueTask<MatchLobby?> FindLobbyAsync(Guid matchOrTicketId);
+
+        /// <summary>
+		/// Retires the pre-start lobby while retaining active participation
+		/// .</summary>
+		/// <param name="matchId">The match id to retire.</param>
+		/// <returns>True if the lobby was removed. False if it was already removed
+        ValueTask<bool> RemoveLobbyAsync(Guid matchId);
+
+        /// <summary>
+		/// Returns the IDs of lobbies whose start deadline has elapsed.
+		/// </summary>
+		/// <param name="utcNow">The current UTC time.</param>
+		/// <param name="cancellationToken">The cancellation token.</param>
+		/// <returns>An array of expired match IDs.</returns>
+        ValueTask<Guid[]> FindExpiredLobbiesAsync(DateTime utcNow, CancellationToken cancellationToken);
+
+        /// <summary>
+		/// Discards pending tickets that have exceeded the polling timeout.
+		/// </summary>
+		/// <param name="timeout">The polling timeout.</param>
+        ValueTask ExpireTicketsAsync(TimeSpan timeout);
+
+        /// <summary>
+		/// Checks for another pending ticket or lobby before removing a live connection.
+		/// </summary>
+		/// <param name="playerId">The player id to check.</param>
+		/// <returns>True if the player has another pending ticket or lobby. False otherwise.</returns>
+        ValueTask<bool> HasPendingParticipationAsync(Guid playerId);
+
+        /// <summary>
+		/// Releases a participation only if it still belongs to this match.
+		/// </summary>
+		/// <param name="playerId">The player id to release.</param>
+		/// <param name="matchId">The match id to release.</param>
+        ValueTask ReleaseParticipationAsync(Guid playerId, Guid matchId);
+
 		/// <summary>
 		/// Tries to find a queue entry by its id. Returns null if not found.
 		/// </summary>

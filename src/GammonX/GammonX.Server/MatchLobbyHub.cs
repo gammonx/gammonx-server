@@ -38,9 +38,11 @@ namespace GammonX.Server
 
         private readonly IMatchmakingService _matchmakingService;
 
-        private readonly MatchSessionRepository _matchRepository;
+        private readonly IMatchSessionRepository _matchRepository;
 
-        private readonly PlayerConnectionRepository _playerConnectionRepository;
+        private readonly IPlayerConnectionRepository _playerConnectionRepository;
+
+        private readonly IMatchEventDelivery _events;
 
         private readonly IDiceService _diceService;
 
@@ -49,10 +51,11 @@ namespace GammonX.Server
         public MatchLobbyHub(IServiceProvider serviceProvider)
         {
             _matchmakingService = serviceProvider.GetRequiredService<IMatchmakingService>();
-            _matchRepository = serviceProvider.GetRequiredService<MatchSessionRepository>();
+            _matchRepository = serviceProvider.GetRequiredService<IMatchSessionRepository>();
+            _events = serviceProvider.GetRequiredService<IMatchEventDelivery>();
             Lifecycle = serviceProvider.GetRequiredService<MatchLifecycleService>();
             _diceService = serviceProvider.GetRequiredService<IDiceServiceFactory>().Create(DiceServiceType.Crypto);
-            _playerConnectionRepository = serviceProvider.GetRequiredService<PlayerConnectionRepository>();
+            _playerConnectionRepository = serviceProvider.GetRequiredService<IPlayerConnectionRepository>();
             _cancellationTokenService = serviceProvider.GetRequiredService<ICancellationTokenService>();
         }
 
@@ -69,6 +72,15 @@ namespace GammonX.Server
                 if (playerId.HasValue && matchId.HasValue)
                 {
                     await using var matchLock = await _matchRepository.AcquireStateAsync(matchId.Value, Context.ConnectionAborted);
+                    var matchSession = matchLock.Get();
+                    var isNotParticipant = matchSession?.Player1.Id != playerId && matchSession?.Player2.Id != playerId;
+                    var hasNoMatch = await _matchmakingService.FindParticipantMatchAsync(playerId.Value, matchId.Value) != matchId;
+                    if (isNotParticipant && hasNoMatch)
+                    {
+                        var response = new EventResponseContract<EmptyEventPayload>(ServerEventTypes.ForceDisconnectEvent, new EmptyEventPayload());
+                        await _events.SendToClientAsync(Context.ConnectionId, ServerEventTypes.ForceDisconnectEvent, response);
+                        return;
+                    }
                     var tokenKey = ConstructTokenKey(playerId.Value, matchId.Value, CancellationTokenCategory.Disconnect);
                     // We check if the connecting player has a disconnect timer running
                     if (_cancellationTokenService.TryGet(tokenKey, out var cts) && cts != null)
@@ -84,7 +96,7 @@ namespace GammonX.Server
                                 // An expired absence cannot be rescued while we wait for the other deadline.
                                 await Lifecycle.ResolveDisconnectExpiryAsync(matchLock, playerId.Value, matchId.Value, disconnectedPlayer.ConnectionId!, cts);
                                 var payload = new EventResponseContract<EmptyEventPayload>(ServerEventTypes.ForceDisconnectEvent, new EmptyEventPayload());
-                                await Lifecycle.SendToClientAsync(Context.ConnectionId, ServerEventTypes.ForceDisconnectEvent, payload);
+                                await _events.SendToClientAsync(Context.ConnectionId, ServerEventTypes.ForceDisconnectEvent, payload);
                                 return;
                             }
                             disconnectedPlayer.DisconnectGracePeriod = (disconnectedPlayer.DisconnectGracePeriod - elapsed).Max(TimeSpan.Zero);
@@ -95,7 +107,6 @@ namespace GammonX.Server
                     var connectionId = Context.ConnectionId;
                     _playerConnectionRepository.AddOrUpdate(playerId.Value, connectionId);
 
-                    var matchSession = matchLock.Get();
                     // The opponent may have created the session before this lobby player joined it.
                     if (matchSession != null && (matchSession.Player1.Id == playerId.Value || matchSession.Player2.Id == playerId.Value))
                     {
@@ -117,11 +128,11 @@ namespace GammonX.Server
                                 var connectedPayload = new EventMatchLobbyPayload(matchSession.Id, matchSession.Player1.Id, matchSession.Player2.Id, stateCommand);
                                 var connectedResponse = new EventResponseContract<EventMatchLobbyPayload>(ServerEventTypes.PlayerConnectedEvent, connectedPayload);
                                 // We send to group that the player reconnected
-                                await Lifecycle.SendToGroupAsync(ConstructGroupName(matchSession.Id), ServerEventTypes.PlayerConnectedEvent, connectedResponse);
+                                await _events.SendToGroupAsync(ConstructGroupName(matchSession.Id), ServerEventTypes.PlayerConnectedEvent, connectedResponse);
                                 // We send to player that the other player is still disconnected
                                 var otherDisconnectPayload = EventDisconnectedPayload.From(otherConnection);
                                 var otherDisconnectResponse = new EventResponseContract<EventDisconnectedPayload>(ServerEventTypes.PlayerDisconnectedEvent, otherDisconnectPayload);
-                                await Lifecycle.SendToClientAsync(connectionId, ServerEventTypes.PlayerDisconnectedEvent, otherDisconnectResponse);
+                                await _events.SendToClientAsync(connectionId, ServerEventTypes.PlayerDisconnectedEvent, otherDisconnectResponse);
                             }
                             // We keep turn deadlines paused until the other human returns or forfeits.
                             return;
@@ -141,27 +152,27 @@ namespace GammonX.Server
                                 // Resume the bots interrupted turn from the committed game state.
                                 ServerMetrics.BotRecoveries.Add(1);
                                 await Lifecycle.PerformBotTurnAsync(matchLock, matchSession, activeGameSession.ActivePlayer, Context.ConnectionAborted,
-                                    () => Lifecycle.SendToGroupAsync(ConstructGroupName(matchSession.Id), ServerEventTypes.PlayerConnectedEvent, contract));
+                                    () => _events.SendToGroupAsync(ConstructGroupName(matchSession.Id), ServerEventTypes.PlayerConnectedEvent, contract));
                                 return;
                             }
 
-                            await Lifecycle.SendToGroupAsync(ConstructGroupName(matchSession.Id), ServerEventTypes.PlayerConnectedEvent, contract);
+                            await _events.SendToGroupAsync(ConstructGroupName(matchSession.Id), ServerEventTypes.PlayerConnectedEvent, contract);
                             if (activeGameSession.Phase != GamePhase.GameOver)
                             {
                                 // A player owes the next move or cube response, restore their response deadline.
-                                Lifecycle.StartTurnTimer(matchSession, activeGameSession.ActivePlayer);
+                                await Lifecycle.StartTurnTimerAsync(matchSession, activeGameSession.ActivePlayer);
                             }
                             else if (!matchSession.IsMatchOver())
                             {
                                 // Restore deadlines only for outstanding acceptances. The bot accepts automatically.
                                 if (!matchSession.Player1.NextGameAccepted)
                                 {
-                                    Lifecycle.StartTurnTimer(matchSession, matchSession.Player1.Id);
+                                    await Lifecycle.StartTurnTimerAsync(matchSession, matchSession.Player1.Id);
                                 }
 
                                 if (!matchSession.Player2.IsBot && !matchSession.Player2.NextGameAccepted)
                                 {
-                                    Lifecycle.StartTurnTimer(matchSession, matchSession.Player2.Id);
+                                    await Lifecycle.StartTurnTimerAsync(matchSession, matchSession.Player2.Id);
                                 }
                             }
                         }
@@ -170,16 +181,16 @@ namespace GammonX.Server
                             // we handle a first time connect on before match has started
                             var payload = new EventMatchLobbyPayload(matchSession.Id, matchSession.Player1.Id, matchSession.Player2.Id, ServerCommands.MatchStateCommand);
                             var contract = new EventResponseContract<EventMatchLobbyPayload>(ServerEventTypes.PlayerConnectedEvent, payload);
-                            await Lifecycle.SendToGroupAsync(ConstructGroupName(matchSession.Id), ServerEventTypes.PlayerConnectedEvent, contract);
+                            await _events.SendToGroupAsync(ConstructGroupName(matchSession.Id), ServerEventTypes.PlayerConnectedEvent, contract);
 
                             if (matchSession.Player1.Claimed && matchSession.Player2.Claimed && !matchSession.IsMatchOver())
                             {
                                 // Both seats are assigned, but the first game has not started. Restore player start deadlines;
                                 // the bots opening roll and acceptance are supplied when the player starts the match.
-                                Lifecycle.StartTurnTimer(matchSession, matchSession.Player1.Id);
+                                await Lifecycle.StartTurnTimerAsync(matchSession, matchSession.Player1.Id);
                                 if (!matchLock.IsBotPlayer(matchSession.Player2.Id))
                                 {
-                                    Lifecycle.StartTurnTimer(matchSession, matchSession.Player2.Id);
+                                    await Lifecycle.StartTurnTimerAsync(matchSession, matchSession.Player2.Id);
                                 }
                             }
                             else if (matchSession.IsMatchOver())
@@ -192,24 +203,24 @@ namespace GammonX.Server
                             }
                         }
 
-                        matchLock.Commit();
+                        await matchLock.CommitAsync();
                     }
                     else
                     {
-                        if (_matchmakingService.TryFindMatchLobby(matchId.Value, out var matchLobby) && matchLobby != null)
+                        if (await _matchmakingService.FindLobbyAsync(matchId.Value) is { } matchLobby)
                         {
                             // Lobby exists — player disconnected before joining. Give them a deadline.
                             var payload = new EventMatchLobbyPayload(matchId.Value, playerId.Value, null, ServerCommands.JoinMatchCommand);
                             var contract = new EventResponseContract<EventMatchLobbyPayload>(ServerEventTypes.PlayerConnectedEvent, payload);
                             await Groups.AddToGroupAsync(connectionId, ConstructGroupName(matchId.Value));
-                            await Lifecycle.SendToClientAsync(connectionId, ServerEventTypes.PlayerConnectedEvent, contract);
-                            Lifecycle.StartJoinTimer(matchLobby, matchSession, playerId.Value, connectionId);
+                            await _events.SendToClientAsync(connectionId, ServerEventTypes.PlayerConnectedEvent, contract);
+                            await Lifecycle.StartJoinTimerAsync(matchLobby, matchSession, playerId.Value, connectionId);
                         }
                         else
                         {
                             // Match is gone (forfeited, cleaned up). Nothing to join.
                             var emptyResponse = new EventResponseContract<EmptyEventPayload>(ServerEventTypes.ForceDisconnectEvent, new EmptyEventPayload());
-                            await Lifecycle.SendToClientAsync(connectionId, ServerEventTypes.ForceDisconnectEvent, emptyResponse);
+                            await _events.SendToClientAsync(connectionId, ServerEventTypes.ForceDisconnectEvent, emptyResponse);
                         }
                     }
                 }
@@ -266,7 +277,7 @@ namespace GammonX.Server
                         _ = Lifecycle.StartDisconnectGraceTimer(playerConnection, matchId.Value);
                         var payload = EventDisconnectedPayload.From(playerConnection);
                         var contract = new EventResponseContract<EventDisconnectedPayload>(ServerEventTypes.PlayerDisconnectedEvent, payload);
-                        await Lifecycle.SendToGroupAsync(ConstructGroupName(matchId.Value), ServerEventTypes.PlayerDisconnectedEvent, contract);
+                        await _events.SendToGroupAsync(ConstructGroupName(matchId.Value), ServerEventTypes.PlayerDisconnectedEvent, contract);
                     }
                     else
                     {
@@ -305,16 +316,28 @@ namespace GammonX.Server
         {
             try
             {
-                // TODO: we should compare the player id with the auth caller player id
                 if (!Guid.TryParse(matchId, out var matchGuid))
+                {
                     await SendErrorEventAsync("LOBBY_ERROR", $"The given matchId '{matchId}' is not a valid GUID.", Context.ConnectionId);
+                    return;
+                }
 
-                if (!Guid.TryParse(playerId, out var playerIdGuid))
-                    await SendErrorEventAsync("LOBBY_ERROR", $"The given playerId '{playerIdGuid}'  is not a valid GUID.", Context.ConnectionId);
+                var caller = Context.GetPlayerId();
+                if (!Guid.TryParse(playerId, out var playerIdGuid) ||
+                    ((caller.HasValue || Context.User?.Identity?.IsAuthenticated == true) && caller != playerIdGuid) ||
+                    (Context.GetMatchId() is Guid requested && requested != matchGuid))
+                {
+                    await SendErrorEventAsync("LOBBY_ERROR", "The caller cannot join this match as the requested player.", Context.ConnectionId);
+                    return;
+                }
 
                 await using var matchLock = await _matchRepository.AcquireStateAsync(matchGuid, Context.ConnectionAborted);
-                if (_matchmakingService.TryFindMatchLobby(matchGuid, out var matchLobby) && matchLobby != null)
+                if (await _matchmakingService.FindLobbyAsync(matchGuid) is { } matchLobby)
                 {
+                    if (matchLobby.Player1.Id != playerIdGuid && matchLobby.Player2?.Id != playerIdGuid)
+                    {
+                        throw new InvalidOperationException("The player is not a participant in this lobby.");
+                    }
                     if (matchLobby.Status != QueueEntryStatus.OpponentFound)
                     {
                         throw new InvalidOperationException($"The match with given id '{matchId}' cannot be started. No opponent found yet.");
@@ -327,7 +350,7 @@ namespace GammonX.Server
                         await Groups.AddToGroupAsync(Context.ConnectionId, ConstructGroupName(matchLobby.MatchId));
                     }
 
-                    var matchSession = matchLock.GetOrCreate(matchLobby.QueueKey);
+                    var matchSession = await matchLock.GetOrCreateAsync(matchLobby.QueueKey);
                     if (matchLobby.Player1.Id == playerIdGuid)
                     {
                         Lifecycle.CancelTimersFor(matchSession.Id, matchLobby.Player1.Id, CancellationTokenCategory.Turn);
@@ -364,22 +387,22 @@ namespace GammonX.Server
                     {
                         var matchLobbyPayload = new EventMatchLobbyPayload(matchLobby.MatchId, matchSession.Player1.Id, matchSession.Player2.Id);
                         var matchLobbyContract = new EventResponseContract<EventMatchLobbyPayload>(ServerEventTypes.MatchLobbyFoundEvent, matchLobbyPayload);
-                        matchLock.Commit();
-                        await Lifecycle.SendToGroupAsync(ConstructGroupName(matchSession.Id), ServerEventTypes.MatchLobbyFoundEvent, matchLobbyContract);
+                        await matchLock.CommitAsync();
+                        await _events.SendToGroupAsync(ConstructGroupName(matchSession.Id), ServerEventTypes.MatchLobbyFoundEvent, matchLobbyContract);
                         await Lifecycle.SendMatchState(matchLock, ServerEventTypes.MatchWaitingForStartEvent, matchSession);
                         // we set a timeout for the players to start the match
-                        Lifecycle.StartTurnTimer(matchSession, matchSession.Player1.Id);
+                        await Lifecycle.StartTurnTimerAsync(matchSession, matchSession.Player1.Id);
                         if (!matchLock.IsBotPlayer(matchSession.Player2.Id))
                         {
-                            Lifecycle.StartTurnTimer(matchSession, matchSession.Player2.Id);
+                            await Lifecycle.StartTurnTimerAsync(matchSession, matchSession.Player2.Id);
                         }
                     }
                     else
                     {
                         var matchLobbyPayload = new EventMatchLobbyPayload(matchLobby.MatchId, matchLobby.Player1.Id, null);
                         var matchLobbyContract = new EventResponseContract<EventMatchLobbyPayload>(ServerEventTypes.MatchLobbyWaitingEvent, matchLobbyPayload);
-                        matchLock.Commit();
-                        await Lifecycle.SendToGroupAsync(ConstructGroupName(matchSession.Id), ServerEventTypes.MatchLobbyWaitingEvent, matchLobbyContract);
+                        await matchLock.CommitAsync();
+                        await _events.SendToGroupAsync(ConstructGroupName(matchSession.Id), ServerEventTypes.MatchLobbyWaitingEvent, matchLobbyContract);
                     }
                 }
                 else
@@ -461,12 +484,12 @@ namespace GammonX.Server
                         if (player1.StartDiceRoll == player2.StartDiceRoll)
                         {
                             // re-roll is required in this case
-                            matchLock.Commit();
+                            await matchLock.CommitAsync();
                             // Both human players need a new deadline after their opening timers were canceled.
-                            Lifecycle.StartTurnTimer(matchSession, player1.Id);
+                            await Lifecycle.StartTurnTimerAsync(matchSession, player1.Id);
                             if (!player2.IsBot)
                             {
-                                Lifecycle.StartTurnTimer(matchSession, player2.Id);
+                                await Lifecycle.StartTurnTimerAsync(matchSession, player2.Id);
                             }
 
                             await Lifecycle.SendMatchState(matchLock, ServerEventTypes.MatchWaitingForStartEvent, matchSession);
@@ -485,12 +508,12 @@ namespace GammonX.Server
                                 // we set the opening dice rolls for the starting player
                                 gameSession.SetDiceRolls([player1.StartDiceRoll.Value, player2.StartDiceRoll.Value], isWhite);
 
-                                if (!matchLock.Commit())
+                                if (!await matchLock.CommitAsync())
                                 {
                                     throw new InvalidOperationException("Could not commit the match start.");
                                 }
 
-                                _matchmakingService.TryRemoveMatchLobby(matchSession.Id);
+                                await _matchmakingService.RemoveLobbyAsync(matchSession.Id);
 
                                 if (matchLock.IsBotPlayer(startingPlayerId))
                                 {
@@ -502,7 +525,7 @@ namespace GammonX.Server
                                 }
                                 else
                                 {
-                                    Lifecycle.StartTurnTimer(matchSession, startingPlayerId);
+                                    await Lifecycle.StartTurnTimerAsync(matchSession, startingPlayerId);
                                     await Lifecycle.SendMatchState(matchLock, ServerEventTypes.MatchStartedEvent, matchSession);
                                     await Lifecycle.SendGameState(ServerEventTypes.GameStartedEvent, matchSession);
                                 }
@@ -512,7 +535,7 @@ namespace GammonX.Server
                     else
                     {
                         // we wait for other player to roll his starting dice
-                        matchLock.Commit();
+                        await matchLock.CommitAsync();
                         var matchPayload = matchSession.ToPayload(callingPlayerId);
                         var matchContract = new EventResponseContract<EventMatchStatePayload>(ServerEventTypes.MatchWaitingEvent, matchPayload);
                         await SendToCallerAsync(ServerEventTypes.MatchWaitingEvent, matchContract);
@@ -589,7 +612,7 @@ namespace GammonX.Server
                     {
                         var startingPlayerId = GetStartingPlayerId(matchSession);
                         matchSession.StartNextGame(startingPlayerId);
-                        matchLock.Commit();
+                        await matchLock.CommitAsync();
                         if (matchLock.IsBotPlayer(startingPlayerId))
                         {
                             // we must send a fresh game state here because bot may offer double at game start
@@ -598,13 +621,13 @@ namespace GammonX.Server
                         }
                         else
                         {
-                            Lifecycle.StartTurnTimer(matchSession, startingPlayerId);
+                            await Lifecycle.StartTurnTimerAsync(matchSession, startingPlayerId);
                             await Lifecycle.SendGameState(ServerEventTypes.GameStartedEvent, matchSession);
                         }
                     }
                     else
                     {
-                        matchLock.Commit();
+                        await matchLock.CommitAsync();
                         callingPlayerId = matchLock.GetCallingPlayerId(Context.ConnectionId);
                         var matchPayload = matchSession.ToPayload(callingPlayerId);
                         var matchContract = new EventResponseContract<EventMatchStatePayload>(ServerEventTypes.GameWaitingEvent, matchPayload);
@@ -760,7 +783,7 @@ namespace GammonX.Server
                     }
 
                     matchSession.UndoLastMove(callingPlayerId);
-                    matchLock.Commit();
+                    await matchLock.CommitAsync();
                     await Lifecycle.SendGameState(ServerEventTypes.GameStateEvent, matchSession);
                 }
                 else
@@ -811,7 +834,7 @@ namespace GammonX.Server
 
                     Lifecycle.CancelTimersFor(matchSession.Id, callingPlayerId, CancellationTokenCategory.Turn);
                     matchSession.EndTurn(callingPlayerId);
-                    matchLock.Commit();
+                    await matchLock.CommitAsync();
 
                     if (matchLock.IsBotPlayer(otherPlayerId))
                     {
@@ -819,7 +842,7 @@ namespace GammonX.Server
                     }
                     else
                     {
-                        Lifecycle.StartTurnTimer(matchSession, otherPlayerId);
+                        await Lifecycle.StartTurnTimerAsync(matchSession, otherPlayerId);
                         await Lifecycle.SendGameState(ServerEventTypes.GameStateEvent, matchSession);
                     }
                 }
@@ -863,7 +886,7 @@ namespace GammonX.Server
                 {
                     var callingPlayerId = matchLock.GetCallingPlayerId(Context.ConnectionId);
                     matchSession.ResignMatch(callingPlayerId);
-                    matchLock.Commit();
+                    await matchLock.CommitAsync();
                     await Lifecycle.SendMatchState(matchLock, ServerEventTypes.MatchEndedEvent, matchSession);
                 }
                 else
@@ -902,7 +925,7 @@ namespace GammonX.Server
                 {
                     var callingPlayerId = matchLock.GetCallingPlayerId(Context.ConnectionId);
                     matchSession.ResignGame(callingPlayerId);
-                    matchLock.Commit();
+                    await matchLock.CommitAsync();
                     // check if this was the last game round of the match
                     if (matchSession.IsMatchOver())
                     {
@@ -944,7 +967,7 @@ namespace GammonX.Server
                 if (payload != null)
                 {
                     var contract = new EventResponseContract<EventGameStatePayload>(ServerEventTypes.GameStateEvent, payload);
-                    await Lifecycle.SendToClientAsync(Context.ConnectionId, ServerEventTypes.GameStateEvent, contract, Context.ConnectionAborted);
+                    await _events.SendToClientAsync(Context.ConnectionId, ServerEventTypes.GameStateEvent, contract, Context.ConnectionAborted);
                 }
                 else
                 {
@@ -978,7 +1001,7 @@ namespace GammonX.Server
                 {
                     payload.AppendRatingUrl(callingPlayerId, ServerEventTypes.MatchStateEvent);
                     var contract = new EventResponseContract<EventMatchStatePayload>(ServerEventTypes.MatchStateEvent, payload);
-                    await Lifecycle.SendToClientAsync(Context.ConnectionId, ServerEventTypes.MatchStateEvent, contract, Context.ConnectionAborted);
+                    await _events.SendToClientAsync(Context.ConnectionId, ServerEventTypes.MatchStateEvent, contract, Context.ConnectionAborted);
                 }
                 else
                 {
@@ -1185,7 +1208,7 @@ namespace GammonX.Server
 
             if (!string.IsNullOrEmpty(connectionId))
             {
-                await Lifecycle.SendToClientAsync(connectionId, ServerEventTypes.ErrorEvent, contract);
+                await _events.SendToClientAsync(connectionId, ServerEventTypes.ErrorEvent, contract);
             }
             else
             {

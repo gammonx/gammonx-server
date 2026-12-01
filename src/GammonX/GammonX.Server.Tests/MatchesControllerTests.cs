@@ -4,11 +4,13 @@ using GammonX.Models.Enums;
 using GammonX.Server.Contracts;
 using GammonX.Server.Controllers;
 using GammonX.Server.Models;
+using GammonX.Server.Repository;
 using GammonX.Server.Services;
 using GammonX.Server.Tests.Utils;
 
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.Hosting;
 using Microsoft.Extensions.DependencyInjection;
 
 using Newtonsoft.Json;
@@ -30,10 +32,8 @@ namespace GammonX.Server.Tests
 
 		public MatchesControllerTests(WebApplicationFactory<Program> factory)
 		{
-			_factory = factory.WithWebHostBuilder(_ =>
-			{
-				// pass
-			});
+			_factory = factory.WithWebHostBuilder(builder =>
+				builder.ConfigureServices(services => services.AddSingleton<IRepositoryClient, SimpleRepositoryClient>()));
 			_serviceProvider = _factory.Services;
 			Assert.NotNull(_serviceProvider);
 			Assert.NotNull(_factory);
@@ -212,23 +212,24 @@ namespace GammonX.Server.Tests
 		[Theory]
 		[InlineData(MatchModus.Normal)]
 		[InlineData(MatchModus.Ranked)]
-		public async Task SamePlayerCannotJoinTwice(MatchModus modus)
+		public async Task RetriedJoinReturnsTheOriginalTicket(MatchModus modus)
 		{
 			var player1 = CreatePlayer(_player1Id, MatchVariant.Backgammon, modus);
 			var player2 = CreatePlayer(_player2Id, MatchVariant.Backgammon, modus);
 			var queueKey = new QueueKey(MatchVariant.Backgammon, modus, MatchType.CashGame, BotLevel.Hard);
 			var matchmakingService = _serviceProvider.GetRequiredKeyedService<IMatchmakingService>(modus);
 
-			await matchmakingService.JoinQueueAsync(player1.PlayerId, queueKey);
-			await Assert.ThrowsAsync<InvalidOperationException>(() => matchmakingService.JoinQueueAsync(player1.PlayerId, queueKey));
-			await matchmakingService.JoinQueueAsync(player2.PlayerId, queueKey);
-			await Assert.ThrowsAsync<InvalidOperationException>(() => matchmakingService.JoinQueueAsync(player2.PlayerId, queueKey));
+			var first = await matchmakingService.JoinQueueAsync(player1.PlayerId, queueKey);
+			var second = await matchmakingService.JoinQueueAsync(player2.PlayerId, queueKey);
+
+			Assert.Equal(first.Id, (await matchmakingService.JoinQueueAsync(player1.PlayerId, queueKey)).Id);
+			Assert.Equal(second.Id, (await matchmakingService.JoinQueueAsync(player2.PlayerId, queueKey)).Id);
 		}
 
 		[Theory]
 		[InlineData(MatchModus.Normal)]
 		[InlineData(MatchModus.Ranked)]
-		public async Task PlayerCanJoinAgainAfterLeavingTheQueue(MatchModus modus)
+		public async Task MatchedPlayerCannotJoinAnotherMode(MatchModus modus)
 		{
 			var player1 = CreatePlayer(_player1Id, MatchVariant.Backgammon, modus);
 			var player2 = CreatePlayer(_player2Id, MatchVariant.Backgammon, modus);
@@ -239,9 +240,10 @@ namespace GammonX.Server.Tests
 			await matchmakingService.JoinQueueAsync(player2.PlayerId, queueKey);
 			// get a match
 			await matchmakingService.MatchQueuedPlayersAsync();
-			// join again
-			await matchmakingService.JoinQueueAsync(player1.PlayerId, queueKey);
-			await matchmakingService.JoinQueueAsync(player2.PlayerId, queueKey);
+			// An active participation still holds the human reservation.
+			var bot = _serviceProvider.GetRequiredKeyedService<IMatchmakingService>(MatchModus.Bot);
+			await Assert.ThrowsAsync<InvalidOperationException>(() => bot.JoinQueueAsync(player1.PlayerId, queueKey with { MatchModus = MatchModus.Bot }));
+			await Assert.ThrowsAsync<InvalidOperationException>(() => bot.JoinQueueAsync(player2.PlayerId, queueKey with { MatchModus = MatchModus.Bot }));
 		}
 
         [Fact]
@@ -273,7 +275,7 @@ namespace GammonX.Server.Tests
 			var request = new StatusRequest(first.PlayerId, MatchModus.Normal);
 
 			// Act
-			var result = cancel ? await controller.CancelAsync(first.Id, request) : controller.GetStatusAsync(first.Id, request);
+			var result = cancel ? await controller.CancelAsync(first.Id, request) : await controller.GetStatusAsync(first.Id, request);
 
 			// Assert
 			Assert.True(mode.TryFindMatchLobby(second.Id, out var lobby));
@@ -290,6 +292,44 @@ namespace GammonX.Server.Tests
 				Assert.Equal(lobby.MatchId, status.Payload.MatchId);
 			}
 		}
+
+        [Fact]
+        public async Task OnlyTheParticipantCanReadOrCancelTheirTicket()
+        {
+            // Arrange
+            var mode = _serviceProvider.GetRequiredKeyedService<IMatchmakingService>(MatchModus.Normal);
+            var key = new QueueKey(MatchVariant.Backgammon, MatchModus.Normal, MatchType.CashGame);
+            var entry = await mode.JoinQueueAsync(Guid.NewGuid(), key);
+            var controller = new MatchesController(_serviceProvider);
+            var stranger = new StatusRequest(Guid.NewGuid(), key.MatchModus);
+            var lastSeen = entry.LastSeenUtc;
+
+            // Act
+            var poll = await controller.GetStatusAsync(entry.Id, stranger);
+            var cancel = await controller.CancelAsync(entry.Id, stranger);
+
+            // Assert
+            Assert.IsType<BadRequestObjectResult>(poll);
+            Assert.IsType<BadRequestObjectResult>(cancel);
+            Assert.Equal(lastSeen, entry.LastSeenUtc);
+            using var client = _factory.CreateClient();
+            using var cancelled = await client.PostAsJsonAsync($"/game/api/matches/queues/{entry.Id}/cancel",
+                new StatusRequest(entry.PlayerId, key.MatchModus), TestContext.Current.CancellationToken);
+            Assert.Equal(HttpStatusCode.OK, cancelled.StatusCode);
+
+            var botRequest = new JoinRequest(entry.PlayerId, key.MatchVariant, MatchModus.Bot, key.MatchType, BotLevel.Hard);
+            async Task<Guid?> JoinBotAsync()
+            {
+                using var response = await client.PostAsJsonAsync("/game/api/matches/join", botRequest, TestContext.Current.CancellationToken);
+                response.EnsureSuccessStatusCode();
+                var body = await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
+                return JsonConvert.DeserializeObject<ResponseContract<RequestQueueEntryPayload>>(body)!.Payload.MatchId;
+            }
+
+            var matchId = await JoinBotAsync();
+            Assert.NotNull(matchId);
+            Assert.Equal(matchId, await JoinBotAsync());
+        }
 
 		private sealed class MatchDuringQueueLookup(bool publishAfterRead) : NormalMatchmakingService(new PlayerConnectionRepository())
 		{

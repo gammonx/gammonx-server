@@ -7,6 +7,11 @@
     public interface ICancellationTokenService
     {
         /// <summary>
+        /// Gets the number of current timer registrations.
+        /// </summary>
+        int Count { get; }
+
+        /// <summary>
         /// Stores a cancellation token source for a given key.
         /// </summary>
         /// <remarks>

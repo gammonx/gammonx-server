@@ -14,7 +14,10 @@ namespace GammonX.Server.Services
 		// <inheritdoc />
         public override MatchModus Modus => MatchModus.Unknown;
 
-		public CompositeMatchmakingService(IServiceProvider serviceProvider, PlayerConnectionRepository playerConnectionRepository)
+		// <inheritdoc />
+        public override int LobbyCount => _services.Values.Sum(service => service.LobbyCount);
+
+		public CompositeMatchmakingService(IServiceProvider serviceProvider, IPlayerConnectionRepository playerConnectionRepository)
 			: base(playerConnectionRepository)
 		{
 			_serviceProvider = serviceProvider;
@@ -26,11 +29,37 @@ namespace GammonX.Server.Services
 			}
 		}
 
-		internal CompositeMatchmakingService(PlayerConnectionRepository playerConnectionRepository)
+		internal CompositeMatchmakingService(IPlayerConnectionRepository playerConnectionRepository)
 			: base(playerConnectionRepository)
 		{
 			_serviceProvider = null;
             _services = new Dictionary<MatchModus, IMatchmakingService>();
+        }
+
+		// <inheritdoc />
+        public override async ValueTask<QueueEntry?> FindPendingAsync(Guid playerId, Guid queueId, bool renew)
+        {
+            foreach (var mode in _services.Values)
+            {
+                if (await mode.FindPendingAsync(playerId, queueId, renew) is { } entry)
+                {
+                    return entry;
+                }
+            }
+            return null;
+        }
+
+		// <inheritdoc />
+        public override async ValueTask<Guid?> FindParticipantMatchAsync(Guid playerId, Guid ticketOrMatchId)
+        {
+            foreach (var mode in _services.Values)
+            {
+                if (await mode.FindParticipantMatchAsync(playerId, ticketOrMatchId) is Guid matchId)
+                {
+                    return matchId;
+                }
+            }
+            return null;
         }
 
 		// <inheritdoc />
@@ -81,7 +110,75 @@ namespace GammonX.Server.Services
 		}
 
 		// <inheritdoc />
-		public override bool TryRemoveMatchLobby(Guid matchId)
+		public override async ValueTask ReleaseParticipationAsync(Guid playerId, Guid matchId)
+        {
+            foreach (var mode in _services.Values)
+            {
+                await mode.ReleaseParticipationAsync(playerId, matchId);
+            }
+        }
+
+        // <inheritdoc />
+        public override async ValueTask<MatchLobby?> FindLobbyAsync(Guid matchOrTicketId)
+        {
+            foreach (var mode in _services.Values)
+            {
+                if (await mode.FindLobbyAsync(matchOrTicketId) is { } lobby)
+                {
+                    return lobby;
+                }
+            }
+            return null;
+        }
+
+        // <inheritdoc />
+        public override async ValueTask<bool> RemoveLobbyAsync(Guid matchId)
+        {
+            foreach (var mode in _services.Values)
+            {
+                if (await mode.RemoveLobbyAsync(matchId))
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        // <inheritdoc />
+        public override async ValueTask<bool> HasPendingParticipationAsync(Guid playerId)
+        {
+            foreach (var mode in _services.Values)
+            {
+                if (await mode.HasPendingParticipationAsync(playerId))
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        // <inheritdoc />
+        public override async ValueTask ExpireTicketsAsync(TimeSpan timeout)
+        {
+            foreach (var mode in _services.Values)
+            {
+                await mode.ExpireTicketsAsync(timeout);
+            }
+        }
+
+        // <inheritdoc />
+        public override async ValueTask<Guid[]> FindExpiredLobbiesAsync(DateTime utcNow, CancellationToken cancellationToken)
+        {
+            var expired = new List<Guid>();
+            foreach (var mode in _services.Values)
+            {
+                expired.AddRange(await mode.FindExpiredLobbiesAsync(utcNow, cancellationToken));
+            }
+            return expired.ToArray();
+        }
+
+		// <inheritdoc />
+        public override bool TryRemoveMatchLobby(Guid matchId)
 		{
 			foreach (var service in _services)
 			{
@@ -96,37 +193,13 @@ namespace GammonX.Server.Services
         // <inheritdoc />
         public override MatchLobby[] GetMatchLobbies()
         {
-            var lobbies = new List<MatchLobby>();
-            foreach (var service in _services)
-            {
-                if (service.Value is IMatchmakingService impl)
-                {
-                    lobbies.AddRange(impl.GetMatchLobbies());
-                }
-            }
-            return lobbies.ToArray();
+            return _services.Values.SelectMany(service => service.GetMatchLobbies()).ToArray();
         }
 
         // <inheritdoc />
         public override QueueEntry[] GetQueueEntries()
 		{
-			var entries = new List<QueueEntry>();
-			foreach (var service in _services)
-			{
-				if (service.Value is IMatchmakingService impl)
-				{
-					entries.AddRange(impl.GetQueueEntries());
-                }
-			}
-			return entries.ToArray();
-        }
-
-        protected internal override void Enqueue(QueueEntry entry)
-        {
-            if (_services.TryGetValue(entry.QueueKey.MatchModus, out var service) && service is MatchmakingServiceBaseImpl impl)
-			{
-				impl.Enqueue(entry);
-            }
+            return _services.Values.SelectMany(service => service.GetQueueEntries()).ToArray();
         }
 
         internal void AddService(MatchModus modus, IMatchmakingService service)

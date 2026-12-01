@@ -14,7 +14,7 @@ namespace GammonX.Server.Services
 		
 		public abstract MatchModus Modus { get; }
 
-		protected readonly PlayerConnectionRepository _playerConnectionRepository;
+		protected readonly IPlayerConnectionRepository _playerConnectionRepository;
 
 		/// <summary>
 		/// Gets queue entries grouped by the queue entry id.
@@ -29,11 +29,13 @@ namespace GammonX.Server.Services
 		/// <summary>
 		/// Serializes lobby publication, queue cancellation and expiry for this mode.
 		/// </summary>
-		private readonly Lock _lobbyGate = new();
+		protected MatchParticipation Participation { get; }
+        private Lock _lobbyGate => Participation.Gate;
 
         private int _lobbyCount;
 
-        internal int LobbyCount
+        /// <inheritdoc />
+        public virtual int LobbyCount
         {
             get
             {
@@ -58,18 +60,95 @@ namespace GammonX.Server.Services
 		{
 			lock (_lobbyGate)
 			{
-				return Task.FromResult(_queueEntries.TryRemove(entry.Id, out _));
+				return Task.FromResult(RemovePending(entry.Id));
 			}
 		}
 
-		public MatchmakingServiceBaseImpl(PlayerConnectionRepository playerConnectionRepository)
+		public MatchmakingServiceBaseImpl(IPlayerConnectionRepository playerConnectionRepository, MatchParticipation? participation = null)
 		{
 			_playerConnectionRepository = playerConnectionRepository;
+            Participation = participation ?? new MatchParticipation();
 
 		}
 
 		// <inheritdoc />
-		public void TouchQueueEntry(Guid queueEntryId)
+		private bool RemovePending(Guid queueId)
+        {
+            if (!_queueEntries.TryRemove(queueId, out var entry))
+            {
+                return false;
+            }
+            Participation.Release(entry.PlayerId, entry.Id);
+            return true;
+        }
+
+        // <inheritdoc />
+        public virtual ValueTask ReleaseParticipationAsync(Guid playerId, Guid matchId)
+        {
+            Participation.Release(playerId, matchId);
+            return ValueTask.CompletedTask;
+        }
+
+        // <inheritdoc />
+        public virtual ValueTask<MatchLobby?> FindLobbyAsync(Guid matchOrTicketId)
+        {
+            TryFindMatchLobby(matchOrTicketId, out var lobby);
+            return ValueTask.FromResult(lobby);
+        }
+
+        // <inheritdoc />
+        public virtual ValueTask<bool> RemoveLobbyAsync(Guid matchId)
+        {
+            return ValueTask.FromResult(TryRemoveMatchLobby(matchId));
+        }
+
+        // <inheritdoc />
+        public virtual ValueTask<Guid[]> FindExpiredLobbiesAsync(DateTime utcNow, CancellationToken cancellationToken)
+        {
+            return ValueTask.FromResult(GetMatchLobbies().TakeWhile(_ => !cancellationToken.IsCancellationRequested)
+                .Where(lobby => utcNow - lobby.CreatedAtUtc >= MatchLobby.StartTimeout)
+                .Select(lobby => lobby.MatchId).ToArray());
+        }
+
+        // <inheritdoc />
+        public virtual ValueTask ExpireTicketsAsync(TimeSpan timeout)
+        {
+            CleanupExpiredQueueEntries(timeout);
+            return ValueTask.CompletedTask;
+        }
+
+        // <inheritdoc />
+        public virtual ValueTask<bool> HasPendingParticipationAsync(Guid playerId)
+        {
+            return ValueTask.FromResult(GetQueueEntries().Any(entry => entry.PlayerId == playerId) ||
+                GetMatchLobbies().Any(lobby => lobby.Player1.Id == playerId || lobby.Player2?.Id == playerId));
+        }
+
+        // <inheritdoc />
+        public virtual ValueTask<Guid?> FindParticipantMatchAsync(Guid playerId, Guid ticketOrMatchId)
+        {
+            return ValueTask.FromResult(Participation.FindMatch(playerId, ticketOrMatchId, Modus));
+        }
+
+        // <inheritdoc />
+        public virtual ValueTask<QueueEntry?> FindPendingAsync(Guid playerId, Guid queueId, bool renew)
+        {
+            lock (_lobbyGate)
+            {
+                if (!TryFindQueueEntry(queueId, out var entry) || entry?.PlayerId != playerId)
+                {
+                    return ValueTask.FromResult<QueueEntry?>(null);
+                }
+                if (renew)
+                {
+                    entry.LastSeenUtc = DateTime.UtcNow;
+                }
+                return ValueTask.FromResult<QueueEntry?>(entry);
+            }
+        }
+
+        // <inheritdoc />
+        public void TouchQueueEntry(Guid queueEntryId)
 		{
 			lock (_lobbyGate)
 			{
@@ -95,7 +174,7 @@ namespace GammonX.Server.Services
 				{
 					if (now - entry.LastSeenUtc > timeout)
 					{
-						_queueEntries.TryRemove(queueId, out _);
+						RemovePending(queueId);
 					}
 				}
 			}
@@ -185,6 +264,11 @@ namespace GammonX.Server.Services
 				// we once add the matchlobby by its match id
                 _lobbiesById.Add(lobby.MatchId, registration);
                 _lobbyCount++;
+
+                foreach (var entry in entries)
+                {
+                    Participation.Match(entry, lobby.MatchId);
+                }
                 
 				// we add the matchlobby by its two queue ids
 				foreach (var queueId in queueIds)

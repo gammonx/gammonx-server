@@ -5,14 +5,13 @@ using System.Collections.Concurrent;
 namespace GammonX.Server.Services
 {
     /// <summary>
-	/// Single player connection session repository that manages all client player connections within the match hub.
-	/// TODO: extract repository into dynamo db in order to make game server stateless
-    /// TODO: provide an interface
+    /// Tracks the current live connection for each player in this server process.
     /// </summary>
-    public sealed class PlayerConnectionRepository
+    public sealed class PlayerConnectionRepository : IPlayerConnectionRepository
     {
         private readonly ConcurrentDictionary<Guid, Lazy<PlayerConnection>> _connections = new();
 
+        /// <inheritdoc />
         public PlayerConnection Create(Guid playerId)
         {
             var lazy = new Lazy<PlayerConnection>(() => new PlayerConnection(playerId));
@@ -25,6 +24,7 @@ namespace GammonX.Server.Services
 
         }
 
+        /// <inheritdoc />
         public PlayerConnection? Get(Guid playerId)
         {
             if (_connections.TryGetValue(playerId, out var lazy))
@@ -37,6 +37,7 @@ namespace GammonX.Server.Services
             }
         }
 
+        /// <inheritdoc />
         public PlayerConnection GetOrCreate(Guid playerId)
         {
             var lazy = _connections.GetOrAdd(
@@ -48,6 +49,7 @@ namespace GammonX.Server.Services
             return lazy.Value;
         }
 
+        /// <inheritdoc />
         public Lazy<PlayerConnection> AddOrUpdate(Guid playerId, string connectionId)
         {
             return _connections.AddOrUpdate(
@@ -61,11 +63,13 @@ namespace GammonX.Server.Services
                 });
         }
 
+        /// <inheritdoc />
         public bool TryRemove(Guid playerId)
         {
             return _connections.TryRemove(playerId, out var _);
         }
 
+        /// <inheritdoc />
         public void Remove(Guid playerId)
         {
             if (!_connections.TryRemove(playerId, out var _))

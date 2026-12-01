@@ -1,5 +1,3 @@
-using GammonX.Diagnostics.Server;
-
 using GammonX.Models.Enums;
 
 using GammonX.Server.Contracts;
@@ -8,11 +6,7 @@ using GammonX.Server.Models;
 using GammonX.Server.Bot;
 using GammonX.Server.Queue;
 
-using Microsoft.AspNetCore.SignalR;
-
 using Serilog;
-
-using MatchSessionLease = GammonX.Server.Services.MatchSessionRepository.MatchSessionLease;
 
 namespace GammonX.Server.Services
 {
@@ -24,12 +18,13 @@ namespace GammonX.Server.Services
     /// </summary>
     internal sealed partial class MatchLifecycleService(
         ICancellationTokenService _cancellationTokenService,
+        ITurnDeadlineRegistration _turnRegistrations,
         IMatchmakingService _matchmakingService,
-        MatchSessionRepository _matchRepository,
+        IMatchSessionRepository _matchRepository,
         MatchLobbyCleanupService _lobbyCleanup,
-        PlayerConnectionRepository _playerConnectionRepository,
+        IPlayerConnectionRepository _playerConnectionRepository,
         IWorkQueueService _workQueue,
-        IHubContext<MatchLobbyHub> _hubContext,
+        IMatchEventDelivery _events,
         TimeProvider _timeProvider,
         BotTurnRecoveryService _botRecovery,
         [FromKeyedServices(WellKnownBotServices.Mars)] IBotService? botService = null,
@@ -39,17 +34,17 @@ namespace GammonX.Server.Services
         {
             var gameSessionPlayer1 = matchSession.GetGameState(matchSession.Player1.Id);
             var player1Contract = new EventResponseContract<EventGameStatePayload>(serverEventName, gameSessionPlayer1);
-            await SendToClientAsync(matchSession.Player1.ConnectionId, serverEventName, player1Contract, cancellationToken);
+            await _events.SendToClientAsync(matchSession.Player1.ConnectionId, serverEventName, player1Contract, cancellationToken);
 
             if (!matchSession.Player2.IsBot)
             {
                 var gameSessionPlayer2 = matchSession.GetGameState(matchSession.Player2.Id);
                 var player2Contract = new EventResponseContract<EventGameStatePayload>(serverEventName, gameSessionPlayer2);
-                await SendToClientAsync(matchSession.Player2.ConnectionId, serverEventName, player2Contract, cancellationToken);
+                await _events.SendToClientAsync(matchSession.Player2.ConnectionId, serverEventName, player2Contract, cancellationToken);
             }
         }
 
-        internal async Task SendMatchState(MatchSessionLease matchLock, string serverEventName, IMatchSessionModel match)
+        internal async Task SendMatchState(IMatchSessionLease matchLock, string serverEventName, IMatchSessionModel match)
         {
             try
             {
@@ -60,14 +55,14 @@ namespace GammonX.Server.Services
                 var payloadPlayer1 = match.ToPayload(match.Player1.Id);
                 payloadPlayer1.AppendRatingUrl(match.Player1.Id, serverEventName);
                 var contractPlayer1 = new EventResponseContract<EventMatchStatePayload>(serverEventName, payloadPlayer1);
-                await SendToClientAsync(match.Player1.ConnectionId, serverEventName, contractPlayer1, _shutdown.Token);
+                await _events.SendToClientAsync(match.Player1.ConnectionId, serverEventName, contractPlayer1, _shutdown.Token);
 
                 if (!match.Player2.IsBot)
                 {
                     var payloadPlayer2 = match.ToPayload(match.Player2.Id);
                     payloadPlayer2.AppendRatingUrl(match.Player2.Id, serverEventName);
                     var contractPlayer2 = new EventResponseContract<EventMatchStatePayload>(serverEventName, payloadPlayer2);
-                    await SendToClientAsync(match.Player2.ConnectionId, serverEventName, contractPlayer2, _shutdown.Token);
+                    await _events.SendToClientAsync(match.Player2.ConnectionId, serverEventName, contractPlayer2, _shutdown.Token);
                 }
             }
             finally
@@ -77,10 +72,10 @@ namespace GammonX.Server.Services
                     // we do not know for sure which turn it was, so we cancel all active turn timers
                     CancelTimersFor(match.Id, CancellationTokenCategory.Turn);
                     // we set a timeout for the players to start the next game
-                    StartTurnTimer(match, match.Player1.Id);
+                    await StartTurnTimerAsync(match, match.Player1.Id);
                     if (!matchLock.IsBotPlayer(match.Player2.Id))
                     {
-                        StartTurnTimer(match, match.Player2.Id);
+                        await StartTurnTimerAsync(match, match.Player2.Id);
                     }
                 }
                 // Completed matches must not remain stored when publication or notification fails.
@@ -92,7 +87,7 @@ namespace GammonX.Server.Services
         }
 
         private async Task CleanUpMatchAsync(
-            MatchSessionLease matchLock,
+            IMatchSessionLease matchLock,
             IMatchSessionModel match,
             string groupName,
             CancellationToken cancellationToken = default)
@@ -109,7 +104,7 @@ namespace GammonX.Server.Services
                 try
                 {
                     var response = new EventResponseContract<EmptyEventPayload>(ServerEventTypes.ForceDisconnectEvent, new EmptyEventPayload());
-                    await SendToGroupAsync(groupName, ServerEventTypes.ForceDisconnectEvent, response, cancellationToken);
+                    await _events.SendToGroupAsync(groupName, ServerEventTypes.ForceDisconnectEvent, response, cancellationToken);
                 }
                 catch (Exception ex)
                 {
@@ -122,7 +117,7 @@ namespace GammonX.Server.Services
                     {
                         try
                         {
-                            await RemoveFromGroupAsync(player.ConnectionId, groupName, cancellationToken);
+                            await _events.RemoveFromGroupAsync(player.ConnectionId, groupName, cancellationToken);
                         }
                         catch (Exception ex)
                         {
@@ -133,8 +128,8 @@ namespace GammonX.Server.Services
             }
             finally
             {
-                _matchmakingService.TryRemoveMatchLobby(match.Id);
-                matchLock.TryRemove();
+                await _matchmakingService.RemoveLobbyAsync(match.Id);
+                await matchLock.TryRemoveAsync();
 
                 if (!match.Player1.IsBot)
                 {
@@ -148,6 +143,8 @@ namespace GammonX.Server.Services
 
                 CancelTimersFor(match.Id, CancellationTokenCategory.Turn);
                 CancelTimersFor(match.Id, CancellationTokenCategory.Disconnect);
+                await _matchmakingService.ReleaseParticipationAsync(match.Player1.Id, match.Id);
+                await _matchmakingService.ReleaseParticipationAsync(match.Player2.Id, match.Id);
             }
         }
 
@@ -259,7 +256,7 @@ namespace GammonX.Server.Services
             var unWrappedException = UnWrapAggregateException(exception);
             var payload = new EventErrorPayload(errorCode, message, unWrappedException, ServerCommands.GameStateCommand, ServerCommands.MatchStateCommand);
             var contract = new EventResponseContract<EventErrorPayload>(ServerEventTypes.ErrorEvent, payload);
-            await SendToGroupAsync(groupName, ServerEventTypes.ErrorEvent, contract, cancellationToken);
+            await _events.SendToGroupAsync(groupName, ServerEventTypes.ErrorEvent, contract, cancellationToken);
             Log.Logger.Error(unWrappedException, "Code {errorCode} :: Message {errorMessage}", errorCode, message);
         }
 
@@ -270,44 +267,6 @@ namespace GammonX.Server.Services
                 return aggregateException.Flatten().InnerExceptions.FirstOrDefault() ?? aggregateException;
             }
             return ex;
-        }
-
-        internal async Task SendToClientAsync<T>(
-            string connectionId,
-            string serverEventName,
-            EventResponseContract<T> response,
-            CancellationToken cancellation = default) where T : EventPayloadBase
-        {
-            if (string.Equals(connectionId, WellKnownBotPlayers.ConnectionId, StringComparison.Ordinal))
-            {
-                return;
-            }
-
-            using var measurement = ServerMetrics.Measure(ServerMetrics.ExternalDuration, "signalr.send");
-            await _hubContext.Clients.Client(connectionId).SendAsync(serverEventName, response, cancellation);
-        }
-
-        internal async Task SendToGroupAsync<T>(
-            string groupName,
-            string serverEventName,
-            EventResponseContract<T> response,
-            CancellationToken cancellationToken = default) where T : EventPayloadBase
-        {
-            using var measurement = ServerMetrics.Measure(ServerMetrics.ExternalDuration, "signalr.send");
-            await _hubContext.Clients.Group(groupName).SendAsync(serverEventName, response, cancellationToken);
-        }
-
-        private async Task RemoveFromGroupAsync(
-            string connectionId,
-            string groupName,
-            CancellationToken cancellationToken = default)
-        {
-            if (string.Equals(connectionId, WellKnownBotPlayers.ConnectionId, StringComparison.Ordinal))
-            {
-                return;
-            }
-
-            await _hubContext.Groups.RemoveFromGroupAsync(connectionId, groupName, cancellationToken);
         }
 
         internal static string ConstructGroupName(Guid matchId)

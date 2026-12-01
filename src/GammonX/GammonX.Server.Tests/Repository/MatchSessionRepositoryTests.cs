@@ -16,6 +16,31 @@ namespace GammonX.Server.Tests.Repository
     {
         private readonly QueueKey _defaultKey = new(MatchVariant.Tavli, MatchModus.Normal, MatchType.FivePointGame);
 
+        [Fact]
+        public async Task RepositoryContractKeepsWorkingChangesPrivateUntilCommit()
+        {
+            // Arrange
+            IMatchSessionRepository repository = CreateRepo();
+            var matchId = Guid.NewGuid();
+            var player = new PlayerConnection(Guid.NewGuid(), "first");
+            await using var lease = await repository.AcquireStateAsync(matchId, TestContext.Current.CancellationToken);
+            var working = await lease.GetOrCreateAsync(_defaultKey);
+
+            // Act
+            working.JoinSession(player);
+            var before = await repository.GetPlayersMatchAsync(player.Id);
+            Assert.True(await lease.CommitAsync());
+            var after = await repository.GetPlayersMatchAsync(player.Id);
+
+            // Assert
+            Assert.Null(before);
+            Assert.NotNull(after);
+            Assert.NotSame(working, after);
+            Assert.Equal(matchId, after.Id);
+            Assert.True(await lease.TryRemoveAsync());
+            Assert.Null(await repository.GetAsync(matchId));
+        }
+
         [Theory]
         [InlineData(false)]
         [InlineData(true)]

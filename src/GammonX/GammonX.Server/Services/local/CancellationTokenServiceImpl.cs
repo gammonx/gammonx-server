@@ -13,7 +13,8 @@ namespace GammonX.Server.Services
 
         private readonly Lock _lock = new();
 
-        internal int Count
+        /// <inheritdoc />
+        public int Count
         {
             get
             {

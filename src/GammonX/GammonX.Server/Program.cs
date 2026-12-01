@@ -77,12 +77,15 @@ builder.Services.AddHostedService<RankedMatchmakingWorker>();
 builder.Services.AddHostedService<NormalMatchmakingWorker>();
 builder.Services.AddHostedService<BotMatchmakingWorker>();
 builder.Services.AddSingleton<MatchLobbyCleanupService>();
-builder.Services.AddSingleton<MatchSessionRepository>();
-builder.Services.AddSingleton<PlayerConnectionRepository>();
+builder.Services.AddSingleton<IMatchSessionRepository, MatchSessionRepository>();
+builder.Services.AddSingleton<IPlayerConnectionRepository, PlayerConnectionRepository>();
+builder.Services.AddSingleton<MatchParticipation>();
 builder.Services.AddSingleton<IMatchSessionFactory, MatchSessionFactory>();
 builder.Services.AddSingleton<IGameSessionFactory, GameSessionFactory>();
 builder.Services.AddSingleton<IDiceServiceFactory, DiceServiceFactory>();
 builder.Services.AddSingleton<ICancellationTokenService, CancellationTokenServiceImpl>();
+builder.Services.AddSingleton<IMatchEventDelivery, MatchEventDelivery>();
+builder.Services.AddSingleton<ITurnDeadlineRegistration, InMemoryTurnDeadlineRegistration>();
 builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddSingleton<MatchLifecycleService>();
 builder.Services.AddHostedService(services => services.GetRequiredService<MatchLifecycleService>());
@@ -160,12 +163,10 @@ builder.Services.Replace(ServiceDescriptor.Singleton<IHubProtocol, MetricsJsonHu
 
 builder.Services.AddHostedService(services =>
 {
-    var matches = services.GetRequiredService<MatchSessionRepository>();
-    var timers = (CancellationTokenServiceImpl)services.GetRequiredService<ICancellationTokenService>();
-    var normal = (MatchmakingServiceBaseImpl)services.GetRequiredKeyedService<IMatchmakingService>(MatchModus.Normal);
-    var ranked = (MatchmakingServiceBaseImpl)services.GetRequiredKeyedService<IMatchmakingService>(MatchModus.Ranked);
-    var bot = (MatchmakingServiceBaseImpl)services.GetRequiredKeyedService<IMatchmakingService>(MatchModus.Bot);
-    return new ServerStateMetrics(() => matches.Count, () => timers.Count, () => normal.LobbyCount + ranked.LobbyCount + bot.LobbyCount);
+    var matches = services.GetRequiredService<IMatchSessionRepository>();
+    var timers = services.GetRequiredService<ICancellationTokenService>();
+    var matchmaking = services.GetRequiredService<IMatchmakingService>();
+    return new ServerStateMetrics(() => matches.Count, () => timers.Count, () => matchmaking.LobbyCount);
 });
 // we add a health check for the game server itself
 builder.Services.AddHealthChecks()

@@ -10,7 +10,7 @@ namespace GammonX.Server.Services
 		// <inheritdoc />
 		public override MatchModus Modus => MatchModus.Unknown;
 
-		public UnknownMatchmakingService(PlayerConnectionRepository playerConnectionRepository)
+		public UnknownMatchmakingService(IPlayerConnectionRepository playerConnectionRepository)
 			: base(playerConnectionRepository)
 		{
 			// pass

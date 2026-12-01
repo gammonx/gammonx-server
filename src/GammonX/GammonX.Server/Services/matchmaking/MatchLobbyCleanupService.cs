@@ -1,11 +1,7 @@
 using GammonX.Server.Contracts;
 using GammonX.Server.Models;
 
-using Microsoft.AspNetCore.SignalR;
-
 using Serilog;
-
-using MatchSessionLease = GammonX.Server.Services.MatchSessionRepository.MatchSessionLease;
 
 namespace GammonX.Server.Services
 {
@@ -14,10 +10,10 @@ namespace GammonX.Server.Services
     /// </summary>
     public sealed class MatchLobbyCleanupService(
         IMatchmakingService matchmaking,
-        MatchSessionRepository matches,
-        PlayerConnectionRepository connections,
+        IMatchSessionRepository matches,
+        IPlayerConnectionRepository connections,
         ICancellationTokenService timers,
-        IHubContext<MatchLobbyHub> hub)
+        IMatchEventDelivery events)
     {
         private static readonly TimeSpan CleanupTimeout = TimeSpan.FromSeconds(1);
 
@@ -37,11 +33,9 @@ namespace GammonX.Server.Services
             try
             {
                 // A busy match must not prevent other expired lobbies from releasing their players.
-                var expired = mode.GetMatchLobbies()
-                    .TakeWhile(_ => !deadline.IsCancellationRequested)
-                    .Where(lobby => utcNow - lobby.CreatedAtUtc >= MatchLobby.StartTimeout);
-                
-                await Task.WhenAll(expired.Select(lobby => CleanupLobbyAsync(lobby.MatchId, utcNow, deadline.Token)));
+                var expired = await mode.FindExpiredLobbiesAsync(utcNow, deadline.Token);
+                await Task.WhenAll(expired.TakeWhile(_ => !deadline.IsCancellationRequested)
+                    .Select(matchId => CleanupLobbyAsync(matchId, utcNow, deadline.Token)));
                 
                 cancellationToken.ThrowIfCancellationRequested();
             }
@@ -55,15 +49,15 @@ namespace GammonX.Server.Services
         {
             await using var lease = await matches.AcquireStateAsync(matchId, cancellationToken);
             // Joining/start and expiry share this lease. Recheck after waiting for a start.
-            if (!matchmaking.TryFindMatchLobby(matchId, out var current) ||
-                current == null || utcNow - current.CreatedAtUtc < MatchLobby.StartTimeout)
+            var current = await matchmaking.FindLobbyAsync(matchId);
+            if (current == null || utcNow - current.CreatedAtUtc < MatchLobby.StartTimeout)
             {
                 return;
             }
 
             if (lease.HasStarted())
             {
-                matchmaking.TryRemoveMatchLobby(matchId);
+                await matchmaking.RemoveLobbyAsync(matchId);
                 return;
             }
 
@@ -76,12 +70,12 @@ namespace GammonX.Server.Services
         /// <returns>
         /// True if an unstarted lobby or session was removed; false if absent or started.
         /// </returns>
-        public Task<bool> TryCleanupUnstartedAsync(Guid matchId, MatchSessionLease lease)
+        public Task<bool> TryCleanupUnstartedAsync(Guid matchId, IMatchSessionLease lease)
         {
             return TryCleanupUnstartedAsync(matchId, lease, CancellationToken.None);
         }
 
-        internal async Task<bool> TryCleanupUnstartedAsync(Guid matchId, MatchSessionLease lease, CancellationToken cancellationToken)
+        internal async Task<bool> TryCleanupUnstartedAsync(Guid matchId, IMatchSessionLease lease, CancellationToken cancellationToken)
         {
             var match = lease.Get();
             if (match?.StartedAt != null)
@@ -89,7 +83,7 @@ namespace GammonX.Server.Services
                 return false;
             }
 
-            matchmaking.TryFindMatchLobby(matchId, out var lobby);
+            var lobby = await matchmaking.FindLobbyAsync(matchId);
             if (match == null && lobby == null)
             {
                 return false;
@@ -101,27 +95,30 @@ namespace GammonX.Server.Services
             var players = playerIds.Select(connections.Get).Where(player => player != null && !player.IsBot).ToArray();
             var groupName = $"match_{matchId}";
 
-            matchmaking.TryRemoveMatchLobby(matchId);
-            lease.TryRemove();
+            await matchmaking.RemoveLobbyAsync(matchId);
+            await lease.TryRemoveAsync();
             timers.CancelForMatch(matchId, CancellationTokenCategory.Turn);
             timers.CancelForMatch(matchId, CancellationTokenCategory.Disconnect);
 
             foreach (var player in players)
             {
-                // Another participation is possible today, dont remove its shared connection.
-                if (matches.GetPlayersMatch(player!.Id) == null &&
-                    !matchmaking.GetQueueEntries().Any(entry => entry.PlayerId == player.Id) &&
-                    !matchmaking.GetMatchLobbies().Any(other => other.Player1.Id == player.Id || other.Player2?.Id == player.Id))
+                if (await matches.GetPlayersMatchAsync(player!.Id) == null &&
+                    !await matchmaking.HasPendingParticipationAsync(player.Id))
                 {
                     connections.TryRemove(player.Id);
                 }
+            }
+
+            foreach (var playerId in playerIds)
+            {
+                await matchmaking.ReleaseParticipationAsync(playerId, matchId);
             }
 
             // Cleanup must complete even if a client cannot receive its final notification.
             try
             {
                 var response = new EventResponseContract<EmptyEventPayload>(ServerEventTypes.ForceDisconnectEvent, new EmptyEventPayload());
-                await hub.Clients.Group(groupName).SendAsync(ServerEventTypes.ForceDisconnectEvent, response, cancellationToken).WaitAsync(cancellationToken);
+                await events.SendToGroupAsync(groupName, ServerEventTypes.ForceDisconnectEvent, response, cancellationToken).WaitAsync(cancellationToken);
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
@@ -138,7 +135,7 @@ namespace GammonX.Server.Services
                 {
                     try
                     {
-                        await hub.Groups.RemoveFromGroupAsync(player.ConnectionId, groupName, cancellationToken).WaitAsync(cancellationToken);
+                        await events.RemoveFromGroupAsync(player.ConnectionId, groupName, cancellationToken).WaitAsync(cancellationToken);
                     }
                     catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
                     {

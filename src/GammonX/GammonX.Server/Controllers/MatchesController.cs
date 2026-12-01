@@ -8,6 +8,8 @@ using GammonX.Server.Services;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 
+using System.Security.Claims;
+
 namespace GammonX.Server.Controllers
 {
     [ApiController]
@@ -35,15 +37,17 @@ namespace GammonX.Server.Controllers
             {
                 var queueKey = new QueueKey(req.MatchVariant, req.MatchModus, req.MatchType, req.BotLevel ?? BotLevel.Unknown);
                 var matchMakingService = _serviceProvider.GetRequiredKeyedService<IMatchmakingService>(queueKey.MatchModus);
-                // TODO: we have to check if the requesting player is already part of an active match
-                // if yes he may corrupt the player connection repository entry
+                if (!IsCaller(req.PlayerId))
+                {
+                    return Forbid();
+                }
                 var queueEntry = await matchMakingService.JoinQueueAsync(req.PlayerId, queueKey);
                 
                 RequestQueueEntryPayload payload;
-                if (req.MatchModus == MatchModus.Bot && matchMakingService.TryFindMatchLobby(queueEntry.Id, out var lobby) && lobby != null)
+                if (req.MatchModus == MatchModus.Bot && await matchMakingService.FindParticipantMatchAsync(req.PlayerId, queueEntry.Id) is Guid matchId)
                 {
                     // we can directly return a proper match lobby id for bot modus joins
-                    payload = lobby.ToPayload();
+                    payload = Matched(matchId);
                 }
                 else
                 {
@@ -67,8 +71,11 @@ namespace GammonX.Server.Controllers
             try
             {
                 var matchMakingService = _serviceProvider.GetRequiredKeyedService<IMatchmakingService>(req.MatchModus);
-                if (matchMakingService.TryFindQueueEntry(queueId, out var queueEntry) && 
-                    queueEntry != null &&
+                if (!IsCaller(req.PlayerId))
+                {
+                    return Forbid();
+                }
+                if (await matchMakingService.FindPendingAsync(req.PlayerId, queueId, renew: false) is { } queueEntry &&
                     await matchMakingService.LeaveQueueAsync(queueEntry))
                 {
                     var payload = queueEntry.ToPayload();
@@ -76,7 +83,7 @@ namespace GammonX.Server.Controllers
                     var response = new ResponseContract<RequestQueueEntryPayload>("OK", payload);
                     return Ok(response);
                 }
-                if (matchMakingService.TryFindMatchLobby(queueId, out _))
+                if (await matchMakingService.FindParticipantMatchAsync(req.PlayerId, queueId) != null)
                 {
                     var payloadError = new RequestErrorPayload("QUEUE_ERROR", "Unable to cancel the queue entry. Matchlobby was already created");
                     var responseError = new ResponseContract<RequestErrorPayload>("ERROR", payloadError);
@@ -95,25 +102,26 @@ namespace GammonX.Server.Controllers
         }
 
         [HttpPost("queues/{queueId}")]
-        public IActionResult GetStatusAsync([FromRoute] Guid queueId, [FromBody] StatusRequest req)
+        public async Task<IActionResult> GetStatusAsync([FromRoute] Guid queueId, [FromBody] StatusRequest req)
         {
             try
             {
                 var matchMakingService = _serviceProvider.GetRequiredKeyedService<IMatchmakingService>(req.MatchModus);
                 // A missing pending entry can already have a published lobby under the same ID.
-                if (matchMakingService.TryFindQueueEntry(queueId, out var queueEntry) && queueEntry != null)
+                if (!IsCaller(req.PlayerId))
                 {
-                    // renew TTL
-                    matchMakingService.TouchQueueEntry(queueId);
-                    // match lobby was not yet created, return queue id
+                    return Forbid();
+                }
+                if (await matchMakingService.FindPendingAsync(req.PlayerId, queueId, renew: true) is { } queueEntry)
+                {
                     var payload = queueEntry.ToPayload();
                     var response = new ResponseContract<RequestQueueEntryPayload>("OK", payload);
                     return Ok(response);
                 }
 
-                if (matchMakingService.TryFindMatchLobby(queueId, out var matchLobby) && matchLobby != null)
+                if (await matchMakingService.FindParticipantMatchAsync(req.PlayerId, queueId) is Guid matchId)
                 {
-                    var payload = matchLobby.ToPayload();
+                    var payload = Matched(matchId);
                     var response = new ResponseContract<RequestQueueEntryPayload>("OK", payload);
                     
                     return Ok(response);
@@ -130,6 +138,25 @@ namespace GammonX.Server.Controllers
                 var response = new ResponseContract<RequestErrorPayload>("ERROR", payload);
                 return BadRequest(response);
             }
+        }
+
+        private static RequestQueueEntryPayload Matched(Guid matchId)
+        {
+            return new() { MatchId = matchId, Status = QueueEntryStatus.OpponentFound };
+        }
+
+        private bool IsCaller(Guid playerId)
+        {
+            var user = HttpContext?.User;
+            if (user?.Identity?.IsAuthenticated != true)
+            {
+                // The development policy permits callers without a signed-in identity.
+                return true;
+            }
+
+            var claim = user.FindFirst("playerId") ?? user.FindFirst(ClaimTypes.NameIdentifier) ?? user.FindFirst("sub");
+
+            return Guid.TryParse(claim?.Value, out var caller) && caller == playerId;
         }
     }
 }

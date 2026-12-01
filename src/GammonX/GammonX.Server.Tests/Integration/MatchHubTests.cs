@@ -109,8 +109,14 @@ namespace GammonX.Server.Tests.Integration
             fixture.Clients.Verify(value => value.Client(started.Player1.ConnectionId), Times.AtLeastOnce);
             fixture.Clients.Verify(value => value.Client(WellKnownBotPlayers.ConnectionId), Times.Never);
 
+            var matchmaking = GetService(modus);
+            Assert.Equal(id, await matchmaking.FindParticipantMatchAsync(started.Player1.Id, fixture.QueueId));
             await fixture.Hub.ResignMatchAsync(id.ToString());
             Assert.Null(_matchRepo.Get(id));
+            Assert.Null(await matchmaking.FindParticipantMatchAsync(started.Player1.Id, fixture.QueueId));
+            var next = await matchmaking.JoinQueueAsync(started.Player1.Id,
+                new QueueKey(MatchVariant.Backgammon, modus, MatchType.SevenPointGame, BotLevel.Hard));
+            Assert.NotEqual(fixture.QueueId, next.Id);
             _workQueueService.Verify(value => value.EnqueueRatingProcessingAsync(
                 It.Is<MatchRecordContracts>(records => records.Player1.Id == id && records.Player2.PlayerId == started.Player2.Id),
                 It.IsAny<CancellationToken>()), modus == MatchModus.Ranked ? Times.Once() : Times.Never());
@@ -478,7 +484,7 @@ namespace GammonX.Server.Tests.Integration
             Assert.True(secondTimer.IsCancellationRequested);
             Assert.NotNull(_matchRepo.Get(lobby.MatchId));
             _playerConnRepo.AddOrUpdate(lobby.Player1.Id, "first");
-            var deadline = hub.Lifecycle.RegisterJoinDeadline(lobby, _matchRepo.Get(lobby.MatchId), lobby.Player1.Id, "first")!;
+            var deadline = (await hub.Lifecycle.RegisterJoinDeadlineAsync(lobby, _matchRepo.Get(lobby.MatchId), lobby.Player1.Id, "first"))!;
             using var generation = deadline.Token;
             _deadlineClock.SetUtcNow(deadline.ExpiresAt);
             await hub.Lifecycle.HandleTurnTimeoutAsync(deadline, TestContext.Current.CancellationToken);
@@ -2724,7 +2730,7 @@ namespace GammonX.Server.Tests.Integration
             await using var lease = await _matchRepo.AcquireStateAsync(matchId);
             var match = lease.Get();
             Assert.NotNull(match);
-            var deadline = hub.Lifecycle.RegisterTurnDeadline(match, playerId);
+            var deadline = (await hub.Lifecycle.RegisterTurnDeadlineAsync(match, playerId));
             Assert.NotNull(deadline);
             using var generation = deadline.Token;
             await lease.DisposeAsync();
@@ -2740,7 +2746,7 @@ namespace GammonX.Server.Tests.Integration
             var playerId = match.Player1.Id;
             await using var lease = await _matchRepo.AcquireStateAsync(match.Id, TestContext.Current.CancellationToken);
             var current = lease.Get()!;
-            var original = hub.Lifecycle.RegisterTurnDeadline(current, playerId)!;
+            var original = (await hub.Lifecycle.RegisterTurnDeadlineAsync(current, playerId))!;
             using var originalGeneration = original.Token;
             _deadlineClock.SetUtcNow(original.ExpiresAt);
 
@@ -2751,7 +2757,7 @@ namespace GammonX.Server.Tests.Integration
             game.NextTurn(current.Player2.Id);
             game.NextTurn(playerId);
             Assert.True(lease.Commit());
-            var replacement = hub.Lifecycle.RegisterTurnDeadline(current, playerId)!;
+            var replacement = (await hub.Lifecycle.RegisterTurnDeadlineAsync(current, playerId))!;
             using var replacementGeneration = replacement.Token;
             await lease.DisposeAsync();
             await expiry;
@@ -2789,7 +2795,7 @@ namespace GammonX.Server.Tests.Integration
                 current.ResignGame(current.Player2.Id);
             }
             Assert.True(lease.Commit());
-            var deadline = hub.Lifecycle.RegisterTurnDeadline(current, playerId)!;
+            var deadline = (await hub.Lifecycle.RegisterTurnDeadlineAsync(current, playerId))!;
             using var generation = deadline.Token;
             Assert.Equal(action, deadline.Obligation.Action);
             _deadlineClock.SetUtcNow(deadline.ExpiresAt);
@@ -2839,7 +2845,7 @@ namespace GammonX.Server.Tests.Integration
             var player = fixture.Session.Player1.Id;
             await hub.StartMatchAsync(id.ToString());
             await using var lease = await _matchRepo.AcquireStateAsync(id, TestContext.Current.CancellationToken);
-            var original = hub.Lifecycle.RegisterTurnDeadline(lease.Get()!, player)!;
+            var original = (await hub.Lifecycle.RegisterTurnDeadlineAsync(lease.Get()!, player))!;
             using var generation = original.Token;
             _deadlineClock.SetUtcNow(original.ExpiresAt);
 
@@ -2869,7 +2875,7 @@ namespace GammonX.Server.Tests.Integration
             var player = match.Player1.Id;
             await using var lease = await _matchRepo.AcquireStateAsync(match.Id, TestContext.Current.CancellationToken);
             var current = lease.Get()!;
-            var deadline = hub.Lifecycle.RegisterTurnDeadline(current, player)!;
+            var deadline = (await hub.Lifecycle.RegisterTurnDeadlineAsync(current, player))!;
             using var generation = deadline.Token;
             var game = current.GetGameSession(1)!;
             game.SetDiceRolls([2, 1], true);
@@ -2901,7 +2907,7 @@ namespace GammonX.Server.Tests.Integration
         {
             // Arrange
             var (match, hub, _) = await CreatePersistenceFixture();
-            var deadline = hub.Lifecycle.RegisterTurnDeadline(match, match.Player1.Id)!;
+            var deadline = (await hub.Lifecycle.RegisterTurnDeadlineAsync(match, match.Player1.Id))!;
             using var generation = deadline.Token;
             using var disconnect = new CancellationTokenSource();
             var disconnectKey = new CancellationTokenKey
@@ -2990,7 +2996,7 @@ namespace GammonX.Server.Tests.Integration
             var (match, hub, _) = await CreatePersistenceFixture();
             var lifecycle = hub.Lifecycle;
             await using var lease = await _matchRepo.AcquireStateAsync(match.Id, TestContext.Current.CancellationToken);
-            var deadline = lifecycle.RegisterTurnDeadline(match, match.Player1.Id)!;
+            var deadline = (await lifecycle.RegisterTurnDeadlineAsync(match, match.Player1.Id))!;
             _deadlineClock.SetUtcNow(deadline.ExpiresAt);
             var expiry = lifecycle.RunTurnTimerAsync(deadline);
             Assert.False(expiry.IsCompleted);
@@ -3028,7 +3034,7 @@ namespace GammonX.Server.Tests.Integration
                 });
             _workQueueService.Setup(queue => queue.EnqueueGameResultAsync(It.IsAny<GameRecordContracts>(), It.IsAny<CancellationToken>()))
                 .Callback(() => published.SetResult()).Returns(Task.CompletedTask);
-            var deadline = hub.Lifecycle.RegisterTurnDeadline(match, match.Player1.Id)!;
+            var deadline = (await hub.Lifecycle.RegisterTurnDeadlineAsync(match, match.Player1.Id))!;
             var timer = hub.Lifecycle.RunTurnTimerAsync(deadline);
             hub.Dispose();
             var cancellation = TestContext.Current.CancellationToken;
@@ -3263,13 +3269,14 @@ namespace GammonX.Server.Tests.Integration
             var services = new ServiceCollection();
             services.AddSingleton(_workQueueService.Object);
             services.AddSingleton(matchmakingService);
-            services.AddSingleton(_matchRepo);
+            services.AddSingleton<IMatchSessionRepository>(_matchRepo);
+            services.AddSingleton<ITurnDeadlineRegistration, InMemoryTurnDeadlineRegistration>();
             services.AddSingleton<MatchLobbyCleanupService>();
             services.AddSingleton<MatchLifecycleService>();
             services.AddSingleton(diceFactory ?? _diceFactory);
             services.AddKeyedSingleton(WellKnownBotServices.WildBg, _wildBgBot);
             services.AddKeyedSingleton(WellKnownBotServices.Mars, botService ?? _marsBot);
-            services.AddSingleton(_playerConnRepo);
+            services.AddSingleton<IPlayerConnectionRepository>(_playerConnRepo);
             services.AddSingleton(_cancellationTokenService);
             services.AddSingleton(_botRecovery);
             services.AddSingleton<TimeProvider>(_deadlineClock);
@@ -3283,6 +3290,7 @@ namespace GammonX.Server.Tests.Integration
             context.SetupGet(value => value.Clients).Returns(background.Object);
             context.SetupGet(value => value.Groups).Returns(groups ?? new Mock<IGroupManager>().Object);
             services.AddSingleton(context.Object);
+            services.AddSingleton<IMatchEventDelivery, MatchEventDelivery>();
             return services.BuildServiceProvider();
         }
 

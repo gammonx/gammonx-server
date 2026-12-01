@@ -1,4 +1,4 @@
-﻿using GammonX.Models.Contracts;
+using GammonX.Models.Contracts;
 using GammonX.Models.Enums;
 
 using GammonX.Server.Models;
@@ -231,6 +231,12 @@ namespace GammonX.Server.Tests
             matcher.AddService(MatchModus.Bot, botMatcher);
 
             var queueKey = new QueueKey(variant, modus, type, BotLevel.Hard);
+            MatchmakingServiceBaseImpl mode = modus switch
+            {
+                MatchModus.Normal => normalMatcher,
+                MatchModus.Ranked => rankedMatcher,
+                _ => botMatcher
+            };
 
             const int playerCount = 100;
 
@@ -239,7 +245,7 @@ namespace GammonX.Server.Tests
 
             foreach (var entry in entries)
             {
-                matcher.Enqueue(entry);
+                mode.Enqueue(entry);
             }
 
             // run matcher concurrently
@@ -309,6 +315,12 @@ namespace GammonX.Server.Tests
             matcher.AddService(MatchModus.Bot, botMatcher);
 
             var queueKey = new QueueKey(variant, modus, type, BotLevel.Hard);
+            MatchmakingServiceBaseImpl mode = modus switch
+            {
+                MatchModus.Normal => normalMatcher,
+                MatchModus.Ranked => rankedMatcher,
+                _ => botMatcher
+            };
 
             var initialEntries = Enumerable.Range(0, 20)
                 .Select(_ => CreateQueueEntry(queueKey, 1500))
@@ -316,7 +328,7 @@ namespace GammonX.Server.Tests
 
             foreach (var entry in initialEntries)
             {
-                matcher.Enqueue(entry);
+                mode.Enqueue(entry);
             }
 
             var matchTask = Task.Run(matcher.MatchQueuedPlayersAsync, TestContext.Current.CancellationToken);
@@ -325,7 +337,7 @@ namespace GammonX.Server.Tests
             {
                 for (int i = 0; i < 20; i++)
                 {
-                    matcher.Enqueue(CreateQueueEntry(queueKey, 1500));
+                    mode.Enqueue(CreateQueueEntry(queueKey, 1500));
                 }
             },
             TestContext.Current.CancellationToken);
@@ -400,23 +412,32 @@ namespace GammonX.Server.Tests
         }
 
         [Fact]
-        public async Task DuplicatePlayerEnqueueThrows()
+        public async Task ConcurrentJoinsAcrossModesReserveOnlyOneParticipation()
         {
             var playerConnRepo = new PlayerConnectionRepository();
-            var matcher = new NormalMatchmakingService(playerConnRepo);
+            var participation = new MatchParticipation();
+            var matcher = new NormalMatchmakingService(playerConnRepo, participation);
+            var bot = new BotMatchmakingService(playerConnRepo, participation);
             var queueKey = new QueueKey(MatchVariant.Backgammon, MatchModus.Normal, MatchType.CashGame, BotLevel.Hard);
             var playerId = Guid.NewGuid();
 
-            var entry1 = new QueueEntry(Guid.NewGuid(), playerId, queueKey, DateTime.UtcNow, 1500);
-            matcher.Enqueue(entry1);
+            var botKey = queueKey with { MatchModus = MatchModus.Bot };
 
-            // we attempt to enqueue same player again
-            _ = new QueueEntry(Guid.NewGuid(), playerId, queueKey, DateTime.UtcNow, 1500);
-            
-            var exception = await Assert.ThrowsAsync<InvalidOperationException>(
-                () => matcher.JoinQueueAsync(playerId, queueKey)
-            );
-            Assert.Contains("already part of a match lobby queue", exception.Message);
+            // Act
+            var joins = new[] {
+                Task.Run(() => matcher.JoinQueueAsync(playerId, queueKey)),
+                Task.Run(() => bot.JoinQueueAsync(playerId, botKey))
+            };
+            await Assert.ThrowsAsync<InvalidOperationException>(() => Task.WhenAll(joins));
+
+            // Assert
+            var entry = await Assert.Single(joins, task => task.IsCompletedSuccessfully);
+            Assert.Equal(1, matcher.GetQueueEntries().Length + bot.LobbyCount);
+            if (entry.QueueKey.MatchModus == MatchModus.Normal)
+            {
+                Assert.True(await matcher.LeaveQueueAsync(entry));
+                Assert.NotNull(await bot.JoinQueueAsync(playerId, botKey));
+            }
         }
 
         [Fact]
@@ -658,10 +679,10 @@ namespace GammonX.Server.Tests
             var queueKeyBot = new QueueKey(MatchVariant.Backgammon, MatchModus.Bot, MatchType.CashGame, BotLevel.Hard);
 
             // we enqueue 2 normal and 2 bot players
-            composite.Enqueue(CreateQueueEntry(queueKeyNormal, 1500));
-            composite.Enqueue(CreateQueueEntry(queueKeyNormal, 1500));
-            composite.Enqueue(CreateQueueEntry(queueKeyBot, 1500));
-            composite.Enqueue(CreateQueueEntry(queueKeyBot, 1500));
+            normalMatcher.Enqueue(CreateQueueEntry(queueKeyNormal, 1500));
+            normalMatcher.Enqueue(CreateQueueEntry(queueKeyNormal, 1500));
+            botMatcher.Enqueue(CreateQueueEntry(queueKeyBot, 1500));
+            botMatcher.Enqueue(CreateQueueEntry(queueKeyBot, 1500));
 
             await composite.MatchQueuedPlayersAsync();
 

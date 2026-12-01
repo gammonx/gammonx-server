@@ -9,14 +9,12 @@ using GammonX.Server.Models;
 
 using Serilog;
 
-using MatchSessionLease = GammonX.Server.Services.MatchSessionRepository.MatchSessionLease;
-
 namespace GammonX.Server.Services
 {
     internal sealed partial class MatchLifecycleService
     {
         internal async Task PerformOfferDoubleAsync(
-            MatchSessionLease matchLock,
+            IMatchSessionLease matchLock,
             IMatchSessionModel matchSession,
             IDoubleCubeMatchSession doubleCubeSession,
             Guid offeringPlayerId,
@@ -26,7 +24,7 @@ namespace GammonX.Server.Services
             doubleCubeSession.OfferDouble(offeringPlayerId);
             CancelTimersFor(matchSession.Id, offeringPlayerId, CancellationTokenCategory.Turn);
 
-            matchLock.Commit();
+            await matchLock.CommitAsync();
             var offeredPlayerId = matchLock.GetOtherPlayerId(offeringPlayerId);
 
             if (matchLock.IsBotPlayer(offeredPlayerId))
@@ -35,24 +33,24 @@ namespace GammonX.Server.Services
             }
             else
             {
-                StartTurnTimer(matchSession, offeredPlayerId);
+                await StartTurnTimerAsync(matchSession, offeredPlayerId);
 
                 // the player who is offering the double is waiting for a response
                 var callingPlayerGameSession = matchSession.GetGameState(offeringPlayerId);
                 var callingPlayerContract = new EventResponseContract<EventGameStatePayload>(ServerEventTypes.DoubleOfferedEvent, callingPlayerGameSession);
                 var callingConnectionId = matchLock.GetPlayerConnectionId(offeringPlayerId);
-                await SendToClientAsync(callingConnectionId, ServerEventTypes.DoubleOfferedEvent, callingPlayerContract, cancellationToken);
+                await _events.SendToClientAsync(callingConnectionId, ServerEventTypes.DoubleOfferedEvent, callingPlayerContract, cancellationToken);
 
                 // the player who got the double offered has to accept or decline it
                 var otherPlayerGameSession = matchSession.GetGameState(offeredPlayerId);
                 var otherPlayerContract = new EventResponseContract<EventGameStatePayload>(ServerEventTypes.DoubleOfferedEvent, otherPlayerGameSession);
                 var otherPlayerConnectionId = matchLock.GetPlayerConnectionId(offeredPlayerId);
-                await SendToClientAsync(otherPlayerConnectionId, ServerEventTypes.DoubleOfferedEvent, otherPlayerContract, cancellationToken);
+                await _events.SendToClientAsync(otherPlayerConnectionId, ServerEventTypes.DoubleOfferedEvent, otherPlayerContract, cancellationToken);
             }
         }
 
         internal async Task PerformAcceptDoubleAsync(
-            MatchSessionLease matchLock,
+            IMatchSessionLease matchLock,
             IMatchSessionModel matchSession,
             IDoubleCubeMatchSession doubleCubeSession,
             Guid offeredPlayerId,
@@ -62,7 +60,7 @@ namespace GammonX.Server.Services
             CancelTimersFor(matchSession.Id, offeredPlayerId, CancellationTokenCategory.Turn);
 
             var offeringPlayerId = matchLock.GetOtherPlayerId(offeredPlayerId);
-            matchLock.Commit();
+            await matchLock.CommitAsync();
 
             if (matchLock.IsBotPlayer(offeringPlayerId))
             {
@@ -74,19 +72,19 @@ namespace GammonX.Server.Services
             {
                 // doubles can only be offered/accepted/declined at the start of a turn and before the dices got rolled
                 // Therefore, the next command must be the roll command
-                StartTurnTimer(matchSession, offeringPlayerId);
+                await StartTurnTimerAsync(matchSession, offeringPlayerId);
 
                 await SendGameState(ServerEventTypes.DoubleAcceptedEvent, matchSession, cancellationToken);
             }
         }
 
-        internal async Task PerformDeclineDoubleAsync(MatchSessionLease matchLock, IMatchSessionModel matchSession, IDoubleCubeMatchSession doubleCubeSession, Guid offeredPlayerId)
+        internal async Task PerformDeclineDoubleAsync(IMatchSessionLease matchLock, IMatchSessionModel matchSession, IDoubleCubeMatchSession doubleCubeSession, Guid offeredPlayerId)
         {
             // declining a double offer automatically loses the current game round
             doubleCubeSession.DeclineDouble(offeredPlayerId);
             CancelTimersFor(matchSession.Id, offeredPlayerId, CancellationTokenCategory.Turn);
 
-            matchLock.Commit();
+            await matchLock.CommitAsync();
             // check if this was the last game round of the match
             if (matchSession.IsMatchOver())
             {
@@ -101,18 +99,18 @@ namespace GammonX.Server.Services
         }
 
         internal async Task PerformRollAsync(
-            MatchSessionLease matchLock,
+            IMatchSessionLease matchLock,
             IMatchSessionModel matchSession,
             Guid callingPlayerId,
             CancellationToken cancellationToken = default)
         {
             matchSession.RollDices(callingPlayerId);
-            matchLock.Commit();
+            await matchLock.CommitAsync();
             await SendGameState(ServerEventTypes.GameStateEvent, matchSession, cancellationToken);
         }
 
         internal async Task PerformMoveAsync(
-            MatchSessionLease matchLock,
+            IMatchSessionLease matchLock,
             IMatchSessionModel matchSession,
             Guid callingPlayerId,
             int from,
@@ -120,7 +118,7 @@ namespace GammonX.Server.Services
             CancellationToken cancellationToken = default)
         {
             var gameOver = matchSession.MoveCheckers(callingPlayerId, from, to);
-            matchLock.Commit();
+            await matchLock.CommitAsync();
 
             try
             {
@@ -138,7 +136,7 @@ namespace GammonX.Server.Services
         }
 
         internal async Task PerformBotTurnAsync(
-            MatchSessionLease matchLock,
+            IMatchSessionLease matchLock,
             IMatchSessionModel matchSession,
             Guid botPlayerId,
             CancellationToken disconnected,
@@ -172,7 +170,7 @@ namespace GammonX.Server.Services
             }
             catch (Exception ex)
             {
-                if (GetActiveBotGame(_matchRepository.Get(turn.MatchId), turn) != null)
+                if (GetActiveBotGame(await _matchRepository.GetAsync(turn.MatchId), turn) != null)
                 {
                     // we schedule a bot retry once, if this fails to we close the match as inconclusive (no rating change)
                     _botRecovery.Schedule(turn, disconnected, RecoverBotTurnAsync);
@@ -184,7 +182,7 @@ namespace GammonX.Server.Services
         }
 
         private async Task RunBotTurnAsync(
-            MatchSessionLease matchLock,
+            IMatchSessionLease matchLock,
             IMatchSessionModel matchSession,
             BotTurnIdentity turn,
             CancellationToken cancellationToken,
@@ -298,9 +296,9 @@ namespace GammonX.Server.Services
             }
 
             matchSession.EndTurn(turn.BotId);
-            matchLock.Commit();
+            await matchLock.CommitAsync();
 
-            StartTurnTimer(matchSession, matchLock.GetOtherPlayerId(turn.BotId));
+            await StartTurnTimerAsync(matchSession, matchLock.GetOtherPlayerId(turn.BotId));
             await SendGameState(ServerEventTypes.GameStateEvent, matchSession, cancellationToken);
         }
 
@@ -385,7 +383,7 @@ namespace GammonX.Server.Services
             {
                 Log.Error(ex, "Automatic bot turn recovery failed for match {MatchId}, game {GameId}, turn {TurnNumber}.", turn.MatchId, turn.GameId, turn.TurnNumber);
 
-                var committed = _matchRepository.Get(turn.MatchId);
+                var committed = await _matchRepository.GetAsync(turn.MatchId);
                 if (committed == null || GetActiveBotGame(committed, turn) == null)
                 {
                     return;

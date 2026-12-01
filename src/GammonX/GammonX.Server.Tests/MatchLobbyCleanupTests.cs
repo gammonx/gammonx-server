@@ -49,7 +49,7 @@ namespace GammonX.Server.Tests
             var hub = new Mock<IHubContext<MatchLobbyHub>>();
             hub.SetupGet(value => value.Clients).Returns(clients.Object);
             hub.SetupGet(value => value.Groups).Returns(_groups.Object);
-            return (mode, lobby!, new MatchLobbyCleanupService(mode, _matches, _connections, _timers, hub.Object), queueIds);
+            return (mode, lobby!, new MatchLobbyCleanupService(mode, _matches, _connections, _timers, new MatchEventDelivery(hub.Object)), queueIds);
         }
 
         [Theory]
@@ -83,6 +83,8 @@ namespace GammonX.Server.Tests
             }
             _client.Verify(value => value.SendCoreAsync(ServerEventTypes.ForceDisconnectEvent,
                 It.IsAny<object[]>(), It.IsAny<CancellationToken>()), Times.Once);
+            var next = await fixture.Mode.JoinQueueAsync(lobby.Player1.Id, lobby.QueueKey);
+            Assert.DoesNotContain(next.Id, fixture.QueueIds);
         }
 
         [Theory]

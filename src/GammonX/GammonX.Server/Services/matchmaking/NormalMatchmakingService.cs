@@ -12,8 +12,8 @@ namespace GammonX.Server.Services
         // <inheritdoc />
         public override MatchModus Modus => MatchModus.Normal;
 
-        public NormalMatchmakingService(PlayerConnectionRepository playerConnectionRepository)
-            : base(playerConnectionRepository)
+        public NormalMatchmakingService(IPlayerConnectionRepository playerConnectionRepository, MatchParticipation? participation = null)
+            : base(playerConnectionRepository, participation)
         {
             // pass
         }
@@ -26,17 +26,10 @@ namespace GammonX.Server.Services
                 throw new InvalidOperationException("match modus must be of type normal in order to join this queue");
             }
 
-            if (_queueEntries.Any(ml => ml.Value.PlayerId == playerId))
-            {
-                throw new InvalidOperationException($"Player '{playerId}' is already part of a match lobby queue");
-            }
-
             // A clients bot difficulty preference must not split the normal queue.
             var entry = new QueueEntry(Guid.NewGuid(), playerId, queueKey with { BotLevel = BotLevel.Unknown }, DateTime.UtcNow, 0);
 
-            Enqueue(entry);
-
-            return Task.FromResult(entry);
+            return Task.FromResult(Participation.Join(entry, () => Enqueue(entry)));
         }
 
         // <inheritdoc />

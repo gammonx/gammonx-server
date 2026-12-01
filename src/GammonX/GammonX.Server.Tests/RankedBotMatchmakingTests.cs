@@ -16,6 +16,33 @@ public class RankedBotMatchmakingTests
 {
     private static readonly QueueKey Key = new(MatchVariant.Backgammon, MatchModus.Ranked, MatchType.FivePointGame);
 
+    [Fact]
+    public async Task RankedRetryKeepsOriginalMatchAfterLobbyRemoval()
+    {
+        // Arrange
+        var repository = new Mock<IRepositoryClient>();
+        var service = new RankedMatchmakingService(new PlayerConnectionRepository(), repository.Object);
+        var playerId = Guid.NewGuid();
+        var entry = await service.JoinQueueAsync(playerId, Key);
+        await service.MatchQueuedPlayersAsync();
+        var matchId = Assert.Single(service.GetMatchLobbies()).MatchId;
+        Assert.True(service.TryRemoveMatchLobby(matchId));
+
+        // Act
+        var retry = await service.JoinQueueAsync(playerId, Key);
+
+        // Assert
+        Assert.Equal(entry.Id, retry.Id);
+        Assert.Equal(matchId, await service.FindParticipantMatchAsync(playerId, entry.Id));
+        Assert.Null(await service.FindParticipantMatchAsync(Guid.NewGuid(), matchId));
+        repository.Verify(r => r.GetRatingAsync(playerId, Key.MatchVariant, Key.MatchType, It.IsAny<CancellationToken>()), Times.Once);
+        await service.ReleaseParticipationAsync(playerId, matchId);
+        var next = await service.JoinQueueAsync(playerId, Key);
+        Assert.NotEqual(entry.Id, next.Id);
+        await service.ReleaseParticipationAsync(playerId, matchId);
+        Assert.Equal(next.Id, (await service.JoinQueueAsync(playerId, Key)).Id);
+    }
+
     [Theory]
     [InlineData(999, BotLevel.Easy)]
     [InlineData(1000, BotLevel.Medium)]

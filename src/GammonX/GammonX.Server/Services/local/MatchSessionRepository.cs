@@ -9,14 +9,15 @@ namespace GammonX.Server.Services
     /// <summary>
     /// Stores match snapshots and provides exclusive leases for changing them.
     /// </summary>
-    public sealed class MatchSessionRepository
+    public sealed class MatchSessionRepository : IMatchSessionRepository
     {
         /// <summary>
         /// Returns the given match session by its match id.
         /// </summary>
         private readonly ConcurrentDictionary<Guid, IMatchSessionModel> _sessions = new();
 
-        internal int Count => _sessions.Count;
+        /// <inheritdoc />
+        public int Count => _sessions.Count;
 
         private readonly IMatchSessionFactory _matchSessionFactory;
 
@@ -123,6 +124,18 @@ namespace GammonX.Server.Services
             return (IMatchSessionModel?)session?.Clone();
         }
 
+        // <inheritdoc />
+        async Task<IMatchSessionLease> IMatchSessionRepository.AcquireStateAsync(Guid matchId, CancellationToken cancellationToken)
+        {
+            return await AcquireStateAsync(matchId, cancellationToken);
+        }
+
+        /// <inheritdoc />
+        public ValueTask<IMatchSessionModel?> GetAsync(Guid matchId) => ValueTask.FromResult(Get(matchId));
+
+        /// <inheritdoc />
+        public ValueTask<IMatchSessionModel?> GetPlayersMatchAsync(Guid playerId) => ValueTask.FromResult(GetPlayersMatch(playerId));
+
         internal sealed class MatchLock
         {
             public readonly SemaphoreSlim Semaphore = new(1, 1);
@@ -133,7 +146,7 @@ namespace GammonX.Server.Services
         /// <summary>
         /// Exclusive access to one matchs working snapshot and persistence operations.
         /// </summary>
-        public sealed class MatchSessionLease : IAsyncDisposable
+        public sealed class MatchSessionLease : IMatchSessionLease
         {
             private readonly MatchSessionRepository _repository;
 
@@ -186,7 +199,7 @@ namespace GammonX.Server.Services
             /// <summary>
             /// Checks whether the match has started without loading a working copy.
             /// </summary>
-            internal bool HasStarted()
+            public bool HasStarted()
             {
                 lock (_gate)
                 {
@@ -295,7 +308,7 @@ namespace GammonX.Server.Services
             /// Builds detached game responses without loading a mutable match copy.
             /// </summary>
             /// <param name="callingPlayerId">The calling player id.</param>
-            internal EventGameStatePayload? ReadGameState(Guid callingPlayerId)
+            public EventGameStatePayload? ReadGameState(Guid callingPlayerId)
             {
                 lock (_gate)
                 {
@@ -308,7 +321,7 @@ namespace GammonX.Server.Services
             /// Builds detached match responses without loading a mutable match copy.
             /// </summary>
             /// <param name="callingPlayerId">The calling player id.</param>
-            internal EventMatchStatePayload? ReadMatchState(Guid callingPlayerId)
+            public EventMatchStatePayload? ReadMatchState(Guid callingPlayerId)
             {
                 lock (_gate)
                 {
@@ -424,6 +437,15 @@ namespace GammonX.Server.Services
                 }
                 return ValueTask.CompletedTask;
             }
+
+            /// <inheritdoc />
+            public ValueTask<IMatchSessionModel> GetOrCreateAsync(QueueKey queueKey) => ValueTask.FromResult(GetOrCreate(queueKey));
+
+            /// <inheritdoc />
+            public ValueTask<bool> CommitAsync() => ValueTask.FromResult(Commit());
+
+            /// <inheritdoc />
+            public ValueTask<bool> TryRemoveAsync() => ValueTask.FromResult(TryRemove());
 
             private void ThrowIfDisposed()
             {

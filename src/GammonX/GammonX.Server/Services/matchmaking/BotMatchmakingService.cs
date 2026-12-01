@@ -10,8 +10,8 @@ namespace GammonX.Server.Services
 		// <inheritdoc />
         public override MatchModus Modus => MatchModus.Bot;
 
-		public BotMatchmakingService(PlayerConnectionRepository playerConnectionRepository)
-			: base(playerConnectionRepository) 
+		public BotMatchmakingService(IPlayerConnectionRepository playerConnectionRepository, MatchParticipation? participation = null)
+			: base(playerConnectionRepository, participation)
 		{
 			// pass
 		}
@@ -30,13 +30,11 @@ namespace GammonX.Server.Services
 			}
 
 			var queueEntry = new QueueEntry(Guid.NewGuid(), playerId, queueKey, DateTime.UtcNow, 0);
-			var matchId = Guid.NewGuid();
-			var playerConnection = _playerConnectionRepository.GetOrCreate(playerId);
-
-            var matchLobby = new MatchLobby(matchId, queueKey, playerConnection);
-
-            AddMatchLobby(matchLobby, queueEntry);
-            return Task.FromResult(queueEntry);
+			return Task.FromResult(Participation.Join(queueEntry, () =>
+            {
+                var player = _playerConnectionRepository.GetOrCreate(playerId);
+                AddMatchLobby(new MatchLobby(Guid.NewGuid(), queueKey, player), queueEntry);
+            }));
 		}
 
 		// <inheritdoc />
