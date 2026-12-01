@@ -49,7 +49,9 @@
 - align with the existing code style
 - use `{}` brackets for `if`, `foreach` and other statements
 - use blank lines to differentiate logical blocks with the aim to increase readability
-- document public facing interfaces, properties and classes. Only consider it for added or changed APIs
+- document public facing interfaces, properties and classes. Only consider it for added or changed APIs. Always document the full API definition including parameters and return value. Always apply `<inheritdoc />` if applicable
+- write method always with a `{..}` body
+- format classes in this order private fields, public properties, constructors, public methods, internal methods, private methods
 - comment non-obvious constraints and reasoning in complex code; avoid restating the implementation.
 - apply the AAA (Arrange, Act, Assert) pattern for unit tests
 - never use local time, always use UTC time. `DateTime.UtcNow` or `DateTimeOffset.UtcNow`
