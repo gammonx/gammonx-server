@@ -26,7 +26,7 @@ internal sealed partial class LobbyRepository(
 
     private const string Pending = "attribute_exists(PK) AND attribute_not_exists(MatchId)";
     
-    private readonly string _table = options.Value.DYNAMODB_LIVESTATE_TABLENAME;
+    private readonly string _table = options.Value.DYNAMODB_CACHE_TABLENAME;
 
     internal async Task<DistLobbyResult> ExecuteAsync(string operation, Guid? actor, DistLobbyCommand command, CancellationToken token)
     {

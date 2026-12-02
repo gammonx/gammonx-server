@@ -21,7 +21,7 @@ Select providers independently of authentication. The existing `TEST_ENVIRONMENT
 
 ### 2. Create the independent live-state table
 
-- [x] Configure the additional table with `AWS__DYNAMODB_LIVESTATE_TABLENAME`. Either table can be provisioned independently. Configuring both requires distinct names. Ratings use `AWS__DYNAMODB_TABLENAME`. The game server uses its memory providers until the three durable repositories are ready for cutover.
+- [x] Configure the additional table with `AWS__DYNAMODB_CACHE_TABLENAME`. Either table can be provisioned independently. Configuring both requires distinct names. Ratings use `AWS__DYNAMODB_TABLENAME`. The game server uses its memory providers until the three durable repositories are ready for cutover.
 - [x] Define keys for tickets, player reservations, lobbies, session revisions and per-player turn registrations. The sparse `GSI1` groups pending tickets by normalized queue, expiring lobbies by start deadline and turn registrations by next due time. Each query returns a page and a continuation key. Strong primary-key reads and conditional transactions verify candidates.
 - **Completion check.** Exercise neither table, either table alone and both together. Run initialization twice and concurrently. Verify records land in the intended table and the live-state schema supports each lookup.
 - **Provisioning.** Normal Lambda startup checks each configured table, creates missing tables, validates their schemas and waits for their indexes before accepting invocations. A shared repository routes reads and writes using the item factory and the configured table names.
@@ -80,7 +80,7 @@ The transitions must meet both requirements below.
 
 #### Step 3 API and configuration
 
-The game server selects matchmaking with `GAME_SERVICE__CACHE_TYPE`. For `DISTRIBUTED`, set `LIVE_STATE__BASEURL` on the server and the same private `LIVE_STATE__SERVICE_TOKEN` on the server and API Lambda. HTTPS is required outside loopback. The local stack bootstrap generates a token and configures the gateway and server. Lambda uses `AWS__DYNAMODB_LIVESTATE_TABLENAME`. Ranked player and bot ratings continue through the historical repository client.
+The game server selects matchmaking with `GAME_SERVICE__CACHE_TYPE`. For `DISTRIBUTED`, set `LIVE_STATE__BASEURL` on the server and the same private `LIVE_STATE__SERVICE_TOKEN` on the server and API Lambda. HTTPS is required outside loopback. The local stack bootstrap generates a token and configures the gateway and server. Lambda uses `AWS__DYNAMODB_CACHE_TABLENAME`. Ranked player and bot ratings continue through the historical repository client.
 
 All routes below use HTTP POST and require the game service bearer credential. For player operations, the game server verifies the authenticated player's claim against the public request and supplies `X-GammonX-Player` to Lambda. Distributed player requests use Cognito or a configured JWT signing key. Workers send only the service credential.
 

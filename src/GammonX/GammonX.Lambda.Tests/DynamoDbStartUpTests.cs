@@ -181,7 +181,7 @@ public class DynamoDbStartUpTests
         var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
         {
             ["DYNAMODB_TABLENAME"] = history,
-            ["DYNAMODB_LIVESTATE_TABLENAME"] = cache,
+            ["DYNAMODB_CACHE_TABLENAME"] = cache,
             ["DYNAMODB_SERVICEURL"] = "http://127.0.0.1:8000",
             ["AWS_ACCESS_KEY_ID"] = "local",
             ["AWS_SECRET_ACCESS_KEY"] = "local"
