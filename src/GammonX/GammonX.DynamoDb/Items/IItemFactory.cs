@@ -77,7 +77,7 @@ namespace GammonX.DynamoDb.Items
 				var type when type == typeof(PlayerRatingItem) => new PlayerRatingItemFactory(),
 				var type when type == typeof(PlayerItem) => new PlayerItemFactory(),
 				var type when type == typeof(RatingPeriodItem) => new RatingPeriodItemFactory(),
-				var type when type == typeof(MatchLobbyItem) => new MatchLobbyItemFactory(),
+				var type when type == typeof(LobbyItem) => new LobbyItemFactory(),
 				var type when type == typeof(MatchSessionHeadItem) => new MatchSessionHeadItemFactory(),
 				var type when type == typeof(MatchSessionRevisionItem) => new MatchSessionRevisionItemFactory(),
 				var type when type == typeof(PlayerParticipationItem) => new PlayerParticipationItemFactory(),

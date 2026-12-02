@@ -22,8 +22,8 @@ internal sealed partial class LobbyRepository
         }
         var partition = candidates
             ? QueueTicketItem.QueuePartition(command.Queue!.Variant, command.Queue.Mode, command.Queue.Type)
-            : new MatchLobbyItemFactory().GSI1PKFormat;
-        var upper = command.Until.HasValue ? LiveStateItem.IndexUpperBound(command.Until.Value) : null;
+            : new LobbyItemFactory().GSI1PKFormat;
+        var upper = command.Until.HasValue ? DistCacheItem.IndexUpperBound(command.Until.Value) : null;
         Dictionary<string, AttributeValue>? start = null;
         if (command.Cursor != null)
         {
@@ -34,11 +34,11 @@ internal sealed partial class LobbyRepository
                 {
                     return new(DistLobbyOutcome.Invalid);
                 }
-                var factory = candidates ? new QueueTicketItemFactory().PKFormat : new MatchLobbyItemFactory().PKFormat;
+                var factory = candidates ? new QueueTicketItemFactory().PKFormat : new LobbyItemFactory().PKFormat;
                 start = new()
                 {
                     ["PK"] = new(string.Format(System.Globalization.CultureInfo.InvariantCulture, factory, cursor.Id)),
-                    ["SK"] = new(candidates ? new QueueTicketItemFactory().SKFormat : new MatchLobbyItemFactory().SKFormat),
+                    ["SK"] = new(candidates ? new QueueTicketItemFactory().SKFormat : new LobbyItemFactory().SKFormat),
                     ["GSI1PK"] = new(partition),
                     ["GSI1SK"] = new(FormattableString.Invariant($"{cursor.Ticks:D19}#{cursor.Id:N}"))
                 };
@@ -51,7 +51,7 @@ internal sealed partial class LobbyRepository
         const int pageSize = 32;
         var page = candidates
             ? await repository.QueryIndexPageAsync<QueueTicketItem>(partition, pageSize, upper, start, token)
-            : await repository.QueryIndexPageAsync<MatchLobbyItem>(partition, pageSize, upper, start, token);
+            : await repository.QueryIndexPageAsync<LobbyItem>(partition, pageSize, upper, start, token);
         string? next = null;
         if (page.LastEvaluatedKey?.Count > 0)
         {
@@ -62,6 +62,6 @@ internal sealed partial class LobbyRepository
         }
         return candidates
             ? new(DistLobbyOutcome.Ok, Tickets: page.Items.Select(new QueueTicketItemFactory().CreateItem).Select(Ticket).ToArray(), Cursor: next)
-            : new(DistLobbyOutcome.Ok, Lobbies: page.Items.Select(new MatchLobbyItemFactory().CreateItem).Select(Lobby).ToArray(), Cursor: next);
+            : new(DistLobbyOutcome.Ok, Lobbies: page.Items.Select(new LobbyItemFactory().CreateItem).Select(Lobby).ToArray(), Cursor: next);
     }
 }

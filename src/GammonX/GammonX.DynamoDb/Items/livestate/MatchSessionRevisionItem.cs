@@ -13,7 +13,7 @@ public sealed record MatchSessionRevisionItem(
     Guid MatchId,
     long Revision,
     int SchemaVersion,
-    string Snapshot) : LiveStateItem
+    string Snapshot) : DistCacheItem
 {
     private static readonly IItemFactory<MatchSessionRevisionItem> Factory = ItemFactoryCreator.Create<MatchSessionRevisionItem>();
 

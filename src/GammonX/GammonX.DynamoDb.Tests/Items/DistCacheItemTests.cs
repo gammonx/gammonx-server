@@ -5,7 +5,7 @@ using MatchType = GammonX.Models.Enums.MatchType;
 
 namespace GammonX.DynamoDb.Tests.Items;
 
-public class LiveStateItemTests
+public class DistCacheItemTests
 {
     [Fact]
     public void QueueTicketIsIndexedOnlyWhilePending()
@@ -33,7 +33,7 @@ public class LiveStateItemTests
     [Fact]
     public void MatchLobbyIsIndexedByStartDeadline()
     {
-        var lobby = new MatchLobbyItem(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), MatchVariant.Tavli,
+        var lobby = new LobbyItem(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), MatchVariant.Tavli,
             MatchModus.Normal, MatchType.CashGame, BotLevel.Medium, DateTimeOffset.UtcNow);
 
         AssertMapping(lobby, $"MATCH#{lobby.MatchId:N}", "LOBBY", "LOBBY_EXPIRY", $"{lobby.ExpiresAt.UtcTicks:D19}#{lobby.MatchId:N}");
@@ -70,13 +70,13 @@ public class LiveStateItemTests
     }
 
     private static void AssertMapping<T>(T item, string partition, string sort, string? indexPartition = null,
-        string? indexSort = null) where T : LiveStateItem
+        string? indexSort = null) where T : DistCacheItem
     {
         var factory = ItemFactoryCreator.Create<T>();
         var attributes = factory.CreateItem(item);
         var restored = factory.CreateItem(attributes);
 
-        Assert.Equal(DynamoDbTableType.LiveState, factory.TableType);
+        Assert.Equal(DynamoDbTableType.DistCache, factory.TableType);
         Assert.Equal(item, restored);
         Assert.Equal(item.ItemType, attributes["ItemType"].S);
         Assert.Equal(partition, attributes["PK"].S);

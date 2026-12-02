@@ -23,7 +23,7 @@ public sealed record TurnRegistrationItem(
     DateTimeOffset ExpiresAt,
     bool WarningSent,
     Guid? GameId,
-    int? TurnNumber) : LiveStateItem
+    int? TurnNumber) : DistCacheItem
 {
     private static readonly IItemFactory<TurnRegistrationItem> Factory = ItemFactoryCreator.Create<TurnRegistrationItem>();
 

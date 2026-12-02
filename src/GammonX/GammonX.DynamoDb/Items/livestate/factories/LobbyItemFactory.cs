@@ -11,9 +11,9 @@ using MatchType = GammonX.Models.Enums.MatchType;
 namespace GammonX.DynamoDb.Items;
 
 /// <summary>
-/// Maps MatchLobby records to and from DynamoDB attributes.
+/// Maps Lobby records to and from DynamoDB attributes.
 /// </summary>
-public sealed class MatchLobbyItemFactory() : LiveStateItemFactory<MatchLobbyItem>("MATCH#{0:N}", "LOBBY", "LOBBY")
+public sealed class LobbyItemFactory() : DistCacheItemFactory<LobbyItem>("MATCH#{0:N}", "LOBBY", "LOBBY")
 {
     /// <inheritdoc />
 
@@ -26,7 +26,7 @@ public sealed class MatchLobbyItemFactory() : LiveStateItemFactory<MatchLobbyIte
     public override string GSI1SKPrefix => string.Empty;
 
     /// <inheritdoc />
-    protected override void Write(MatchLobbyItem item, Dictionary<string, AttributeValue> attributes)
+    protected override void Write(LobbyItem item, Dictionary<string, AttributeValue> attributes)
     {
         attributes[nameof(item.MatchId)] = new(item.MatchId.ToString("D"));
         attributes[nameof(item.FirstPlayerId)] = new(item.FirstPlayerId.ToString("D"));
@@ -42,15 +42,15 @@ public sealed class MatchLobbyItemFactory() : LiveStateItemFactory<MatchLobbyIte
     }
 
     /// <inheritdoc />
-    public override MatchLobbyItem CreateItem(Dictionary<string, AttributeValue> attributes)
+    public override LobbyItem CreateItem(Dictionary<string, AttributeValue> attributes)
     {
-        return new(Guid.Parse(attributes[nameof(MatchLobbyItem.MatchId)].S),
-            Guid.Parse(attributes[nameof(MatchLobbyItem.FirstPlayerId)].S),
-            attributes.TryGetValue(nameof(MatchLobbyItem.SecondPlayerId), out var secondPlayerId) ? Guid.Parse(secondPlayerId.S) : null,
-            (MatchVariant)int.Parse(attributes[nameof(MatchLobbyItem.Variant)].N, CultureInfo.InvariantCulture),
-            (MatchModus)int.Parse(attributes[nameof(MatchLobbyItem.Mode)].N, CultureInfo.InvariantCulture),
-            (MatchType)int.Parse(attributes[nameof(MatchLobbyItem.Type)].N, CultureInfo.InvariantCulture),
-            (BotLevel)int.Parse(attributes[nameof(MatchLobbyItem.BotLevel)].N, CultureInfo.InvariantCulture),
-            DateTimeHelper.ParseUtc(attributes[nameof(MatchLobbyItem.ExpiresAt)].S));
+        return new(Guid.Parse(attributes[nameof(LobbyItem.MatchId)].S),
+            Guid.Parse(attributes[nameof(LobbyItem.FirstPlayerId)].S),
+            attributes.TryGetValue(nameof(LobbyItem.SecondPlayerId), out var secondPlayerId) ? Guid.Parse(secondPlayerId.S) : null,
+            (MatchVariant)int.Parse(attributes[nameof(LobbyItem.Variant)].N, CultureInfo.InvariantCulture),
+            (MatchModus)int.Parse(attributes[nameof(LobbyItem.Mode)].N, CultureInfo.InvariantCulture),
+            (MatchType)int.Parse(attributes[nameof(LobbyItem.Type)].N, CultureInfo.InvariantCulture),
+            (BotLevel)int.Parse(attributes[nameof(LobbyItem.BotLevel)].N, CultureInfo.InvariantCulture),
+            DateTimeHelper.ParseUtc(attributes[nameof(LobbyItem.ExpiresAt)].S));
     }
 }

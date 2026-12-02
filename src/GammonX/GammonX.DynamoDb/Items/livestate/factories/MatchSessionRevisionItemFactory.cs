@@ -7,7 +7,7 @@ namespace GammonX.DynamoDb.Items;
 /// <summary>
 /// Maps MatchSessionRevision records to and from DynamoDB attributes.
 /// </summary>
-public sealed class MatchSessionRevisionItemFactory() : LiveStateItemFactory<MatchSessionRevisionItem>("MATCH#{0:N}", "REV#{0:D19}", "REV#")
+public sealed class MatchSessionRevisionItemFactory() : DistCacheItemFactory<MatchSessionRevisionItem>("MATCH#{0:N}", "REV#{0:D19}", "REV#")
 {
     /// <inheritdoc />
     protected override void Write(MatchSessionRevisionItem item, Dictionary<string, AttributeValue> attributes)

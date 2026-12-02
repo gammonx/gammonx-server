@@ -11,7 +11,7 @@ namespace GammonX.DynamoDb.Items;
 public sealed record PlayerParticipationItem(
     Guid PlayerId,
     Guid TicketId,
-    Guid? MatchId) : LiveStateItem
+    Guid? MatchId) : DistCacheItem
 {
     private static readonly IItemFactory<PlayerParticipationItem> Factory = ItemFactoryCreator.Create<PlayerParticipationItem>();
 

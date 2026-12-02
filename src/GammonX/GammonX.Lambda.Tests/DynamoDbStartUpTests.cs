@@ -28,7 +28,7 @@ public class DynamoDbStartUpTests
     public async Task StartupRejectsAnExistingTableWithoutTheDiscoveryIndex()
     {
         // Arrange
-        var name = $"test-live-{Guid.NewGuid():N}";
+        var name = $"test-cache-{Guid.NewGuid():N}";
         using var services = Configure("", name);
         var client = services.GetRequiredService<IAmazonDynamoDB>();
         try
@@ -58,13 +58,13 @@ public class DynamoDbStartUpTests
     [InlineData(true, false)]
     [InlineData(false, true)]
     [InlineData(true, true)]
-    public async Task InitializationIsIndependentAndRepeatable(bool history, bool live)
+    public async Task InitializationIsIndependentAndRepeatable(bool history, bool cache)
     {
         // Arrange
         var suffix = Guid.NewGuid().ToString("N");
         var historicalName = $"test-history-{suffix}";
-        var liveName = $"test-live-{suffix}";
-        using var provider = Configure(history ? historicalName : "", live ? liveName : "");
+        var cacheName = $"test-cache-{suffix}";
+        using var provider = Configure(history ? historicalName : "", cache ? cacheName : "");
         using var scope = provider.CreateScope();
         var services = scope.ServiceProvider;
         var client = services.GetService<IAmazonDynamoDB>();
@@ -76,9 +76,9 @@ public class DynamoDbStartUpTests
             await Startup.ConfigureDynamoDbTableAsync(services);
 
             // Assert
-            Assert.Equal(history || live, client != null);
+            Assert.Equal(history || cache, client != null);
             var repository = services.GetService<IDynamoDbRepository>();
-            Assert.Equal(history || live, repository != null);
+            Assert.Equal(history || cache, repository != null);
             var player = new PlayerItem { Id = Guid.NewGuid(), UserName = "test", CreatedAt = DateTime.UtcNow };
             var reservation = new PlayerParticipationItem(player.Id, Guid.NewGuid(), null);
             if (history)
@@ -87,17 +87,17 @@ public class DynamoDbStartUpTests
                 Assert.Equal(player.Id, (await repository.ReadAsync<PlayerItem>(player.Id, player.SK, token))!.Id);
             }
 
-            if (live)
+            if (cache)
             {
                 await repository!.SaveAsync(reservation);
                 Assert.Equal(reservation, await repository.ReadAsync<PlayerParticipationItem>(player.Id, reservation.SK, token));
             }
 
-            if (history && live)
+            if (history && cache)
             {
                 Assert.False((await client!.GetItemAsync(historicalName, Key(reservation), true, token)).IsItemSet);
                 var key = new Dictionary<string, AttributeValue> { ["PK"] = new(player.PK), ["SK"] = new(player.SK) };
-                Assert.False((await client.GetItemAsync(liveName, key, true, token)).IsItemSet);
+                Assert.False((await client.GetItemAsync(cacheName, key, true, token)).IsItemSet);
             }
         }
         finally
@@ -106,18 +106,18 @@ public class DynamoDbStartUpTests
             {
                 await DeleteTestTableAsync(client!, historicalName);
             }
-            if (live)
+            if (cache)
             {
-                await DeleteTestTableAsync(client!, liveName);
+                await DeleteTestTableAsync(client!, cacheName);
             }
         }
     }
 
     [Fact]
-    public async Task IndexPagesAndConditionalWritesUseTheLiveTable()
+    public async Task IndexPagesAndConditionalWritesUseTheCacheTable()
     {
         // Arrange
-        var name = $"test-live-{Guid.NewGuid():N}";
+        var name = $"test-cache-{Guid.NewGuid():N}";
         using var services = Configure("", name);
         var table = services.GetRequiredService<IDynamoDbRepository>();
         var client = services.GetRequiredService<IAmazonDynamoDB>();
@@ -131,7 +131,7 @@ public class DynamoDbStartUpTests
         var revision = new MatchSessionRevisionItem(matchId, 1, 1, "{}");
         var turn = new TurnRegistrationItem(matchId, playerId, Guid.NewGuid(), "move", now, now.AddMinutes(1), false, null, null);
         var ticket = new QueueTicketItem(first, playerId, MatchVariant.Tavli, MatchModus.Normal, MatchType.CashGame, now, now, 1000, null);
-        var lobby = new MatchLobbyItem(matchId, playerId, null, ticket.Variant, ticket.Mode, ticket.Type, default, now);
+        var lobby = new LobbyItem(matchId, playerId, null, ticket.Variant, ticket.Mode, ticket.Type, default, now);
         try
         {
             await Startup.ConfigureDynamoDbTableAsync(services);
@@ -152,10 +152,10 @@ public class DynamoDbStartUpTests
             // Assert
             Assert.Equal(ticket.PK, Assert.Single(page.Items)["PK"].S);
             Assert.Equal((ticket with { TicketId = second }).PK, Assert.Single(next.Items)["PK"].S);
-            var previous = LiveStateItem.IndexUpperBound(now.AddTicks(-1));
-            Assert.Empty((await table.QueryIndexPageAsync<MatchLobbyItem>(lobby.GSI1PK, 2, previous, cancellationToken: token)).Items);
-            Assert.Single((await table.QueryIndexPageAsync<MatchLobbyItem>(lobby.GSI1PK, 2, LiveStateItem.IndexUpperBound(now), cancellationToken: token)).Items);
-            Assert.Single((await table.QueryIndexPageAsync<TurnRegistrationItem>(turn.GSI1PK, 2, LiveStateItem.IndexUpperBound(now), cancellationToken: token)).Items);
+            var previous = DistCacheItem.IndexUpperBound(now.AddTicks(-1));
+            Assert.Empty((await table.QueryIndexPageAsync<LobbyItem>(lobby.GSI1PK, 2, previous, cancellationToken: token)).Items);
+            Assert.Single((await table.QueryIndexPageAsync<LobbyItem>(lobby.GSI1PK, 2, DistCacheItem.IndexUpperBound(now), cancellationToken: token)).Items);
+            Assert.Single((await table.QueryIndexPageAsync<TurnRegistrationItem>(turn.GSI1PK, 2, DistCacheItem.IndexUpperBound(now), cancellationToken: token)).Items);
 
             var changes = new TransactWriteItem[]
             {
@@ -164,10 +164,10 @@ public class DynamoDbStartUpTests
                     ExpressionAttributeValues = new() { [":r"] = new() { N = "1" } } } },
                 new() { Delete = new() { TableName = name, Key = Key(turn), ConditionExpression = "attribute_exists(PK)" } }
             };
-            await table.TransactWriteAsync(DynamoDbTableType.LiveState, changes, token);
+            await table.TransactWriteAsync(DynamoDbTableType.DistCache, changes, token);
             Assert.Null(await table.ReadAsync<TurnRegistrationItem>(matchId, turn.SK, token));
             changes[1].Update.ExpressionAttributeValues[":r"].N = "2";
-            await Assert.ThrowsAsync<TransactionCanceledException>(() => table.TransactWriteAsync(DynamoDbTableType.LiveState, changes, token));
+            await Assert.ThrowsAsync<TransactionCanceledException>(() => table.TransactWriteAsync(DynamoDbTableType.DistCache, changes, token));
             Assert.Equal(1, (await table.ReadAsync<MatchSessionHeadItem>(matchId, session.SK, token))!.CurrentRevision);
         }
         finally
@@ -176,12 +176,12 @@ public class DynamoDbStartUpTests
         }
     }
 
-    private static ServiceProvider Configure(string history, string live)
+    private static ServiceProvider Configure(string history, string cache)
     {
         var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
         {
             ["DYNAMODB_TABLENAME"] = history,
-            ["DYNAMODB_LIVESTATE_TABLENAME"] = live,
+            ["DYNAMODB_LIVESTATE_TABLENAME"] = cache,
             ["DYNAMODB_SERVICEURL"] = "http://127.0.0.1:8000",
             ["AWS_ACCESS_KEY_ID"] = "local",
             ["AWS_SECRET_ACCESS_KEY"] = "local"
@@ -191,7 +191,7 @@ public class DynamoDbStartUpTests
         return services.BuildServiceProvider();
     }
 
-    private static Dictionary<string, AttributeValue> Key(LiveStateItem item)
+    private static Dictionary<string, AttributeValue> Key(DistCacheItem item)
     {
         return new() { ["PK"] = new(item.PK), ["SK"] = new(item.SK) };
     }

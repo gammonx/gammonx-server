@@ -3,9 +3,9 @@ using Amazon.DynamoDBv2.DataModel;
 namespace GammonX.DynamoDb.Items;
 
 /// <summary>
-/// Primary keys and stored discriminator of a live-state record.
+/// Primary keys and stored discriminator of a distributed cache record.
 /// </summary>
-public abstract record LiveStateItem
+public abstract record DistCacheItem
 {
     /// <summary>
     /// Gets a stable discriminator in persisted records.

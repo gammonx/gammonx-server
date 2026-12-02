@@ -1,5 +1,7 @@
 using Amazon.DynamoDBv2.Model;
+
 using GammonX.Models.Helpers;
+
 using System.Globalization;
 
 namespace GammonX.DynamoDb.Items;
@@ -7,7 +9,7 @@ namespace GammonX.DynamoDb.Items;
 /// <summary>
 /// Maps TurnRegistration records to and from DynamoDB attributes.
 /// </summary>
-public sealed class TurnRegistrationItemFactory() : LiveStateItemFactory<TurnRegistrationItem>("MATCH#{0:N}", "TURN#{0:N}", "TURN#")
+public sealed class TurnRegistrationItemFactory() : DistCacheItemFactory<TurnRegistrationItem>("MATCH#{0:N}", "TURN#{0:N}", "TURN#")
 {
     /// <inheritdoc />
     public override string GSI1PKFormat => "TURN_DUE";

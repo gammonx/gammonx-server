@@ -6,7 +6,7 @@ namespace GammonX.DynamoDb.Items;
 /// <param name="Id">Request identity.</param>
 /// <param name="Fingerprint">Digest binding the operation, actor and arguments.</param>
 /// <param name="Result">Serialized original result.</param>
-public sealed record LobbyReceipt(Guid Id, string Fingerprint, string Result) : LiveStateItem
+public sealed record LobbyReceipt(Guid Id, string Fingerprint, string Result) : DistCacheItem
 {
     /// <inheritdoc />
     public override string PK => $"REQUEST#{Id:N}";
@@ -18,7 +18,7 @@ public sealed record LobbyReceipt(Guid Id, string Fingerprint, string Result) : 
     public override string ItemType => "LobbyReceipt";
 }
 
-internal sealed class LobbyReceiptFactory() : LiveStateItemFactory<LobbyReceipt>("REQUEST#{0:N}", "RECEIPT", "RECEIPT")
+internal sealed class LobbyReceiptFactory() : DistCacheItemFactory<LobbyReceipt>("REQUEST#{0:N}", "RECEIPT", "RECEIPT")
 {
     protected override void Write(LobbyReceipt item, Dictionary<string, AttributeValue> attributes)
     {

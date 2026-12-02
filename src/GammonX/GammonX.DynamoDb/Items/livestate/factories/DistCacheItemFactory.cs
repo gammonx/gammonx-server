@@ -3,20 +3,20 @@ using Amazon.DynamoDBv2.Model;
 namespace GammonX.DynamoDb.Items;
 
 /// <summary>
-/// Maps a live-state item, including its keys and optional discovery index.
+/// Maps a distributed cache item, including its keys and optional discovery index.
 /// </summary>
 /// <typeparam name="T">Stored record type.</typeparam>
 /// <param name="pkFormat">Partition key format.</param>
 /// <param name="skFormat">Sort key format.</param>
 /// <param name="skPrefix">Prefix used for sort key queries.</param>
-public abstract class LiveStateItemFactory<T>(
+public abstract class DistCacheItemFactory<T>(
     string pkFormat,
     string skFormat,
     string skPrefix)
-    : IItemFactory<T> where T : LiveStateItem
+    : IItemFactory<T> where T : DistCacheItem
 {
     /// <inheritdoc />
-    public DynamoDbTableType TableType => DynamoDbTableType.LiveState;
+    public DynamoDbTableType TableType => DynamoDbTableType.DistCache;
 
     /// <inheritdoc />
     public string PKFormat => pkFormat;

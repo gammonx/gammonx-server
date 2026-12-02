@@ -9,7 +9,7 @@ namespace GammonX.DynamoDb.Items;
 /// <param name="CurrentRevision">Number of the currently committed snapshot.</param>
 public sealed record MatchSessionHeadItem(
     Guid MatchId,
-    long CurrentRevision) : LiveStateItem
+    long CurrentRevision) : DistCacheItem
 {
     private static readonly IItemFactory<MatchSessionHeadItem> Factory = ItemFactoryCreator.Create<MatchSessionHeadItem>();
 

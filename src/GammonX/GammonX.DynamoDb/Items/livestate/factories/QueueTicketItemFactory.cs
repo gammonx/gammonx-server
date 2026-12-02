@@ -11,7 +11,7 @@ using MatchType = GammonX.Models.Enums.MatchType;
 namespace GammonX.DynamoDb.Items;
 
 /// <summary>Maps QueueTicket records to and from DynamoDB attributes.</summary>
-public sealed class QueueTicketItemFactory() : LiveStateItemFactory<QueueTicketItem>("TICKET#{0:N}", "TICKET", "TICKET")
+public sealed class QueueTicketItemFactory() : DistCacheItemFactory<QueueTicketItem>("TICKET#{0:N}", "TICKET", "TICKET")
 {
     /// <inheritdoc />
     public override string GSI1PKFormat => "QUEUE#{0}#{1}#{2}";

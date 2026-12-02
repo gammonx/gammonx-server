@@ -100,7 +100,7 @@ internal sealed partial class LobbyRepository(
             }
             try
             {
-                await repository.TransactWriteAsync(DynamoDbTableType.LiveState, writes, token);
+                await repository.TransactWriteAsync(DynamoDbTableType.DistCache, writes, token);
                 return result;
             }
             catch (TransactionCanceledException ex) when (ex.CancellationReasons?.Any(reason =>
@@ -166,7 +166,7 @@ internal sealed partial class LobbyRepository(
         writes.Add(Put(new PlayerParticipationItem(actor, ticket.TicketId, matchId), reservationCondition, values));
         if (matchId.HasValue)
         {
-            writes.Add(Put(new MatchLobbyItem(matchId.Value, actor, queue.BotLevel.GetPlayerId(), queue.Variant, queue.Mode,
+            writes.Add(Put(new LobbyItem(matchId.Value, actor, queue.BotLevel.GetPlayerId(), queue.Variant, queue.Mode,
                 queue.Type, queue.BotLevel, now + LobbyRules.StartTimeout), Absent));
         }
         return new(DistLobbyOutcome.Ok, Ticket(ticket));
@@ -265,7 +265,7 @@ internal sealed partial class LobbyRepository(
             return new(DistLobbyOutcome.Invalid);
         }
         var matchId = command.RequestId;
-        var lobby = new MatchLobbyItem(matchId, first.PlayerId, second?.PlayerId ?? command.BotLevel.GetPlayerId(), first.Variant,
+        var lobby = new LobbyItem(matchId, first.PlayerId, second?.PlayerId ?? command.BotLevel.GetPlayerId(), first.Variant,
             first.Mode, first.Type, command.BotLevel, now + LobbyRules.StartTimeout);
         writes.Add(Put(lobby, Absent));
         Claim(first);
@@ -287,10 +287,10 @@ internal sealed partial class LobbyRepository(
 
     private async Task<DistLobbyResult> LobbyAsync(Guid id, CancellationToken token)
     {
-        var lobby = await ReadAsync<MatchLobbyItem>(id, token);
+        var lobby = await ReadAsync<LobbyItem>(id, token);
         if (lobby == null && (await ReadAsync<QueueTicketItem>(id, token))?.MatchId is Guid matchId)
         {
-            lobby = await ReadAsync<MatchLobbyItem>(matchId, token);
+            lobby = await ReadAsync<LobbyItem>(matchId, token);
         }
         return lobby == null ? new(DistLobbyOutcome.Missing) : new(DistLobbyOutcome.Ok, Lobby: Lobby(lobby));
     }
@@ -300,7 +300,7 @@ internal sealed partial class LobbyRepository(
         var reservation = await ReadAsync<PlayerParticipationItem>(player, token);
         if (reservation?.MatchId is Guid id)
         {
-            return new(await ReadAsync<MatchLobbyItem>(id, token) == null ? DistLobbyOutcome.Missing : DistLobbyOutcome.Ok);
+            return new(await ReadAsync<LobbyItem>(id, token) == null ? DistLobbyOutcome.Missing : DistLobbyOutcome.Ok);
         }
         var pending = reservation == null ? null : await ReadAsync<QueueTicketItem>(reservation.TicketId, token);
         return new(pending != null && IsLive(pending, now) ? DistLobbyOutcome.Ok : DistLobbyOutcome.Missing);
@@ -308,7 +308,7 @@ internal sealed partial class LobbyRepository(
 
     private async Task<DistLobbyResult> RetireAsync(DistLobbyCommand command, List<TransactWriteItem> writes, CancellationToken token)
     {
-        var lobby = await ReadAsync<MatchLobbyItem>(command.Id, token);
+        var lobby = await ReadAsync<LobbyItem>(command.Id, token);
         if (lobby == null)
         {
             return new(DistLobbyOutcome.Missing);
@@ -371,36 +371,36 @@ internal sealed partial class LobbyRepository(
             item.EnqueuedAt, item.LastSeenAt, item.Rating, item.MatchId);
     }
 
-    private static DistLobby Lobby(MatchLobbyItem item)
+    private static DistLobby Lobby(LobbyItem item)
     {
         return new(item.MatchId, item.FirstPlayerId, item.SecondPlayerId.GetValueOrDefault(),
             new(item.Variant, item.Mode, item.Type, item.BotLevel), item.ExpiresAt);
     }
 
-    private Task<T?> ReadAsync<T>(Guid id, CancellationToken token) where T : LiveStateItem
+    private Task<T?> ReadAsync<T>(Guid id, CancellationToken token) where T : DistCacheItem
     {
         return repository.ReadAsync<T>(id, ItemFactoryCreator.Create<T>().SKFormat, token);
     }
 
-    private TransactWriteItem Put<T>(T item, string condition, Dictionary<string, AttributeValue>? values = null) where T : LiveStateItem
+    private TransactWriteItem Put<T>(T item, string condition, Dictionary<string, AttributeValue>? values = null) where T : DistCacheItem
     {
         return new() { Put = new() { TableName = _table, Item = ItemFactoryCreator.Create<T>().CreateItem(item),
             ConditionExpression = condition, ExpressionAttributeValues = values } };
     }
 
-    private TransactWriteItem Delete(LiveStateItem item, string condition, Dictionary<string, AttributeValue>? values = null)
+    private TransactWriteItem Delete(DistCacheItem item, string condition, Dictionary<string, AttributeValue>? values = null)
     {
         return new() { Delete = new() { TableName = _table, Key = Key(item),
             ConditionExpression = condition, ExpressionAttributeValues = values } };
     }
 
-    private TransactWriteItem Check(LiveStateItem item, string condition, Dictionary<string, AttributeValue>? values = null)
+    private TransactWriteItem Check(DistCacheItem item, string condition, Dictionary<string, AttributeValue>? values = null)
     {
         return new() { ConditionCheck = new() { TableName = _table, Key = Key(item),
             ConditionExpression = condition, ExpressionAttributeValues = values } };
     }
 
-    private static Dictionary<string, AttributeValue> Key(LiveStateItem item)
+    private static Dictionary<string, AttributeValue> Key(DistCacheItem item)
     {
         return new() { ["PK"] = new(item.PK), ["SK"] = new(item.SK) };
     }

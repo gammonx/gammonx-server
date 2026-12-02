@@ -13,5 +13,5 @@ public enum DynamoDbTableType
     /// <summary>
     /// Matchmaking, active sessions and scheduled turn obligations.
     /// </summary>
-    LiveState
+    DistCache
 }

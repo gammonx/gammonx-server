@@ -17,7 +17,7 @@ namespace GammonX.DynamoDb.Items;
 /// <param name="Type">Match type requested by the player.</param>
 /// <param name="BotLevel">Bot difficulty selected for this lobby.</param>
 /// <param name="ExpiresAt">Instant when the registration or lobby expires.</param>
-public sealed record MatchLobbyItem(
+public sealed record LobbyItem(
     Guid MatchId,
     Guid FirstPlayerId,
     Guid? SecondPlayerId,
@@ -25,9 +25,9 @@ public sealed record MatchLobbyItem(
     MatchModus Mode,
     MatchType Type,
     BotLevel BotLevel,
-    DateTimeOffset ExpiresAt) : LiveStateItem
+    DateTimeOffset ExpiresAt) : DistCacheItem
 {
-    private static readonly IItemFactory<MatchLobbyItem> Factory = ItemFactoryCreator.Create<MatchLobbyItem>();
+    private static readonly IItemFactory<LobbyItem> Factory = ItemFactoryCreator.Create<LobbyItem>();
 
     /// <summary>
     /// Identifier of the associated match.

@@ -26,7 +26,7 @@ public sealed record QueueTicketItem(
     DateTimeOffset EnqueuedAt,
     DateTimeOffset LastSeenAt,
     double Rating,
-    Guid? MatchId) : LiveStateItem
+    Guid? MatchId) : DistCacheItem
 {
     private static readonly IItemFactory<QueueTicketItem> Factory = ItemFactoryCreator.Create<QueueTicketItem>();
 

@@ -32,7 +32,7 @@
 			return new Dictionary<DynamoDbTableType, string>
 			{
 				[DynamoDbTableType.Historical] = DYNAMODB_TABLENAME,
-				[DynamoDbTableType.LiveState] = DYNAMODB_LIVESTATE_TABLENAME
+				[DynamoDbTableType.DistCache] = DYNAMODB_LIVESTATE_TABLENAME
 			};
 		}
 
