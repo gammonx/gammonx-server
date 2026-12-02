@@ -7,26 +7,32 @@ namespace GammonX.Server.Models
         /// <summary>
 		/// Maximum lifetime of a lobby before its first game starts.
 		/// </summary>
-        public static readonly TimeSpan StartTimeout = TimeSpan.FromMinutes(5);
+        public static readonly TimeSpan StartTimeout = GammonX.Models.Contracts.LobbyRules.StartTimeout;
 
         /// <summary>
-		/// Creation time used for expiry, independent of polling or socket activity.
+		/// Gets the creation time used for expiry, independent of polling or socket activity.
 		/// </summary>
-        public DateTime CreatedAtUtc { get; } = DateTime.UtcNow;
+        public DateTime CreatedAtUtc { get; }
 
-		public MatchLobby(Guid matchId, QueueKey queueKey, PlayerConnection player1)
+		/// <summary>Creates a pre-start lobby using its original creation instant.</summary>
+		/// <param name="matchId">Published match identifier.</param>
+		/// <param name="queueKey">Match rules and opponent settings.</param>
+		/// <param name="player1">First participant.</param>
+		/// <param name="createdAtUtc">Original UTC creation time for a restored lobby.</param>
+		public MatchLobby(Guid matchId, QueueKey queueKey, PlayerConnection player1, DateTime? createdAtUtc = null)
 		{
+			CreatedAtUtc = createdAtUtc ?? DateTime.UtcNow;
 			MatchId = matchId;
 			Player1 = player1;
 			QueueKey = queueKey;
 			if (queueKey.MatchModus == MatchModus.Bot)
 			{
 				// a match lobby against a bot is instantly ready
-				Status = QueueEntryStatus.OpponentFound;
+				Status = TicketStatus.OpponentFound;
 			}
 			else
 			{
-				Status = QueueEntryStatus.WaitingForOpponent;
+				Status = TicketStatus.WaitingForOpponent;
 			}
 		}
 
@@ -43,7 +49,7 @@ namespace GammonX.Server.Models
 		/// <summary>
 		/// Gets the status of the given match lobby.
 		/// </summary>
-		public QueueEntryStatus Status { get; private set; }
+		public TicketStatus Status { get; private set; }
 
 		/// <summary>
 		/// Gets the web socket group name for this match lobby.
@@ -72,7 +78,7 @@ namespace GammonX.Server.Models
 			}
 
 			Player2 = player2;
-			Status = QueueEntryStatus.OpponentFound;
+			Status = TicketStatus.OpponentFound;
 		}
 	}
 }

@@ -5,19 +5,19 @@ using GammonX.Server.Models;
 namespace GammonX.Server.Services
 {
 	// <inheritdoc />
-	internal sealed class BotMatchmakingService : MatchmakingServiceBaseImpl
+	internal sealed class LocalBotMatchmakingService : LocalMatchmakingServiceBase
 	{
 		// <inheritdoc />
         public override MatchModus Modus => MatchModus.Bot;
 
-		public BotMatchmakingService(IPlayerConnectionRepository playerConnectionRepository, MatchParticipation? participation = null)
+		public LocalBotMatchmakingService(IPlayerConnectionRepository playerConnectionRepository, LocalMatchParticipation? participation = null)
 			: base(playerConnectionRepository, participation)
 		{
 			// pass
 		}
 
 		// <inheritdoc />
-		public override Task<QueueEntry> JoinQueueAsync(Guid playerId, QueueKey queueKey)
+		public override Task<LobbyTicket> JoinQueueAsync(Guid playerId, QueueKey queueKey, CancellationToken cancellationToken = default)
 		{
 			if (queueKey.MatchModus != MatchModus.Bot)
 			{
@@ -29,16 +29,16 @@ namespace GammonX.Server.Services
 				throw new InvalidOperationException("bot level must be specified in order to join this queue");
 			}
 
-			var queueEntry = new QueueEntry(Guid.NewGuid(), playerId, queueKey, DateTime.UtcNow, 0);
-			return Task.FromResult(Participation.Join(queueEntry, () =>
+			var ticket = new LobbyTicket(Guid.NewGuid(), playerId, queueKey, DateTime.UtcNow, 0);
+			return Task.FromResult(Participation.Join(ticket, () =>
             {
                 var player = _playerConnectionRepository.GetOrCreate(playerId);
-                AddMatchLobby(new MatchLobby(Guid.NewGuid(), queueKey, player), queueEntry);
+                AddMatchLobby(new MatchLobby(Guid.NewGuid(), queueKey, player), ticket);
             }));
 		}
 
 		// <inheritdoc />
-		public override Task MatchQueuedPlayersAsync()
+		public override Task MatchQueuedPlayersAsync(CancellationToken cancellationToken = default)
 		{
 			return Task.CompletedTask;
 		}

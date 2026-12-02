@@ -31,6 +31,11 @@ public sealed class QueueTicketItemFactory() : LiveStateItemFactory<QueueTicketI
         attributes[nameof(item.EnqueuedAt)] = new(DateTimeHelper.FormatUtc(item.EnqueuedAt.UtcDateTime));
         attributes[nameof(item.LastSeenAt)] = new(DateTimeHelper.FormatUtc(item.LastSeenAt.UtcDateTime));
         attributes[nameof(item.Rating)] = new() { N = item.Rating.ToString(CultureInfo.InvariantCulture) };
+        if (item.LastPollAt is { } poll)
+        {
+            attributes[nameof(item.LastPollAt)] = new(DateTimeHelper.FormatUtc(poll.UtcDateTime));
+        }
+        attributes[nameof(item.RequestedBotLevel)] = new() { N = ((int)item.RequestedBotLevel).ToString(CultureInfo.InvariantCulture) };
         if (item.MatchId is { } matchId)
         {
             attributes[nameof(item.MatchId)] = new(matchId.ToString("D"));
@@ -48,6 +53,11 @@ public sealed class QueueTicketItemFactory() : LiveStateItemFactory<QueueTicketI
             DateTimeHelper.ParseUtc(attributes[nameof(QueueTicketItem.EnqueuedAt)].S),
             DateTimeHelper.ParseUtc(attributes[nameof(QueueTicketItem.LastSeenAt)].S),
             double.Parse(attributes[nameof(QueueTicketItem.Rating)].N, CultureInfo.InvariantCulture),
-            attributes.TryGetValue(nameof(QueueTicketItem.MatchId), out var matchId) ? Guid.Parse(matchId.S) : null);
+            attributes.TryGetValue(nameof(QueueTicketItem.MatchId), out var matchId) ? Guid.Parse(matchId.S) : null)
+        {
+            LastPollAt = attributes.TryGetValue(nameof(QueueTicketItem.LastPollAt), out var poll) ? DateTimeHelper.ParseUtc(poll.S) : null,
+            RequestedBotLevel = attributes.TryGetValue(nameof(QueueTicketItem.RequestedBotLevel), out var level)
+                ? (BotLevel)int.Parse(level.N, CultureInfo.InvariantCulture) : BotLevel.Unknown
+        };
     }
 }

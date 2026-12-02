@@ -107,7 +107,7 @@ References: [dotnet-counters](https://learn.microsoft.com/en-us/dotnet/core/diag
 ## Focused correctness checks
 
 ```powershell
-dotnet test src/GammonX/GammonX.Server.Tests/GammonX.Server.Tests.csproj --filter "FullyQualifiedName~ServerMetricsTests|FullyQualifiedName~MatchSessionRepositoryTests|FullyQualifiedName~CancellationTokenServiceTests|FullyQualifiedName~MatchLobbyCleanupTests|FullyQualifiedName~SqsWorkQueueTests|FullyQualifiedName~MarsClientTests"
+dotnet test src/GammonX/GammonX.Server.Tests/GammonX.Server.Tests.csproj --filter "FullyQualifiedName~ServerMetricsTests|FullyQualifiedName~MatchSessionRepositoryTests|FullyQualifiedName~CancellationTokenServiceTests|FullyQualifiedName~LobbyCleanupTests|FullyQualifiedName~SqsWorkQueueTests|FullyQualifiedName~MarsClientTests"
 ```
 
 The tests verify unchanged protocol bytes and parsing, one serialization per message, duration recording on failure, single lease-disposal measurement, returned sequence counts, and late-observer/current-state behavior. Keep benchmarks separate from these tests.

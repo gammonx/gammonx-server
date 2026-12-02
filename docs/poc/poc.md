@@ -37,7 +37,7 @@
 ## Matches Controller
 ### Join a MatchQueue
 #### POST /game/api/matches/join
-The player with the given `playerId` joins the match queue depending on the given `matchModus`. The response will initially contain a `queueId` and a `null` for `matchId`. If a match lobby is found, the `matchId` property will be populated. [See Polling a queue status.](#poll-a-queueentry) 
+The player with the given `playerId` joins the match queue depending on the given `matchModus`. The response will initially contain a `queueId` and a `null` for `matchId`. If a match lobby is found, the `matchId` property will be populated. [See Polling a queue status.](#poll-a-ticket)
 ##### Request
 ```json
 {
@@ -63,11 +63,11 @@ The player with the given `playerId` joins the match queue depending on the give
    }
 }
 ```
-### Poll a QueueEntry
+### Poll a ticket
 #### GET game/api/matches/queues/{queueId}
 The backend server hosts a background worker which tries to create proper match lobbies every few seconds. If a match lobby is created, the polling will return the same response as the join request with the `queueId` set to `null` and the `matchId` with a valid GUID. This guid is used for connecting to the matchHub/socket in the next step.
 
-- QueueEntryStatus > [Link](../../src/GammonX/GammonX.Server/Models/Enums.cs)
+- TicketStatus > [Link](../../src/GammonX/GammonX.Server/Models/Enums.cs)
 
 ##### Response
 ```json

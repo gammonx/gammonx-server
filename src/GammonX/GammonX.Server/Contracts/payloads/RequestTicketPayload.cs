@@ -7,10 +7,10 @@ using System.Runtime.Serialization;
 namespace GammonX.Server.Contracts
 {
 	[DataContract]
-	public sealed class RequestQueueEntryPayload : ResponsePayload
+	public sealed class RequestTicketPayload : ResponsePayload
 	{
 		/// <summary>
-		/// Gets or sets the unique id of this queue entry.
+		/// Gets or sets the unique id of this ticket.
 		/// </summary>
 		[DataMember(Name = "queueId", IsRequired = true, EmitDefaultValue = true)]
 		public Guid? QueueId { get; set; }
@@ -19,7 +19,7 @@ namespace GammonX.Server.Contracts
 		/// Gets or sets the match lobby status whether the match lobby is ready togo.
 		/// </summary>
 		[DataMember(Name = "status", IsRequired = true)]
-		public QueueEntryStatus Status { get; set; }
+		public TicketStatus Status { get; set; }
 
 		/// <summary>
 		/// Gets or sets the match id if an opponent was found and the lobby created.

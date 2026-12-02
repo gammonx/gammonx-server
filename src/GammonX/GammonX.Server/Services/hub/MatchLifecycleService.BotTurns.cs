@@ -64,7 +64,7 @@ namespace GammonX.Server.Services
 
             if (matchLock.IsBotPlayer(offeringPlayerId))
             {
-                // the bot offered the double and the player player accepted it
+                // the bot offered the double and the player accepted it
                 // bot executes the next turn
                 await PerformBotTurnAsync(matchLock, matchSession, offeringPlayerId, cancellationToken);
             }

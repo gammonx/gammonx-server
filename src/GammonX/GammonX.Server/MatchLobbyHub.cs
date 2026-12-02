@@ -134,7 +134,7 @@ namespace GammonX.Server
                                 var otherDisconnectResponse = new EventResponseContract<EventDisconnectedPayload>(ServerEventTypes.PlayerDisconnectedEvent, otherDisconnectPayload);
                                 await _events.SendToClientAsync(connectionId, ServerEventTypes.PlayerDisconnectedEvent, otherDisconnectResponse);
                             }
-                            // We keep turn deadlines paused until the other human returns or forfeits.
+                            // We keep turn deadlines paused until the other player returns or forfeits.
                             return;
                         }
 
@@ -338,7 +338,7 @@ namespace GammonX.Server
                     {
                         throw new InvalidOperationException("The player is not a participant in this lobby.");
                     }
-                    if (matchLobby.Status != QueueEntryStatus.OpponentFound)
+                    if (matchLobby.Status != TicketStatus.OpponentFound)
                     {
                         throw new InvalidOperationException($"The match with given id '{matchId}' cannot be started. No opponent found yet.");
                     }
@@ -485,7 +485,7 @@ namespace GammonX.Server
                         {
                             // re-roll is required in this case
                             await matchLock.CommitAsync();
-                            // Both human players need a new deadline after their opening timers were canceled.
+                            // Both players need a new deadline after their opening timers were canceled.
                             await Lifecycle.StartTurnTimerAsync(matchSession, player1.Id);
                             if (!player2.IsBot)
                             {

@@ -6,7 +6,7 @@ using MatchType = GammonX.Models.Enums.MatchType;
 namespace GammonX.DynamoDb.Items;
 
 /// <summary>
-/// A human matchmaking ticket.
+/// A player matchmaking ticket.
 /// </summary>
 /// <param name="TicketId">Identifier of the matchmaking ticket.</param>
 /// <param name="PlayerId">Identifier of the player holding the reservation or obligation.</param>
@@ -75,6 +75,16 @@ public sealed record QueueTicketItem(
     /// </summary>
     public Guid? MatchId { get; init; } = MatchId;
 
+    /// <summary>
+    /// Gets the original difficulty used to resume a direct bot request.
+    /// </summary>
+    public BotLevel RequestedBotLevel { get; init; } = BotLevel.Unknown;
+
+    /// <summary>
+    /// Gets the last accepted poll identity for ordering replayed renewals.
+    /// </summary>
+    public DateTimeOffset? LastPollAt { get; init; }
+
     /// <inheritdoc />
     public override string ItemType => ItemTypes.QueueTicketItemType;
 
@@ -90,7 +100,7 @@ public sealed record QueueTicketItem(
     /// <inheritdoc />
     public override string? GSI1SK => MatchId.HasValue ? null : string.Format(CultureInfo.InvariantCulture, Factory.GSI1SKFormat, EnqueuedAt.UtcTicks, TicketId);
 
-    /// <summary>Builds the discovery partition shared by pending human tickets.</summary>
+    /// <summary>Builds the discovery partition shared by pending player tickets.</summary>
     /// <param name="variant">Game rules.</param>
     /// <param name="mode">Normal or ranked matchmaking.</param>
     /// <param name="type">Requested match type.</param>

@@ -1,0 +1,314 @@
+using System.Net;
+using System.Net.Http.Json;
+
+using GammonX.Models.Contracts;
+using GammonX.Models.Enums;
+
+using GammonX.Server.Bot;
+using GammonX.Server.Contracts;
+using GammonX.Server.Models;
+
+using Xunit;
+
+using MatchType = GammonX.Models.Enums.MatchType;
+
+namespace GammonX.Lambda.Tests;
+
+public sealed class DistMatchmakingTests
+{
+    private static readonly DistLobbyQueue Normal = new(MatchVariant.Backgammon, MatchModus.Normal, MatchType.CashGame);
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task PublicQueueContractPreservesOwnershipCancellationAndBotReuse(bool distributed)
+    {
+        // Arrange
+        var token = TestContext.Current.CancellationToken;
+        await using var fixture = new DistMatchmakingStub();
+        await fixture.StartAsync(token);
+        using var server = await fixture.StartGameServerAsync(token, distributed);
+        var player = Guid.NewGuid();
+        var stranger = Guid.NewGuid();
+        var normal = new JoinRequest(player, Normal.Variant, Normal.Mode, Normal.Type);
+        var bot = normal with { MatchModus = MatchModus.Bot, BotLevel = BotLevel.Easy };
+
+        // Act
+        var admission = await SuccessAsync(player, "join", normal);
+        var resume = await SuccessAsync(player, "join", normal with { BotLevel = BotLevel.Hard });
+        var queue = $"queues/{admission.QueueId}";
+        using var crossMode = await fixture.PlayerRequestAsync(server, player, "join", bot, token);
+        using var foreignPoll = await fixture.PlayerRequestAsync(server, stranger, queue, new StatusRequest(stranger, Normal.Mode), token);
+        using var foreignCancel = await fixture.PlayerRequestAsync(server, stranger, queue + "/cancel", new StatusRequest(stranger, Normal.Mode), token);
+        var cancelled = await SuccessAsync(player, queue + "/cancel", new StatusRequest(player, Normal.Mode));
+        var assigned = await SuccessAsync(player, "join", bot);
+        var same = await SuccessAsync(player, "join", bot);
+        var sharedBot = await SuccessAsync(stranger, "join", bot with { PlayerId = stranger });
+
+        // Assert
+        Assert.NotNull(admission.QueueId);
+        Assert.Equal(admission.QueueId, resume.QueueId);
+        Assert.Equal(HttpStatusCode.BadRequest, crossMode.StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, foreignPoll.StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, foreignCancel.StatusCode);
+        Assert.Equal(TicketStatus.Discarded, cancelled.Status);
+        Assert.NotNull(assigned.MatchId);
+        Assert.Equal(assigned.MatchId, same.MatchId);
+        Assert.NotEqual(assigned.MatchId, sharedBot.MatchId);
+
+        async Task<RequestTicketPayload> SuccessAsync(Guid actor, string route, object body)
+        {
+            using var response = await fixture.PlayerRequestAsync(server, actor, route, body, token);
+            response.EnsureSuccessStatusCode();
+            return (await response.Content.ReadFromJsonAsync<ResponseContract<RequestTicketPayload>>(token))!.Payload;
+        }
+    }
+
+    [Fact]
+    public async Task TwoGameProcessesResumeAfterLostResponseAndResolveBothTicketsToOneLobby()
+    {
+        // Arrange
+        var token = TestContext.Current.CancellationToken;
+        await using var fixture = new DistMatchmakingStub();
+        await fixture.StartAsync(token);
+        using var firstServer = await fixture.StartGameServerAsync(token);
+        using var secondServer = await fixture.StartGameServerAsync(token);
+        var first = Guid.NewGuid();
+        var second = Guid.NewGuid();
+        fixture.DropNextJoin();
+
+        // Act
+        var ticket = await JoinAsync(firstServer, first, MatchModus.Normal);
+        var duplicate = await JoinAsync(secondServer, first, MatchModus.Normal);
+        var opponent = await JoinAsync(secondServer, second, MatchModus.Normal);
+        var firstMatch = await PollAsync(secondServer, first, ticket.QueueId!.Value);
+        var secondMatch = await PollAsync(firstServer, second, opponent.QueueId!.Value);
+
+        // Assert
+        Assert.Equal(fixture.DroppedRequest, ticket.QueueId);
+        Assert.Equal(ticket.QueueId, duplicate.QueueId);
+        Assert.Equal(firstMatch, secondMatch);
+        var lookup = await fixture.CommandAsync(LobbyCommands.Lobby, new(opponent.QueueId.Value), null, token);
+        Assert.Equal(firstMatch, lookup.Lobby!.Id);
+        Assert.Equal(first, lookup.Lobby.First);
+        Assert.Equal(second, lookup.Lobby.Second);
+        foreach (var suffix in new[] { "", "/cancel" })
+        {
+            var route = $"queues/{ticket.QueueId}{suffix}";
+            using var impersonation = await fixture.PlayerRequestAsync(secondServer, second, route, new StatusRequest(first, MatchModus.Normal), token);
+            Assert.Equal(HttpStatusCode.Forbidden, impersonation.StatusCode);
+            using var stranger = await fixture.PlayerRequestAsync(secondServer, second, route, new StatusRequest(second, MatchModus.Normal), token);
+            Assert.Equal(HttpStatusCode.BadRequest, stranger.StatusCode);
+        }
+
+        var botPlayers = await Task.WhenAll(JoinAsync(firstServer, Guid.NewGuid(), MatchModus.Bot),
+            JoinAsync(secondServer, Guid.NewGuid(), MatchModus.Bot));
+        Assert.NotNull(botPlayers[0].MatchId);
+        Assert.NotEqual(botPlayers[0].MatchId, botPlayers[1].MatchId);
+        foreach (var result in botPlayers)
+        {
+            var botLobby = await fixture.CommandAsync(LobbyCommands.Lobby, new(result.MatchId!.Value), null, token);
+            Assert.Equal(WellKnownBotPlayers.GetBotPlayerId(BotLevel.Hard), botLobby.Lobby!.Second);
+        }
+
+        fixture.FailStatusReads = true;
+        using var unavailable = await fixture.PlayerRequestAsync(firstServer, first, $"queues/{ticket.QueueId}",
+            new StatusRequest(first, MatchModus.Normal), token);
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, unavailable.StatusCode);
+
+        async Task<RequestTicketPayload> JoinAsync(HttpClient server, Guid actor, MatchModus mode)
+        {
+            using var response = await fixture.PlayerRequestAsync(server, actor, "join",
+                new JoinRequest(actor, Normal.Variant, mode, Normal.Type, BotLevel.Hard), token);
+            response.EnsureSuccessStatusCode();
+            return (await response.Content.ReadFromJsonAsync<ResponseContract<RequestTicketPayload>>(token))!.Payload;
+        }
+
+        async Task<Guid> PollAsync(HttpClient server, Guid actor, Guid id)
+        {
+            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
+            deadline.CancelAfter(TimeSpan.FromSeconds(20));
+            while (true)
+            {
+                using var result = await fixture.PlayerRequestAsync(server, actor, $"queues/{id}", new StatusRequest(actor, MatchModus.Normal), deadline.Token);
+                result.EnsureSuccessStatusCode();
+                var body = await result.Content.ReadFromJsonAsync<ResponseContract<RequestTicketPayload>>(deadline.Token);
+                if (body!.Payload.MatchId is Guid matchId)
+                {
+                    return matchId;
+                }
+                await Task.Delay(100, deadline.Token);
+            }
+        }
+    }
+
+    [Fact]
+    public async Task FreshWorkerExpiresAbandonedStateAndUsesRankedWindowsAndHistoricalRatings()
+    {
+        // Arrange
+        var token = TestContext.Current.CancellationToken;
+        await using var fixture = new DistMatchmakingStub();
+        await fixture.StartAsync(token);
+        var ranked = Normal with { Mode = MatchModus.Ranked };
+        fixture.Clock.Advance(TimeSpan.FromMinutes(-6));
+        var abandoned = (await fixture.CommandAsync(LobbyCommands.Join, new(RequestId: Guid.NewGuid(),
+            Queue: Normal with { Mode = MatchModus.Bot, BotLevel = BotLevel.Hard }), Guid.NewGuid(), token)).Ticket!;
+        fixture.Clock.Advance(TimeSpan.FromMinutes(6) - TimeSpan.FromSeconds(40));
+        var stale = (await fixture.CommandAsync(LobbyCommands.Join, new(RequestId: Guid.NewGuid(), Queue: Normal), Guid.NewGuid(), token)).Ticket!;
+        fixture.Clock.Advance(TimeSpan.FromSeconds(24));
+        var first = (await fixture.CommandAsync(LobbyCommands.Join, new(RequestId: Guid.NewGuid(), Queue: ranked, Rating: 1175), Guid.NewGuid(), token)).Ticket!;
+        var second = (await fixture.CommandAsync(LobbyCommands.Join, new(RequestId: Guid.NewGuid(), Queue: ranked, Rating: 1350), Guid.NewGuid(), token)).Ticket!;
+        fixture.Clock.Advance(TimeSpan.FromSeconds(16));
+        foreach (var candidate in new[] { first, second })
+        {
+            await fixture.CommandAsync(LobbyCommands.Status, new(candidate.Id, Renew: true, RenewAt: fixture.Clock.GetUtcNow()), candidate.PlayerId, token);
+        }
+        var player = Guid.NewGuid();
+        fixture.Ratings[player] = 1880;
+        fixture.Ratings[WellKnownBotPlayers.GetBotPlayerId(BotLevel.Hard)] = 1875;
+        fixture.Ratings[WellKnownBotPlayers.GetBotPlayerId(BotLevel.Expert)] = 1940;
+
+        // Act
+        using var server = await fixture.StartGameServerAsync(token);
+        var request = new JoinRequest(player, ranked.Variant, ranked.Mode, ranked.Type, BotLevel.Easy);
+        using var joined = await fixture.PlayerRequestAsync(server, player, "join", request, token);
+        joined.EnsureSuccessStatusCode();
+        var entry = (await joined.Content.ReadFromJsonAsync<ResponseContract<RequestTicketPayload>>(token))!.Payload;
+        using var resumed = await fixture.PlayerRequestAsync(server, player, "join", request, token);
+        resumed.EnsureSuccessStatusCode();
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
+        deadline.CancelAfter(TimeSpan.FromSeconds(20));
+        DistLobbyResult bot;
+        do
+        {
+            await Task.Delay(100, deadline.Token);
+            bot = await fixture.CommandAsync(LobbyCommands.Lobby, new(entry.QueueId!.Value), null, deadline.Token);
+        } while (bot.Outcome == DistLobbyOutcome.Missing ||
+            (await fixture.CommandAsync(LobbyCommands.Status, new(abandoned.Id), abandoned.PlayerId, deadline.Token)).Outcome != DistLobbyOutcome.Missing ||
+            (await fixture.CommandAsync(LobbyCommands.Status, new(stale.Id), stale.PlayerId, deadline.Token)).Outcome != DistLobbyOutcome.Missing);
+
+        // Assert
+        var lobby = (await fixture.CommandAsync(LobbyCommands.Lobby, new(first.Id), null, token)).Lobby!;
+        Assert.Equal(second.PlayerId, lobby.Second);
+        Assert.Equal(BotLevel.Unknown, lobby.Queue.BotLevel);
+        Assert.Equal(BotLevel.Hard, bot.Lobby!.Queue.BotLevel);
+        Assert.Equal(1, fixture.RatingReads[player]);
+        Assert.All(new[] { BotLevel.Easy, BotLevel.Medium, BotLevel.Hard, BotLevel.Expert },
+            level => Assert.True(fixture.RatingReads.ContainsKey(WellKnownBotPlayers.GetBotPlayerId(level))));
+    }
+
+    [Fact]
+    public async Task RaceConditionsAreFencedAndCommittedCommandsCanBeReplayedAfterRelease()
+    {
+        // Arrange
+        var token = TestContext.Current.CancellationToken;
+        await using var fixture = new DistMatchmakingStub();
+        await fixture.StartAsync(token);
+        var player = Guid.NewGuid();
+        var normal = new DistLobbyCommand(RequestId: Guid.NewGuid(), Queue: Normal);
+        var bot = new DistLobbyCommand(RequestId: Guid.NewGuid(), Queue: Normal with { Mode = MatchModus.Bot, BotLevel = BotLevel.Easy });
+
+        // Act
+        var admissions = await Task.WhenAll(Send(LobbyCommands.Join, normal, player), Send(LobbyCommands.Join, bot, player));
+
+        // Assert
+        Assert.Single(admissions, result => result.Outcome == DistLobbyOutcome.Conflict);
+        var winner = Assert.Single(admissions, result => result.Outcome == DistLobbyOutcome.Ok).Ticket!;
+        if (winner.MatchId is Guid wonMatch)
+        {
+            Assert.Equal(DistLobbyOutcome.Ok, (await Send(LobbyCommands.Retire, new(wonMatch, Guid.NewGuid(), Release: true))).Outcome);
+        }
+        else
+        {
+            Assert.Equal(DistLobbyOutcome.Ok, (await Send(LobbyCommands.Cancel, new(winner.Id, Guid.NewGuid()), player)).Outcome);
+        }
+
+        var direct = bot with { RequestId = Guid.NewGuid() };
+        var assigned = (await Send(LobbyCommands.Join, direct, player)).Ticket!;
+        var match = assigned.MatchId!.Value;
+        Assert.Equal(DistLobbyOutcome.Conflict,
+            (await Send(LobbyCommands.Retire, new(match, Guid.NewGuid(), Release: true, Until: fixture.Clock.GetUtcNow().AddHours(1)))).Outcome);
+        await Send(LobbyCommands.Retire, new(match, Guid.NewGuid()));
+        Assert.Equal(assigned.Id, (await Send(LobbyCommands.Join, direct with { RequestId = Guid.NewGuid() }, player)).Ticket!.Id);
+        Assert.Equal(DistLobbyOutcome.Conflict, (await Send(LobbyCommands.Join, bot with { Queue = bot.Queue! with { BotLevel = BotLevel.Hard },
+            RequestId = Guid.NewGuid() }, player)).Outcome);
+        await Send(LobbyCommands.Release, new(player, Guid.NewGuid(), OtherId: match));
+        var next = (await Send(LobbyCommands.Join, normal with { RequestId = Guid.NewGuid() }, player)).Ticket!;
+        Assert.Equal(assigned, (await Send(LobbyCommands.Join, direct, player)).Ticket);
+        Assert.Equal(DistLobbyOutcome.Missing, (await Send(LobbyCommands.Release, new(player, Guid.NewGuid(), OtherId: match))).Outcome);
+        Assert.Equal(next.Id, (await Send(LobbyCommands.Status, new(next.Id), player)).Ticket!.Id);
+
+        var opponent = Guid.NewGuid();
+        var other = (await Send(LobbyCommands.Join, normal with { RequestId = Guid.NewGuid() }, opponent)).Ticket!;
+        var pair = new DistLobbyCommand(next.Id, Guid.NewGuid(), OtherId: other.Id);
+        var race = await Task.WhenAll(Send(LobbyCommands.Pair, pair), Send(LobbyCommands.Cancel, new(next.Id, Guid.NewGuid()), player));
+        Assert.Single(race, result => result.Outcome == DistLobbyOutcome.Ok);
+        if (race[0].Outcome == DistLobbyOutcome.Ok)
+        {
+            Assert.Equal(pair.RequestId, (await Send(LobbyCommands.Status, new(other.Id), opponent)).Ticket!.MatchId);
+            Assert.Equal(race[0].Lobby, (await Send(LobbyCommands.Pair, pair)).Lobby);
+            Assert.Equal(DistLobbyOutcome.Matched, race[1].Outcome);
+        }
+        else
+        {
+            Assert.Equal(DistLobbyOutcome.Missing, (await Send(LobbyCommands.Lobby, new(pair.RequestId))).Outcome);
+            Assert.Null((await Send(LobbyCommands.Status, new(other.Id), opponent)).Ticket!.MatchId);
+        }
+
+        Task<DistLobbyResult> Send(string operation, DistLobbyCommand command, Guid? actor = null)
+        {
+            return fixture.CommandAsync(operation, command, actor, token);
+        }
+    }
+
+    [Fact]
+    public async Task DiscoveryPaginatesAndExpiredTicketsCannotBeRenewedOrPaired()
+    {
+        // Arrange
+        var token = TestContext.Current.CancellationToken;
+        await using var fixture = new DistMatchmakingStub();
+        await fixture.StartAsync(token);
+        var tickets = new List<DistLobbyTicket>();
+        for (var index = 0; index < 34; index++)
+        {
+            var joined = await Send(LobbyCommands.Join, new(RequestId: Guid.NewGuid(), Queue: Normal), Guid.NewGuid());
+            tickets.Add(joined.Ticket!);
+        }
+        var page = await Send(LobbyCommands.Candidates, new(Queue: Normal));
+        Assert.NotNull(page.Cursor);
+        var final = await Send(LobbyCommands.Candidates, new(Queue: Normal, Cursor: page.Cursor));
+        Assert.Null(final.Cursor);
+        Assert.Equal(tickets.Select(ticket => ticket.Id), page.Tickets!.Concat(final.Tickets!).Select(ticket => ticket.Id));
+        Assert.Equal(DistLobbyOutcome.Invalid, (await Send(LobbyCommands.Candidates, new(Queue: Normal with { Mode = MatchModus.Ranked }, Cursor: page.Cursor))).Outcome);
+
+        // Act
+        fixture.Clock.Advance(TimeSpan.FromSeconds(20));
+        var fresh = tickets[0];
+        var poll = new DistLobbyCommand(fresh.Id, Renew: true, RenewAt: fixture.Clock.GetUtcNow());
+        var renewed = await Send(LobbyCommands.Status, poll, fresh.PlayerId);
+        Assert.Equal(DistLobbyOutcome.Ok, renewed.Outcome);
+        fixture.Clock.Advance(TimeSpan.FromSeconds(11));
+        Assert.Equal(renewed.Ticket!.LastSeenAt, (await Send(LobbyCommands.Status, poll, fresh.PlayerId)).Ticket!.LastSeenAt);
+        var stale = tickets[^1];
+        var renew = Send(LobbyCommands.Status, new(stale.Id, Renew: true, RenewAt: fixture.Clock.GetUtcNow()), stale.PlayerId);
+        var expire = Send(LobbyCommands.Expire, new(stale.Id, Guid.NewGuid()));
+        var pair = Send(LobbyCommands.Pair, new(stale.Id, Guid.NewGuid(), OtherId: fresh.Id));
+        await Task.WhenAll(renew, expire, pair);
+
+        // Assert
+        Assert.Contains((await renew).Outcome, new[] { DistLobbyOutcome.Expired, DistLobbyOutcome.Missing });
+        Assert.Equal(DistLobbyOutcome.Ok, (await expire).Outcome);
+        Assert.Contains((await pair).Outcome, new[] { DistLobbyOutcome.Expired, DistLobbyOutcome.Missing });
+        Assert.Equal(DistLobbyOutcome.Conflict, (await Send(LobbyCommands.Expire, new(fresh.Id, Guid.NewGuid()))).Outcome);
+        Assert.Equal(DistLobbyOutcome.Missing, (await Send(LobbyCommands.Participation, new(stale.PlayerId))).Outcome);
+        Assert.Equal(DistLobbyOutcome.Unauthorized, (await Send(LobbyCommands.Join, new(RequestId: Guid.NewGuid(), Queue: Normal))).Outcome);
+        using var anonymous = new HttpClient { BaseAddress = fixture.Gateway.BaseAddress };
+        using var denied = await anonymous.PostAsJsonAsync($"/lobby/{LobbyCommands.Pair}", new DistLobbyCommand(fresh.Id, Guid.NewGuid()), token);
+        Assert.Equal(HttpStatusCode.Unauthorized, denied.StatusCode);
+
+        Task<DistLobbyResult> Send(string operation, DistLobbyCommand command, Guid? actor = null)
+        {
+            return fixture.CommandAsync(operation, command, actor, token);
+        }
+    }
+}

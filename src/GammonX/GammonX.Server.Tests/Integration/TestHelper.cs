@@ -34,34 +34,34 @@ namespace GammonX.Server.Tests.Integration
             var player1 = new JoinRequest(_player1Id, MatchVariant.Tavli, MatchModus.Normal, MatchType.CashGame);
             var response1 = await client.PostAsJsonAsync("/game/api/matches/join", player1);
             var resultJson1 = await response1.Content.ReadAsStringAsync();
-            var joinResponse1 = JsonConvert.DeserializeObject<ResponseContract<RequestQueueEntryPayload>>(resultJson1);
+            var joinResponse1 = JsonConvert.DeserializeObject<ResponseContract<RequestTicketPayload>>(resultJson1);
             var joinPayload1 = joinResponse1?.Payload;
             Assert.NotNull(joinPayload1);
-            Assert.Equal(QueueEntryStatus.WaitingForOpponent, joinPayload1.Status);
+            Assert.Equal(TicketStatus.WaitingForOpponent, joinPayload1.Status);
 
             var player2 = new JoinRequest(_player2Id, MatchVariant.Tavli, MatchModus.Normal, MatchType.CashGame);
             var response2 = await client.PostAsJsonAsync("/game/api/matches/join", player2);
             var resultJson2 = await response2.Content.ReadAsStringAsync();
-            var joinResponse2 = JsonConvert.DeserializeObject<ResponseContract<RequestQueueEntryPayload>>(resultJson2);
+            var joinResponse2 = JsonConvert.DeserializeObject<ResponseContract<RequestTicketPayload>>(resultJson2);
             var joinPayload2 = joinResponse2?.Payload;
             Assert.NotNull(joinPayload2);
-            Assert.Equal(QueueEntryStatus.WaitingForOpponent, joinPayload2.Status);
+            Assert.Equal(TicketStatus.WaitingForOpponent, joinPayload2.Status);
 
             Assert.NotNull(joinPayload1.QueueId);
             Assert.NotNull(joinPayload2.QueueId);
-            RequestQueueEntryPayload? result1 = null;
-            RequestQueueEntryPayload? result2 = null;
+            RequestTicketPayload? result1 = null;
+            RequestTicketPayload? result2 = null;
             do
             {
                 result1 = await client.PollAsync(player1.PlayerId, joinPayload1.QueueId.Value, MatchModus.Normal);
             }
-            while (result1?.Status == QueueEntryStatus.WaitingForOpponent);
+            while (result1?.Status == TicketStatus.WaitingForOpponent);
 
             do
             {
                 result2 = await client.PollAsync(player2.PlayerId, joinPayload2.QueueId.Value, MatchModus.Normal);
             }
-            while (result2?.Status == QueueEntryStatus.WaitingForOpponent);
+            while (result2?.Status == TicketStatus.WaitingForOpponent);
 
             Assert.NotNull(result1);
             Assert.NotNull(result2);

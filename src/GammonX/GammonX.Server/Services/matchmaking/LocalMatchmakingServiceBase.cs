@@ -8,7 +8,7 @@ using System.Collections.Concurrent;
 namespace GammonX.Server.Services
 {
 	// <inheritdoc />
-	internal abstract class MatchmakingServiceBaseImpl : IMatchmakingService
+	internal abstract class LocalMatchmakingServiceBase : IMatchmakingService
 	{
 		// TODO: extract the different queue dictionaries into dynamo db to make game server stateless
 		
@@ -20,19 +20,19 @@ namespace GammonX.Server.Services
 		protected readonly IPlayerConnectionRepository _playerConnectionRepository;
 
 		/// <summary>
-		/// Gets queue entries grouped by the queue entry id.
+		/// Gets tickets grouped by the ticket id.
 		/// </summary>
-		protected readonly ConcurrentDictionary<Guid, QueueEntry> _queueEntries = new();
+		protected readonly ConcurrentDictionary<Guid, LobbyTicket> _tickets = new();
 
 		/// <summary>
-		/// Gets queue entry id queue grouped by different queue keys.
+		/// Gets ticket id queue grouped by different queue keys.
 		/// </summary>
 		protected readonly ConcurrentDictionary<QueueKey, ConcurrentQueue<Guid>> _modeQueues = new();
 
 		/// <summary>
 		/// Serializes lobby publication, queue cancellation and expiry for this mode.
 		/// </summary>
-		protected MatchParticipation Participation { get; }
+		protected LocalMatchParticipation Participation { get; }
 
         private Lock _lobbyGate => Participation.Gate;
 
@@ -57,53 +57,76 @@ namespace GammonX.Server.Services
 		private readonly Dictionary<Guid, (MatchLobby Lobby, Guid[] QueueIds)> _lobbiesById = new();
 
 		// <inheritdoc />
-		public abstract Task<QueueEntry> JoinQueueAsync(Guid playerId, QueueKey queueKey);
+		public abstract Task<LobbyTicket> JoinQueueAsync(Guid playerId, QueueKey queueKey, CancellationToken cancellationToken = default);
 
 		// <inheritdoc />
-		public virtual Task<bool> LeaveQueueAsync(QueueEntry entry)
+		public virtual Task<bool> LeaveQueueAsync(LobbyTicket ticket, CancellationToken cancellationToken = default)
 		{
 			lock (_lobbyGate)
 			{
-				return Task.FromResult(RemovePending(entry.Id));
+				if (!_tickets.TryGetValue(ticket.Id, out var current) || current.PlayerId != ticket.PlayerId)
+                {
+                    return Task.FromResult(false);
+                }
+                var live = DateTime.UtcNow - current.LastSeenUtc <= GammonX.Models.Contracts.LobbyRules.Inactivity;
+                
+                return Task.FromResult(RemovePending(ticket.Id) && live);
 			}
 		}
 
-		public MatchmakingServiceBaseImpl(IPlayerConnectionRepository playerConnectionRepository, MatchParticipation? participation = null)
+		public LocalMatchmakingServiceBase(IPlayerConnectionRepository playerConnectionRepository, LocalMatchParticipation? participation = null)
 		{
 			_playerConnectionRepository = playerConnectionRepository;
-            Participation = participation ?? new MatchParticipation();
+            Participation = participation ?? new LocalMatchParticipation();
 
 		}
 
 		// <inheritdoc />
 		private bool RemovePending(Guid queueId)
         {
-            if (!_queueEntries.TryRemove(queueId, out var entry))
+            if (!_tickets.TryRemove(queueId, out var ticket))
             {
                 return false;
             }
-            Participation.Release(entry.PlayerId, entry.Id);
+            Participation.Release(ticket.PlayerId, ticket.Id);
             return true;
         }
 
         // <inheritdoc />
-        public virtual ValueTask ReleaseParticipationAsync(Guid playerId, Guid matchId)
+        public virtual ValueTask ReleaseParticipationAsync(Guid playerId, Guid matchId, CancellationToken cancellationToken = default)
         {
             Participation.Release(playerId, matchId);
             return ValueTask.CompletedTask;
         }
 
         // <inheritdoc />
-        public virtual ValueTask<MatchLobby?> FindLobbyAsync(Guid matchOrTicketId)
+        public virtual ValueTask<MatchLobby?> FindLobbyAsync(Guid matchOrTicketId, CancellationToken cancellationToken = default)
         {
             TryFindMatchLobby(matchOrTicketId, out var lobby);
             return ValueTask.FromResult(lobby);
         }
 
         // <inheritdoc />
-        public virtual ValueTask<bool> RemoveLobbyAsync(Guid matchId)
+        public virtual ValueTask<bool> RemoveLobbyAsync(Guid matchId, bool release = false, DateTime? expiredAtUtc = null, CancellationToken cancellationToken = default)
         {
-            return ValueTask.FromResult(TryRemoveMatchLobby(matchId));
+            lock (_lobbyGate)
+            {
+                if (!_lobbiesById.TryGetValue(matchId, out var registration) ||
+                    (expiredAtUtc.HasValue && expiredAtUtc.Value - registration.Lobby.CreatedAtUtc < MatchLobby.StartTimeout) ||
+                    !TryRemoveMatchLobby(matchId))
+                {
+                    return ValueTask.FromResult(false);
+                }
+                if (release)
+                {
+                    Participation.Release(registration.Lobby.Player1.Id, matchId);
+                    if (registration.Lobby.Player2 is { } second)
+                    {
+                        Participation.Release(second.Id, matchId);
+                    }
+                }
+                return ValueTask.FromResult(true);
+            }
         }
 
         // <inheritdoc />
@@ -115,68 +138,74 @@ namespace GammonX.Server.Services
         }
 
         // <inheritdoc />
-        public virtual ValueTask ExpireTicketsAsync(TimeSpan timeout)
+        public virtual ValueTask ExpireTicketsAsync(TimeSpan timeout, CancellationToken cancellationToken = default)
         {
-            CleanupExpiredQueueEntries(timeout);
+            CleanupExpiredTickets(timeout);
             return ValueTask.CompletedTask;
         }
 
         // <inheritdoc />
-        public virtual ValueTask<bool> HasPendingParticipationAsync(Guid playerId)
+        public virtual ValueTask<bool> HasPendingParticipationAsync(Guid playerId, CancellationToken cancellationToken = default)
         {
-            return ValueTask.FromResult(GetQueueEntries().Any(entry => entry.PlayerId == playerId) ||
+            return ValueTask.FromResult(GetTickets().Any(ticket => ticket.PlayerId == playerId &&
+                DateTime.UtcNow - ticket.LastSeenUtc <= GammonX.Models.Contracts.LobbyRules.Inactivity) ||
                 GetMatchLobbies().Any(lobby => lobby.Player1.Id == playerId || lobby.Player2?.Id == playerId));
         }
 
         // <inheritdoc />
-        public virtual ValueTask<Guid?> FindParticipantMatchAsync(Guid playerId, Guid ticketOrMatchId)
+        public virtual ValueTask<Guid?> FindParticipantMatchAsync(Guid playerId, Guid ticketOrMatchId, CancellationToken cancellationToken = default)
         {
             return ValueTask.FromResult(Participation.FindMatch(playerId, ticketOrMatchId, Modus));
         }
 
         // <inheritdoc />
-        public virtual ValueTask<QueueEntry?> FindPendingAsync(Guid playerId, Guid queueId, bool renew)
+        public virtual ValueTask<LobbyTicket?> FindPendingAsync(Guid playerId, Guid queueId, bool renew, CancellationToken cancellationToken = default)
         {
             lock (_lobbyGate)
             {
-                if (!TryFindQueueEntry(queueId, out var entry) || entry?.PlayerId != playerId)
+                if (!TryFindTicket(queueId, out var ticket) || ticket?.PlayerId != playerId)
                 {
-                    return ValueTask.FromResult<QueueEntry?>(null);
+                    return ValueTask.FromResult<LobbyTicket?>(null);
+                }
+                if (DateTime.UtcNow - ticket.LastSeenUtc > GammonX.Models.Contracts.LobbyRules.Inactivity)
+                {
+                    RemovePending(queueId);
+                    return ValueTask.FromResult<LobbyTicket?>(null);
                 }
                 if (renew)
                 {
-                    entry.LastSeenUtc = DateTime.UtcNow;
+                    ticket.LastSeenUtc = DateTime.UtcNow;
                 }
-                return ValueTask.FromResult<QueueEntry?>(entry);
+                return ValueTask.FromResult<LobbyTicket?>(ticket);
             }
         }
 
         // <inheritdoc />
-        public void TouchQueueEntry(Guid queueEntryId)
+        public void TouchTicket(Guid ticketId)
 		{
 			lock (_lobbyGate)
 			{
-				if (_queueEntries.TryGetValue(queueEntryId, out var entry))
+				if (_tickets.TryGetValue(ticketId, out var ticket))
 				{
-					entry.LastSeenUtc = DateTime.UtcNow;
+					ticket.LastSeenUtc = DateTime.UtcNow;
 				}
 			}
 		}
 
 		// <inheritdoc />
-		public void CleanupExpiredQueueEntries(TimeSpan timeout)
+		public void CleanupExpiredTickets(TimeSpan timeout)
 		{
 			var now = DateTime.UtcNow;
-			foreach (var (queueId, entry) in _queueEntries)
+			foreach (var (queueId, ticket) in _tickets)
 			{
-				if (now - entry.LastSeenUtc <= timeout)
+				if (now - ticket.LastSeenUtc <= timeout)
 				{
 					continue;
 				}
 
 				lock (_lobbyGate)
 				{
-					if (now - entry.LastSeenUtc > timeout)
+					if (now - ticket.LastSeenUtc > timeout)
 					{
 						RemovePending(queueId);
 					}
@@ -185,20 +214,20 @@ namespace GammonX.Server.Services
 		}
 
 		// <inheritdoc />
-		public abstract Task MatchQueuedPlayersAsync();
+		public abstract Task MatchQueuedPlayersAsync(CancellationToken cancellationToken = default);
 
 		// <inheritdoc />
-		public virtual bool TryFindQueueEntry(Guid queueId, out QueueEntry? entry)
+		public virtual bool TryFindTicket(Guid queueId, out LobbyTicket? ticket)
 		{
-			var queueEntry = _queueEntries.GetValueOrDefault(queueId);
+			var found = _tickets.GetValueOrDefault(queueId);
 
-			if (queueEntry == null)
+			if (found == null)
 			{
-				entry = null;
+				ticket = null;
 				return false;
 			}
 
-			entry = queueEntry;
+			ticket = found;
 			return true;
 		}
 
@@ -249,9 +278,9 @@ namespace GammonX.Server.Services
             }
 		}
 
-        protected void AddMatchLobby(MatchLobby lobby, params QueueEntry[] entries)
+        protected void AddMatchLobby(MatchLobby lobby, params LobbyTicket[] tickets)
         {
-            var queueIds = entries.Select(entry => entry.Id).ToArray();
+            var queueIds = tickets.Select(ticket => ticket.Id).ToArray();
             lock (_lobbyGate)
             {
                 if (
@@ -261,7 +290,7 @@ namespace GammonX.Server.Services
                     queueIds.Any(_lobbiesById.ContainsKey) ||
 					queueIds.Distinct().Count() != queueIds.Length)
                 {
-                    throw new InvalidOperationException("The match lobby or one of its queue entries is already registered.");
+                    throw new InvalidOperationException("The match lobby or one of its tickets is already registered.");
                 }
 
                 var registration = (lobby, queueIds);
@@ -269,9 +298,9 @@ namespace GammonX.Server.Services
                 _lobbiesById.Add(lobby.MatchId, registration);
                 _lobbyCount++;
 
-                foreach (var entry in entries)
+                foreach (var ticket in tickets)
                 {
-                    Participation.Match(entry, lobby.MatchId);
+                    Participation.Match(ticket, lobby.MatchId);
                 }
                 
 				// we add the matchlobby by its two queue ids
@@ -283,28 +312,32 @@ namespace GammonX.Server.Services
         }
 
 		// <inheritdoc />
-		public virtual QueueEntry[] GetQueueEntries()
+		public virtual LobbyTicket[] GetTickets()
 		{
-			return _queueEntries.Values.ToArray();
+			return _tickets.Values.ToArray();
 		}
 
-		protected virtual internal void Enqueue(QueueEntry entry)
+		protected virtual internal void Enqueue(LobbyTicket ticket)
 		{
-			_queueEntries[entry.Id] = entry;
-			var modeQueue = _modeQueues.GetOrAdd(entry.QueueKey, _ => new ConcurrentQueue<Guid>());
-			modeQueue.Enqueue(entry.Id);
+			_tickets[ticket.Id] = ticket;
+			var modeQueue = _modeQueues.GetOrAdd(ticket.QueueKey, _ => new ConcurrentQueue<Guid>());
+			modeQueue.Enqueue(ticket.Id);
 		}
 
-        protected void MatchQueuedEntries(QueueKey lobbyKey, QueueEntry first, QueueEntry? second = null)
+        protected void MatchQueuedTickets(QueueKey lobbyKey, LobbyTicket first, LobbyTicket? second = null)
         {
-			// We expect the second entry to be null in caase of a bot game
-            QueueEntry[] entries = second == null ? [first] : [first, second];
+			// We expect the second ticket to be null in caase of a bot game
+            LobbyTicket[] tickets = second == null ? [first] : [first, second];
             lock (_lobbyGate)
             {
                 try
                 {
                     // Cancellation or expiry can win after the matcher dequeues the IDs.
-                    if (entries.Any(entry => !_queueEntries.ContainsKey(entry.Id)))
+                    foreach (var ticket in tickets.Where(ticket => DateTime.UtcNow - ticket.LastSeenUtc > GammonX.Models.Contracts.LobbyRules.Inactivity))
+                    {
+                        RemovePending(ticket.Id);
+                    }
+                    if (tickets.Any(ticket => !_tickets.ContainsKey(ticket.Id)))
                     {
                         return;
                     }
@@ -327,22 +360,22 @@ namespace GammonX.Server.Services
                         lobby.Join(bot);
                     }
 
-                    AddMatchLobby(lobby, entries);
+                    AddMatchLobby(lobby, tickets);
 
-					// We remove the queue entries only after the matchlobby was published
-                    foreach (var entry in entries)
+					// We remove the tickets only after the matchlobby was published
+                    foreach (var ticket in tickets)
                     {
-                        _queueEntries.TryRemove(entry.Id, out _);
+                        _tickets.TryRemove(ticket.Id, out _);
                     }
                 }
                 finally
                 {
                     // A failed pairing must return every still-pending ID to its original queue.
-                    foreach (var entry in entries)
+                    foreach (var ticket in tickets)
                     {
-                        if (_queueEntries.ContainsKey(entry.Id))
+                        if (_tickets.ContainsKey(ticket.Id))
                         {
-                            _modeQueues[entry.QueueKey].Enqueue(entry.Id);
+                            _modeQueues[ticket.QueueKey].Enqueue(ticket.Id);
                         }
                     }
                 }

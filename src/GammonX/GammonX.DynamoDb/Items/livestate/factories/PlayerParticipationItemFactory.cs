@@ -3,7 +3,7 @@ using Amazon.DynamoDBv2.Model;
 namespace GammonX.DynamoDb.Items;
 
 /// <summary>
-/// Maps HumanParticipation records to and from DynamoDB attributes.
+/// Maps PlayerParticipation records to and from DynamoDB attributes.
 /// </summary>
 public sealed class PlayerParticipationItemFactory() : LiveStateItemFactory<PlayerParticipationItem>("PLAYER#{0:N}", "PARTICIPATION", "PARTICIPATION")
 {

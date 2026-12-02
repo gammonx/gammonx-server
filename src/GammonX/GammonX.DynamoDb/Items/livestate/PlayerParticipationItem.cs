@@ -3,7 +3,7 @@ using System.Globalization;
 namespace GammonX.DynamoDb.Items;
 
 /// <summary>
-/// A human player's cross-mode reservation.
+/// A player's cross-mode reservation.
 /// </summary>
 /// <param name="PlayerId">Identifier of the player holding the reservation or obligation.</param>
 /// <param name="TicketId">Identifier of the matchmaking ticket.</param>

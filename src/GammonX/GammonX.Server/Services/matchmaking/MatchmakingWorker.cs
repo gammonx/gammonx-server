@@ -36,7 +36,7 @@ namespace GammonX.Server.Services
 	{
 		private readonly IMatchmakingService _matchmakingService;
 
-        private readonly MatchLobbyCleanupService _lobbyCleanup;
+        private readonly LobbyCleanupService _lobbyCleanup;
 
 		private readonly TimeSpan _interval = TimeSpan.FromSeconds(2);
 		
@@ -46,7 +46,7 @@ namespace GammonX.Server.Services
 		{
 			_modus = matchModus;
 			_matchmakingService = serviceProvider.GetRequiredKeyedService<IMatchmakingService>(matchModus);
-            _lobbyCleanup = serviceProvider.GetRequiredService<MatchLobbyCleanupService>();
+            _lobbyCleanup = serviceProvider.GetRequiredService<LobbyCleanupService>();
 		}
 
 		// <inheritdoc />
@@ -57,9 +57,9 @@ namespace GammonX.Server.Services
 			{
 				try
 				{
-					await _matchmakingService.ExpireTicketsAsync(TimeSpan.FromSeconds(30));
+					await _matchmakingService.ExpireTicketsAsync(TimeSpan.FromSeconds(30), stoppingToken);
                     await _lobbyCleanup.CleanupExpiredAsync(_matchmakingService, DateTime.UtcNow, stoppingToken);
-                    await _matchmakingService.MatchQueuedPlayersAsync();
+                    await _matchmakingService.MatchQueuedPlayersAsync(stoppingToken);
 				}
 				catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
 				{

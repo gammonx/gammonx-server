@@ -10,7 +10,7 @@ ASP.NET Core REST API and **SignalR** (WebSocket) server for matchmaking and rea
 
 Key endpoints:
 - `POST /game/matches/join` — join a matchmaking queue
-- `POST /game/matches/queues/{queueId}/cancel` — cancel a queue entry
+- `POST /game/matches/queues/{queueId}/cancel` — cancel a ticket
 - SignalR hub at `/matchhub` for real-time game state
 
 For the selected checker, the server sends each legal single or combined command as one entry in `moveSequences`. [Move hints and client examples](docs/poc/poc.md#movesequences)

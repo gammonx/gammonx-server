@@ -7,19 +7,19 @@ namespace GammonX.Server.Services
     /// <summary>
     /// Simple matchmaking service that allows players to join a queue and find matches.
     /// </summary>
-    internal class NormalMatchmakingService : MatchmakingServiceBaseImpl
+    internal class LocalNormalMatchmakingService : LocalMatchmakingServiceBase
     {
         // <inheritdoc />
         public override MatchModus Modus => MatchModus.Normal;
 
-        public NormalMatchmakingService(IPlayerConnectionRepository playerConnectionRepository, MatchParticipation? participation = null)
+        public LocalNormalMatchmakingService(IPlayerConnectionRepository playerConnectionRepository, LocalMatchParticipation? participation = null)
             : base(playerConnectionRepository, participation)
         {
             // pass
         }
 
         // <inheritdoc />
-        public override Task<QueueEntry> JoinQueueAsync(Guid playerId, QueueKey queueKey)
+        public override Task<LobbyTicket> JoinQueueAsync(Guid playerId, QueueKey queueKey, CancellationToken cancellationToken = default)
         {
             if (queueKey.MatchModus != MatchModus.Normal)
             {
@@ -27,22 +27,22 @@ namespace GammonX.Server.Services
             }
 
             // A clients bot difficulty preference must not split the normal queue.
-            var entry = new QueueEntry(Guid.NewGuid(), playerId, queueKey with { BotLevel = BotLevel.Unknown }, DateTime.UtcNow, 0);
+            var ticket = new LobbyTicket(Guid.NewGuid(), playerId, queueKey with { BotLevel = BotLevel.Unknown }, DateTime.UtcNow, 0);
 
-            return Task.FromResult(Participation.Join(entry, () => Enqueue(entry)));
+            return Task.FromResult(Participation.Join(ticket, () => Enqueue(ticket), () => _tickets.TryRemove(ticket.Id, out _)));
         }
 
         // <inheritdoc />
-        public override Task MatchQueuedPlayersAsync()
+        public override Task MatchQueuedPlayersAsync(CancellationToken cancellationToken = default)
         {
-            var queueEntriesByQueueKey = _modeQueues.Where(mq => mq.Key.MatchModus == Modus);
+            var ticketsByQueueKey = _modeQueues.Where(mq => mq.Key.MatchModus == Modus);
 
-            foreach (var (queueKey, queue) in queueEntriesByQueueKey)
+            foreach (var (queueKey, queue) in ticketsByQueueKey)
             {
                 while (queue.TryDequeue(out var idA))
                 {
-                    // we dequeue entry ids from the mode queue and do not readd them if no related entry is found
-                    if (!_queueEntries.TryGetValue(idA, out var entryA))
+                    // we deticket ids from the mode queue and do not readd them if no related ticket is found
+                    if (!_tickets.TryGetValue(idA, out var firstTicket))
                         continue;
 
                     if (!queue.TryDequeue(out var idB))
@@ -52,14 +52,14 @@ namespace GammonX.Server.Services
                         break;
                     }
 
-                    if (!_queueEntries.TryGetValue(idB, out var entryB))
+                    if (!_tickets.TryGetValue(idB, out var secondTicket))
                     {
-                        // we requeue entry a if no entry b is found
+                        // we reticket a if no ticket b is found
                         queue.Enqueue(idA);
                         continue;
                     }
 
-                    MatchQueuedEntries(queueKey, entryA, entryB);
+                    MatchQueuedTickets(queueKey, firstTicket, secondTicket);
                 }
             }
 

@@ -32,6 +32,14 @@ namespace GammonX.Lambda
             }
         }
 
+		internal static void AddLobbyServices(IServiceCollection services, IConfiguration configuration)
+		{
+			services.AddSingleton(configuration);
+			services.AddSingleton(TimeProvider.System);
+			services.AddTransient<Services.LobbyRepository>();
+			services.AddKeyedTransient<IApiLambdaHandler, LobbyHandler>(typeof(LobbyHandler));
+		}
+
 		public static IServiceProvider Configure()
 		{
 			if (_provider != null)
@@ -74,6 +82,7 @@ namespace GammonX.Lambda
 			services.AddKeyedTransient<ISqsLambdaHandler, PlayerStatsUpdatedHandler>(LambdaFunctions.PlayerStatsUpdatedFunc);
 			services.AddKeyedTransient<ISqsLambdaHandler, PlayerCreatedHandler>(LambdaFunctions.PlayerCreatedFunc);
 
+			AddLobbyServices(services, configuration);
 			services.AddKeyedTransient<IApiLambdaHandler, GetPlayerRatingHandler>(typeof(GetPlayerRatingHandler));
 			services.AddKeyedTransient<IApiLambdaHandler, GetPlayerGamesHandler>(typeof(GetPlayerGamesHandler));
 			services.AddKeyedTransient<IApiLambdaHandler, AuthConfigHandler>(typeof(AuthConfigHandler));

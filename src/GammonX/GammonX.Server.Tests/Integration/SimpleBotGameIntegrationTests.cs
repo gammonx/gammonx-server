@@ -58,11 +58,11 @@ namespace GammonX.Server.Tests.Integration
             using var response = await client.PostAsJsonAsync("/game/api/matches/join", player, cancellationToken);
             response.EnsureSuccessStatusCode();
             var resultJson = await response.Content.ReadAsStringAsync(cancellationToken);
-            var joinResponse = JsonConvert.DeserializeObject<ResponseContract<RequestQueueEntryPayload>>(resultJson);
-            var joinPayload = Assert.IsType<RequestQueueEntryPayload>(joinResponse?.Payload);
+            var joinResponse = JsonConvert.DeserializeObject<ResponseContract<RequestTicketPayload>>(resultJson);
+            var joinPayload = Assert.IsType<RequestTicketPayload>(joinResponse?.Payload);
 
             // Bot matchmaking creates a lobby immediately; there is no queue to poll.
-            Assert.Equal(QueueEntryStatus.OpponentFound, joinPayload.Status);
+            Assert.Equal(TicketStatus.OpponentFound, joinPayload.Status);
             Assert.Null(joinPayload.QueueId);
             Assert.NotNull(joinPayload.MatchId);
             var matchId = joinPayload.MatchId.Value;

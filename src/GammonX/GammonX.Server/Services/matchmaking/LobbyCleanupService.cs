@@ -8,7 +8,7 @@ namespace GammonX.Server.Services
     /// <summary>
     /// Removes abandoned pre-start lobbies without producing competitive results.
     /// </summary>
-    public sealed class MatchLobbyCleanupService(
+    public sealed class LobbyCleanupService(
         IMatchmakingService matchmaking,
         IMatchSessionRepository matches,
         IPlayerConnectionRepository connections,
@@ -49,7 +49,7 @@ namespace GammonX.Server.Services
         {
             await using var lease = await matches.AcquireStateAsync(matchId, cancellationToken);
             // Joining/start and expiry share this lease. Recheck after waiting for a start.
-            var current = await matchmaking.FindLobbyAsync(matchId);
+            var current = await matchmaking.FindLobbyAsync(matchId, cancellationToken);
             if (current == null || utcNow - current.CreatedAtUtc < MatchLobby.StartTimeout)
             {
                 return;
@@ -57,11 +57,11 @@ namespace GammonX.Server.Services
 
             if (lease.HasStarted())
             {
-                await matchmaking.RemoveLobbyAsync(matchId);
+                await matchmaking.RemoveLobbyAsync(matchId, cancellationToken: cancellationToken);
                 return;
             }
 
-            await TryCleanupUnstartedAsync(matchId, lease, cancellationToken);
+            await TryCleanupUnstartedAsync(matchId, lease, cancellationToken, utcNow);
         }
 
         /// <summary>
@@ -75,7 +75,7 @@ namespace GammonX.Server.Services
             return TryCleanupUnstartedAsync(matchId, lease, CancellationToken.None);
         }
 
-        internal async Task<bool> TryCleanupUnstartedAsync(Guid matchId, IMatchSessionLease lease, CancellationToken cancellationToken)
+        internal async Task<bool> TryCleanupUnstartedAsync(Guid matchId, IMatchSessionLease lease, CancellationToken cancellationToken, DateTime? expiredAtUtc = null)
         {
             var match = lease.Get();
             if (match?.StartedAt != null)
@@ -83,8 +83,8 @@ namespace GammonX.Server.Services
                 return false;
             }
 
-            var lobby = await matchmaking.FindLobbyAsync(matchId);
-            if (match == null && lobby == null)
+            var lobby = await matchmaking.FindLobbyAsync(matchId, cancellationToken);
+            if (lobby == null && (match == null || expiredAtUtc.HasValue))
             {
                 return false;
             }
@@ -95,7 +95,10 @@ namespace GammonX.Server.Services
             var players = playerIds.Select(connections.Get).Where(player => player != null && !player.IsBot).ToArray();
             var groupName = $"match_{matchId}";
 
-            await matchmaking.RemoveLobbyAsync(matchId);
+            if (lobby != null && !await matchmaking.RemoveLobbyAsync(matchId, release: true, expiredAtUtc, cancellationToken))
+            {
+                return false;
+            }
             await lease.TryRemoveAsync();
             timers.CancelForMatch(matchId, CancellationTokenCategory.Turn);
             timers.CancelForMatch(matchId, CancellationTokenCategory.Disconnect);
@@ -103,15 +106,18 @@ namespace GammonX.Server.Services
             foreach (var player in players)
             {
                 if (await matches.GetPlayersMatchAsync(player!.Id) == null &&
-                    !await matchmaking.HasPendingParticipationAsync(player.Id))
+                    !await matchmaking.HasPendingParticipationAsync(player.Id, cancellationToken))
                 {
                     connections.TryRemove(player.Id);
                 }
             }
 
-            foreach (var playerId in playerIds)
+            if (lobby == null)
             {
-                await matchmaking.ReleaseParticipationAsync(playerId, matchId);
+                foreach (var playerId in playerIds)
+                {
+                    await matchmaking.ReleaseParticipationAsync(playerId, matchId, cancellationToken);
+                }
             }
 
             // Cleanup must complete even if a client cannot receive its final notification.

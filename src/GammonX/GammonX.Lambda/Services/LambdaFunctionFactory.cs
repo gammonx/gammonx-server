@@ -3,6 +3,8 @@ using Amazon.Lambda.Core;
 
 using GammonX.Lambda.Handlers;
 
+using GammonX.Models.Contracts;
+
 using Microsoft.Extensions.DependencyInjection;
 
 namespace GammonX.Lambda.Services
@@ -106,12 +108,23 @@ namespace GammonX.Lambda.Services
 			return true;
 		}
 
-        private static readonly Dictionary<(string method, string pattern), Type> ApiRoutes =
-			new()
+		private static readonly Dictionary<(string method, string pattern), Type> ApiRoutes = CreateApiRoutes();
+
+		private static Dictionary<(string method, string pattern), Type> CreateApiRoutes()
+		{
+			var routes = new Dictionary<(string method, string pattern), Type>
 			{
 				{ ("GET", "/players/{id}/rating/{variant}/{type}"), typeof(GetPlayerRatingHandler) },
 				{ ("GET", "/players/{id}/games"), typeof(GetPlayerGamesHandler) },
 				{ ("GET", "/auth/config"), typeof(AuthConfigHandler) },
 			};
-    }
+
+			foreach (var command in LobbyCommands.All)
+			{
+				routes.Add(("POST", $"/lobby/{command}"), typeof(LobbyHandler));
+			}
+
+			return routes;
+		}
+	}
 }

@@ -89,10 +89,10 @@ public class ServerMetricsTests
         using var capture = new Capture();
         var repository = CreateRepository();
         var id = Guid.NewGuid();
-        var owner = await repository.AcquireStateAsync(id);
+        var owner = await repository.AcquireStateAsync(id, TestContext.Current.CancellationToken);
 
         // Act
-        var waiting = repository.AcquireStateAsync(id);
+        var waiting = repository.AcquireStateAsync(id, TestContext.Current.CancellationToken);
         Assert.False(waiting.IsCompleted);
         await owner.DisposeAsync();
         await owner.DisposeAsync();
@@ -132,12 +132,12 @@ public class ServerMetricsTests
         var repository = CreateRepository();
         var connections = new PlayerConnectionRepository();
         var timers = new CancellationTokenServiceImpl();
-        var bot = new BotMatchmakingService(connections);
+        var bot = new LocalBotMatchmakingService(connections);
         using var state = new ServerStateMetrics(() => repository.Count, () => timers.Count, () => bot.LobbyCount);
         var key = new QueueKey(MatchVariant.Backgammon, MatchModus.Bot, MatchType.FivePointGame, BotLevel.Easy);
-        var entry = await bot.JoinQueueAsync(Guid.NewGuid(), key);
+        var entry = await bot.JoinQueueAsync(Guid.NewGuid(), key, TestContext.Current.CancellationToken);
         Assert.True(bot.TryFindMatchLobby(entry.Id, out var lobby));
-        await using var lease = await repository.AcquireStateAsync(lobby!.MatchId);
+        await using var lease = await repository.AcquireStateAsync(lobby!.MatchId, TestContext.Current.CancellationToken);
         lease.Create(key);
         var tokenKey = new CancellationTokenKey { MatchId = lobby.MatchId, PlayerId = lobby.Player1.Id, Category = CancellationTokenCategory.Turn };
         using var source = new CancellationTokenSource();

@@ -64,3 +64,6 @@
 
 ## Security considerations
 - avoid reading credential files or printing secrets. If an authentication token is inadvertently encountered, notify the user without reproducing its value.
+
+## Implementation Strategies
+- do not introduce backward compatibility when introducing breaking changes. Always ask first before doing it.

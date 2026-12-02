@@ -1,0 +1,245 @@
+using System.Collections.Concurrent;
+using System.Diagnostics;
+using System.IdentityModel.Tokens.Jwt;
+using System.Net;
+using System.Net.Http.Headers;
+using System.Net.Http.Json;
+using System.Net.Sockets;
+using System.Security.Claims;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+
+using Amazon.DynamoDBv2;
+using Amazon.Lambda.APIGatewayEvents;
+using Amazon.Lambda.Core;
+using Amazon.Lambda.TestUtilities;
+
+using GammonX.DynamoDb.Extensions;
+using GammonX.DynamoDb.Items;
+using GammonX.DynamoDb.Repository;
+
+using GammonX.Models.Contracts;
+
+using GammonX.Server.Controllers;
+
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using Microsoft.IdentityModel.Tokens;
+
+using Moq;
+
+using Xunit;
+
+namespace GammonX.Lambda.Tests;
+
+internal sealed class DistMatchmakingStub : IAsyncDisposable
+{
+    private readonly string _table = $"test-matchmaking-{Guid.NewGuid():N}";
+    private readonly string _serviceToken = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
+    private readonly string _signingKey = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
+    private readonly WebApplication _gateway;
+    private readonly List<Process> _servers = [];
+    private readonly ILambdaContext _context;
+    private int _dropJoin;
+
+    internal ConcurrentDictionary<Guid, double> Ratings { get; } = new();
+    internal ConcurrentDictionary<Guid, int> RatingReads { get; } = new();
+    internal bool FailStatusReads { get; set; }
+    internal HttpClient Gateway { get; } = new();
+    internal Guid? DroppedRequest { get; private set; }
+    internal AdjustableClock Clock { get; } = new();
+
+    internal DistMatchmakingStub()
+    {
+        var builder = WebApplication.CreateBuilder();
+        builder.WebHost.UseUrls("http://127.0.0.1:0");
+        builder.Logging.ClearProviders();
+        builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["AWS:DYNAMODB_LIVESTATE_TABLENAME"] = _table,
+            ["AWS:DYNAMODB_SERVICEURL"] = "http://127.0.0.1:8000",
+            ["AWS:DYNAMODB_TABLENAME"] = "",
+            ["AWS:AWS_ACCESS_KEY_ID"] = "local",
+            ["AWS:AWS_SECRET_ACCESS_KEY"] = "local",
+            ["AWS:REGION"] = "",
+            ["LIVE_STATE:SERVICE_TOKEN"] = _serviceToken
+        });
+        Startup.AddLobbyServices(builder.Services, builder.Configuration);
+        builder.Services.AddSingleton<TimeProvider>(Clock);
+        builder.Services.AddConditionalDynamoDb(builder.Configuration.GetSection("AWS"));
+        _context = new TestLambdaContext { Logger = Mock.Of<ILambdaLogger>(), RemainingTime = TimeSpan.FromMinutes(1) };
+        _gateway = builder.Build();
+        _gateway.MapPost("/lobby/{operation}", DispatchAsync);
+        _gateway.MapGet("/history/players/{id:guid}/rating/{variant}/{type}", (Guid id) =>
+        {
+            RatingReads.AddOrUpdate(id, 1, (_, count) => count + 1);
+            var recorded = Ratings.TryGetValue(id, out var rating);
+            return Results.Json(new { Rating = recorded ? rating : 1200, HasRecordedRating = recorded });
+        });
+    }
+
+    internal async Task StartAsync(CancellationToken token)
+    {
+        await Startup.ConfigureDynamoDbTableAsync(_gateway.Services);
+        await _gateway.StartAsync(token);
+        Gateway.BaseAddress = new Uri(_gateway.Urls.Single());
+        Gateway.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", _serviceToken);
+    }
+
+    internal async Task SeedReceiptAsync(LobbyReceipt receipt)
+    {
+        using var scope = _gateway.Services.CreateScope();
+        await scope.ServiceProvider.GetRequiredService<IDynamoDbRepository>().SaveAsync(receipt);
+    }
+
+    internal void DropNextJoin()
+    {
+        Interlocked.Exchange(ref _dropJoin, 1);
+    }
+
+    internal async Task<DistLobbyResult> CommandAsync(string operation, DistLobbyCommand command, Guid? actor, CancellationToken token)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, "/lobby/" + operation) { Content = JsonContent.Create(command) };
+        if (actor.HasValue)
+        {
+            request.Headers.Add("X-GammonX-Player", actor.Value.ToString("D"));
+        }
+        using var response = await Gateway.SendAsync(request, token);
+        return await response.Content.ReadFromJsonAsync<DistLobbyResult>(token) ?? throw new InvalidDataException();
+    }
+
+    internal async Task<HttpClient> StartGameServerAsync(CancellationToken token, bool distributed = true)
+    {
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var address = $"http://127.0.0.1:{((IPEndPoint)listener.LocalEndpoint).Port}";
+        listener.Stop();
+        var launch = new ProcessStartInfo("dotnet")
+        {
+            UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true
+        };
+        launch.ArgumentList.Add(typeof(MatchesController).Assembly.Location);
+        // Isolate these children from developer credentials and from other integration test settings.
+        foreach (var key in launch.Environment.Keys.Where(key => new[] { "AWS", "REPOSITORY", "WORK_QUEUE", "COGNITO",
+            "JWT_", "GAME_SERVICE", "BOT_SERVICE", "ASPNETCORE", "LIVE_STATE" }.Any(prefix => key.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))).ToArray())
+        {
+            launch.Environment.Remove(key);
+        }
+        launch.Environment["ASPNETCORE_URLS"] = address;
+        launch.Environment["DOTNET_RUNNING_IN_CONTAINER"] = "true";
+        launch.Environment["GAME_SERVICE__CACHE_TYPE"] = distributed ? "DISTRIBUTED" : "LOCAL";
+        launch.Environment["BOT_SERVICE__MARS"] = address;
+        launch.Environment["REPOSITORY__BASEURL"] = new Uri(Gateway.BaseAddress!, "/history/").AbsoluteUri;
+        launch.Environment["JWT_SECRET"] = _signingKey;
+        launch.Environment["LIVE_STATE__BASEURL"] = Gateway.BaseAddress!.AbsoluteUri;
+        launch.Environment["LIVE_STATE__SERVICE_TOKEN"] = _serviceToken;
+        var process = Process.Start(launch)!;
+        _servers.Add(process);
+        process.BeginOutputReadLine();
+        process.BeginErrorReadLine();
+        var client = new HttpClient { BaseAddress = new Uri(address) };
+        using var startup = CancellationTokenSource.CreateLinkedTokenSource(token);
+        startup.CancelAfter(TimeSpan.FromSeconds(30));
+        try
+        {
+            while (!process.HasExited)
+            {
+                try
+                {
+                    using var ready = await client.GetAsync("/api/matches", startup.Token);
+                    Assert.Equal(distributed ? HttpStatusCode.Unauthorized : HttpStatusCode.OK, ready.StatusCode);
+                    return client;
+                }
+                catch (HttpRequestException)
+                {
+                    await Task.Delay(100, startup.Token);
+                }
+            }
+            throw new InvalidOperationException($"Game server exited with code {process.ExitCode}.");
+        }
+        catch
+        {
+            client.Dispose();
+            throw;
+        }
+    }
+
+    internal async Task<HttpResponseMessage> PlayerRequestAsync(HttpClient server, Guid actor, string route, object body, CancellationToken token)
+    {
+        var jwt = new JwtSecurityToken(claims: [new Claim("playerId", actor.ToString("D"))], expires: DateTime.UtcNow.AddMinutes(5),
+            signingCredentials: new SigningCredentials(new SymmetricSecurityKey(Encoding.UTF8.GetBytes(_signingKey)), SecurityAlgorithms.HmacSha256));
+        using var request = new HttpRequestMessage(HttpMethod.Post, "/api/matches/" + route) { Content = JsonContent.Create(body) };
+        request.Headers.Authorization = new("Bearer", new JwtSecurityTokenHandler().WriteToken(jwt));
+        return await server.SendAsync(request, token);
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        foreach (var server in _servers)
+        {
+            if (!server.HasExited)
+            {
+                server.Kill(entireProcessTree: true);
+                await server.WaitForExitAsync();
+            }
+            server.Dispose();
+        }
+        Gateway.Dispose();
+        await _gateway.StopAsync();
+        try
+        {
+            await _gateway.Services.GetRequiredService<IAmazonDynamoDB>().DeleteTableAsync(_table);
+        }
+        catch (Amazon.DynamoDBv2.Model.ResourceNotFoundException)
+        {
+            // Startup can fail before creating this fixture's table.
+        }
+        await _gateway.DisposeAsync();
+    }
+
+    private async Task DispatchAsync(HttpContext http)
+    {
+        if (FailStatusReads && http.Request.Path == $"/lobby/{LobbyCommands.Status}")
+        {
+            http.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
+            return;
+        }
+        using var reader = new StreamReader(http.Request.Body);
+        var request = new APIGatewayProxyRequest
+        {
+            HttpMethod = http.Request.Method, Path = http.Request.Path,
+            Headers = http.Request.Headers.ToDictionary(header => header.Key, header => header.Value.ToString()),
+            Body = await reader.ReadToEndAsync(http.RequestAborted)
+        };
+        var result = await Program.HandleGatewayRequestAsync(_context, _gateway.Services, request);
+        if (request.Path == $"/lobby/{LobbyCommands.Join}" && result.StatusCode == 200 && Interlocked.Exchange(ref _dropJoin, 0) == 1)
+        {
+            DroppedRequest = JsonSerializer.Deserialize<DistLobbyCommand>(request.Body, JsonSerializerOptions.Web)!.RequestId;
+            http.Abort();
+            return;
+        }
+        http.Response.StatusCode = result.StatusCode;
+        http.Response.ContentType = "application/json";
+        await http.Response.WriteAsync(result.Body);
+    }
+
+    internal sealed class AdjustableClock : TimeProvider
+    {
+        private long _offset;
+
+        public override DateTimeOffset GetUtcNow()
+        {
+            return DateTimeOffset.UtcNow.AddTicks(Interlocked.Read(ref _offset));
+        }
+
+        internal void Advance(TimeSpan elapsed)
+        {
+            Interlocked.Add(ref _offset, elapsed.Ticks);
+        }
+    }
+}

@@ -148,7 +148,10 @@ namespace GammonX.Lambda
             };
         }
 
-        private static async Task<object> HandleGatewayRequestAsync(ILambdaContext context, IServiceProvider services, APIGatewayProxyRequest apiRequest)
+        internal static async Task<APIGatewayProxyResponse> HandleGatewayRequestAsync(
+            ILambdaContext context,
+            IServiceProvider services,
+            APIGatewayProxyRequest apiRequest)
         {
             try
             {
@@ -167,10 +170,19 @@ namespace GammonX.Lambda
                     var error = ContractExtensions.ToResponse("An error occurred while handling the api request");
                     return CreateGatewayResponse(500, error);
                 }
+                if (result is Handlers.LobbyGatewayResult lobby)
+                {
+                    return lobby.ToResponse();
+                }
                 return CreateGatewayResponse(200, result);
             }
             catch (Exception ex)
             {
+                if (apiRequest.Path?.StartsWith("/lobby/", StringComparison.Ordinal) == true)
+                {
+                    context.Logger.LogError(ex, "lobby storage request failed.");
+                    return CreateGatewayResponse(503, ContractExtensions.ToResponse("Lobby storage is unavailable."));
+                }
                 return CreateGatewayResponse(500, ContractExtensions.ToResponse(ex.Message));
             }
         }

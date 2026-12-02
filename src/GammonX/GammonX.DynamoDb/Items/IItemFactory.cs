@@ -81,6 +81,7 @@ namespace GammonX.DynamoDb.Items
 				var type when type == typeof(MatchSessionHeadItem) => new MatchSessionHeadItemFactory(),
 				var type when type == typeof(MatchSessionRevisionItem) => new MatchSessionRevisionItemFactory(),
 				var type when type == typeof(PlayerParticipationItem) => new PlayerParticipationItemFactory(),
+				var type when type == typeof(LobbyReceipt) => new LobbyReceiptFactory(),
 				var type when type == typeof(QueueTicketItem) => new QueueTicketItemFactory(),
 				var type when type == typeof(TurnRegistrationItem) => new TurnRegistrationItemFactory(),
 				_ => throw new InvalidOperationException($"Unknown item type '{typeof(T)}'")

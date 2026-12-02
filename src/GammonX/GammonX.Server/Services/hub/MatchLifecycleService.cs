@@ -21,7 +21,7 @@ namespace GammonX.Server.Services
         ITurnDeadlineRegistration _turnRegistrations,
         IMatchmakingService _matchmakingService,
         IMatchSessionRepository _matchRepository,
-        MatchLobbyCleanupService _lobbyCleanup,
+        LobbyCleanupService _lobbyCleanup,
         IPlayerConnectionRepository _playerConnectionRepository,
         IWorkQueueService _workQueue,
         IMatchEventDelivery _events,

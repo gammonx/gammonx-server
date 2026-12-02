@@ -21,26 +21,26 @@ public class RankedBotMatchmakingTests
     {
         // Arrange
         var repository = new Mock<IRepositoryClient>();
-        var service = new RankedMatchmakingService(new PlayerConnectionRepository(), repository.Object);
+        var service = new LocalRankedMatchmakingService(new PlayerConnectionRepository(), repository.Object);
         var playerId = Guid.NewGuid();
-        var entry = await service.JoinQueueAsync(playerId, Key);
-        await service.MatchQueuedPlayersAsync();
+        var ticket = await service.JoinQueueAsync(playerId, Key, TestContext.Current.CancellationToken);
+        await service.MatchQueuedPlayersAsync(TestContext.Current.CancellationToken);
         var matchId = Assert.Single(service.GetMatchLobbies()).MatchId;
         Assert.True(service.TryRemoveMatchLobby(matchId));
 
         // Act
-        var retry = await service.JoinQueueAsync(playerId, Key);
+        var retry = await service.JoinQueueAsync(playerId, Key, TestContext.Current.CancellationToken);
 
         // Assert
-        Assert.Equal(entry.Id, retry.Id);
-        Assert.Equal(matchId, await service.FindParticipantMatchAsync(playerId, entry.Id));
-        Assert.Null(await service.FindParticipantMatchAsync(Guid.NewGuid(), matchId));
+        Assert.Equal(ticket.Id, retry.Id);
+        Assert.Equal(matchId, await service.FindParticipantMatchAsync(playerId, ticket.Id, TestContext.Current.CancellationToken));
+        Assert.Null(await service.FindParticipantMatchAsync(Guid.NewGuid(), matchId, TestContext.Current.CancellationToken));
         repository.Verify(r => r.GetRatingAsync(playerId, Key.MatchVariant, Key.MatchType, It.IsAny<CancellationToken>()), Times.Once);
-        await service.ReleaseParticipationAsync(playerId, matchId);
-        var next = await service.JoinQueueAsync(playerId, Key);
-        Assert.NotEqual(entry.Id, next.Id);
-        await service.ReleaseParticipationAsync(playerId, matchId);
-        Assert.Equal(next.Id, (await service.JoinQueueAsync(playerId, Key)).Id);
+        await service.ReleaseParticipationAsync(playerId, matchId, TestContext.Current.CancellationToken);
+        var next = await service.JoinQueueAsync(playerId, Key, TestContext.Current.CancellationToken);
+        Assert.NotEqual(ticket.Id, next.Id);
+        await service.ReleaseParticipationAsync(playerId, matchId, TestContext.Current.CancellationToken);
+        Assert.Equal(next.Id, (await service.JoinQueueAsync(playerId, Key, TestContext.Current.CancellationToken)).Id);
     }
 
     [Theory]
@@ -54,24 +54,24 @@ public class RankedBotMatchmakingTests
     {
         // Arrange.
         var repository = new Mock<IRepositoryClient>();
-        var service = new RankedMatchmakingService(new PlayerConnectionRepository(), repository.Object);
-        var entry = Enqueue(service, rating);
+        var service = new LocalRankedMatchmakingService(new PlayerConnectionRepository(), repository.Object);
+        var ticket = Enqueue(service, rating);
 
         // Act.
-        await service.MatchQueuedPlayersAsync();
-        await service.MatchQueuedPlayersAsync();
+        await service.MatchQueuedPlayersAsync(TestContext.Current.CancellationToken);
+        await service.MatchQueuedPlayersAsync(TestContext.Current.CancellationToken);
 
         // Assert.
-        var lobby = GetLobby(service, entry);
+        var lobby = GetLobby(service, ticket);
         Assert.Equal(expected, lobby.QueueKey.BotLevel);
         Assert.Equal(MatchModus.Ranked, lobby.QueueKey.MatchModus);
         Assert.Equal(Key.MatchVariant, lobby.QueueKey.MatchVariant);
         Assert.Equal(Key.MatchType, lobby.QueueKey.MatchType);
-        Assert.Equal(QueueEntryStatus.OpponentFound, lobby.Status);
+        Assert.Equal(TicketStatus.OpponentFound, lobby.Status);
         Assert.Equal(WellKnownBotPlayers.GetBotPlayerId(expected), lobby.Player2!.Id);
         Assert.True(lobby.Player2.IsBot);
         Assert.Single(service.GetMatchLobbies());
-        Assert.Empty(service.GetQueueEntries());
+        Assert.Empty(service.GetTickets());
         Assert.True(service.TryFindMatchLobby(lobby.MatchId, out var byMatch));
         Assert.Same(lobby, byMatch);
     }
@@ -88,14 +88,14 @@ public class RankedBotMatchmakingTests
         SetRating(repository, BotLevel.Expert, expert, true);
         SetRating(repository, BotLevel.Hard, 1600, false);
         SetRating(repository, BotLevel.Medium, 1600, null);
-        var service = new RankedMatchmakingService(new PlayerConnectionRepository(), repository.Object);
-        var entry = Enqueue(service, 1600);
+        var service = new LocalRankedMatchmakingService(new PlayerConnectionRepository(), repository.Object);
+        var ticket = Enqueue(service, 1600);
 
         // Act.
-        await service.MatchQueuedPlayersAsync();
+        await service.MatchQueuedPlayersAsync(TestContext.Current.CancellationToken);
 
         // Assert.
-        Assert.Equal(expected, GetLobby(service, entry).QueueKey.BotLevel);
+        Assert.Equal(expected, GetLobby(service, ticket).QueueKey.BotLevel);
         repository.Verify(value => value.GetRatingAsync(It.IsAny<Guid>(), Key.MatchVariant, Key.MatchType,
             It.IsAny<CancellationToken>()), Times.Exactly(4));
     }
@@ -109,27 +109,27 @@ public class RankedBotMatchmakingTests
         // Arrange.
         var repository = new Mock<IRepositoryClient>();
         SetRating(repository, BotLevel.Easy, 1200, recorded);
-        var service = new RankedMatchmakingService(new PlayerConnectionRepository(), repository.Object);
-        var entry = Enqueue(service, 1200);
+        var service = new LocalRankedMatchmakingService(new PlayerConnectionRepository(), repository.Object);
+        var ticket = Enqueue(service, 1200);
 
         // Act.
-        await service.MatchQueuedPlayersAsync();
+        await service.MatchQueuedPlayersAsync(TestContext.Current.CancellationToken);
 
         // Assert.
-        Assert.Equal(expected, GetLobby(service, entry).QueueKey.BotLevel);
+        Assert.Equal(expected, GetLobby(service, ticket).QueueKey.BotLevel);
     }
 
     [Fact]
-    public async Task HumanMatchingIgnoresRequestedBotLevelAndDoesNotReadBotRatings()
+    public async Task PlayerMatchingIgnoresRequestedBotLevelAndDoesNotReadBotRatings()
     {
         // Arrange.
         var repository = new Mock<IRepositoryClient>();
-        var service = new RankedMatchmakingService(new PlayerConnectionRepository(), repository.Object);
-        var first = await service.JoinQueueAsync(Guid.NewGuid(), Key with { BotLevel = BotLevel.Easy });
-        var second = await service.JoinQueueAsync(Guid.NewGuid(), Key with { BotLevel = BotLevel.Expert });
+        var service = new LocalRankedMatchmakingService(new PlayerConnectionRepository(), repository.Object);
+        var first = await service.JoinQueueAsync(Guid.NewGuid(), Key with { BotLevel = BotLevel.Easy }, TestContext.Current.CancellationToken);
+        var second = await service.JoinQueueAsync(Guid.NewGuid(), Key with { BotLevel = BotLevel.Expert }, TestContext.Current.CancellationToken);
 
         // Act.
-        await service.MatchQueuedPlayersAsync();
+        await service.MatchQueuedPlayersAsync(TestContext.Current.CancellationToken);
 
         // Assert.
         Assert.Equal(1200, first.CurrentRating);
@@ -141,23 +141,23 @@ public class RankedBotMatchmakingTests
     }
 
     [Fact]
-    public async Task IncompatibleCandidateRemainsAvailableToLaterHuman()
+    public async Task IncompatibleCandidateRemainsAvailableToLaterPlayer()
     {
         // Arrange.
-        var service = new RankedMatchmakingService(new PlayerConnectionRepository(), new SimpleRepositoryClient());
+        var service = new LocalRankedMatchmakingService(new PlayerConnectionRepository(), new SimpleRepositoryClient());
         var first = Enqueue(service, 800);
         var skipped = Enqueue(service, 1800);
         var partner = Enqueue(service, 820);
         var later = Enqueue(service, 1810);
 
         // Act.
-        await service.MatchQueuedPlayersAsync();
+        await service.MatchQueuedPlayersAsync(TestContext.Current.CancellationToken);
 
         // Assert.
         Assert.Same(GetLobby(service, first), GetLobby(service, partner));
         Assert.Same(GetLobby(service, skipped), GetLobby(service, later));
         Assert.NotEqual(GetLobby(service, first).MatchId, GetLobby(service, later).MatchId);
-        Assert.Empty(service.GetQueueEntries());
+        Assert.Empty(service.GetTickets());
     }
 
     [Fact]
@@ -167,15 +167,15 @@ public class RankedBotMatchmakingTests
         var repository = new Mock<IRepositoryClient>();
         SetRating(repository, BotLevel.Medium, 1200, true);
         var connections = new PlayerConnectionRepository();
-        var service = new RankedMatchmakingService(connections, repository.Object);
+        var service = new LocalRankedMatchmakingService(connections, repository.Object);
         var first = Enqueue(service, 800);
         var second = Enqueue(service, 1800);
 
         // Act.
-        await service.MatchQueuedPlayersAsync();
+        await service.MatchQueuedPlayersAsync(TestContext.Current.CancellationToken);
         SetRating(repository, BotLevel.Easy, 1800, true);
         var third = Enqueue(service, 1800);
-        await service.MatchQueuedPlayersAsync();
+        await service.MatchQueuedPlayersAsync(TestContext.Current.CancellationToken);
 
         // Assert.
         Assert.Same(GetLobby(service, first).Player2, GetLobby(service, second).Player2);
@@ -192,29 +192,29 @@ public class RankedBotMatchmakingTests
         var repository = new Mock<IRepositoryClient>();
         repository.Setup(value => value.GetRatingAsync(It.IsAny<Guid>(), Key.MatchVariant, Key.MatchType, It.IsAny<CancellationToken>()))
             .Returns(pending.Task);
-        var service = new RankedMatchmakingService(new PlayerConnectionRepository(), repository.Object);
-        var entry = Enqueue(service, 1200);
+        var service = new LocalRankedMatchmakingService(new PlayerConnectionRepository(), repository.Object);
+        var ticket = Enqueue(service, 1200);
 
         // Act.
-        var matching = service.MatchQueuedPlayersAsync();
-        await service.LeaveQueueAsync(entry);
+        var matching = service.MatchQueuedPlayersAsync(TestContext.Current.CancellationToken);
+        await service.LeaveQueueAsync(ticket, TestContext.Current.CancellationToken);
         pending.SetResult(null);
         await matching;
 
         // Assert.
         Assert.Empty(service.GetMatchLobbies());
-        Assert.Empty(service.GetQueueEntries());
+        Assert.Empty(service.GetTickets());
     }
 
     [Fact]
     public async Task ConcurrentPassesPublishOnlyOneLobby()
     {
         // Arrange.
-        var service = new RankedMatchmakingService(new PlayerConnectionRepository(), new SimpleRepositoryClient());
+        var service = new LocalRankedMatchmakingService(new PlayerConnectionRepository(), new SimpleRepositoryClient());
         Enqueue(service, 1200);
 
         // Act.
-        await Task.WhenAll(service.MatchQueuedPlayersAsync(), service.MatchQueuedPlayersAsync());
+        await Task.WhenAll(service.MatchQueuedPlayersAsync(TestContext.Current.CancellationToken), service.MatchQueuedPlayersAsync(TestContext.Current.CancellationToken));
 
         // Assert.
         Assert.Single(service.GetMatchLobbies());
@@ -226,13 +226,13 @@ public class RankedBotMatchmakingTests
         // Arrange.
         var repository = new Mock<IRepositoryClient>();
         SetRating(repository, BotLevel.Easy, 1200, true);
-        var service = new RankedMatchmakingService(new PlayerConnectionRepository(), repository.Object);
+        var service = new LocalRankedMatchmakingService(new PlayerConnectionRepository(), repository.Object);
         var first = Enqueue(service, 1200);
-        var otherVariant = await service.JoinQueueAsync(Guid.NewGuid(), Key with { MatchVariant = MatchVariant.Tavla });
-        var otherType = await service.JoinQueueAsync(Guid.NewGuid(), Key with { MatchType = MatchType.SevenPointGame });
+        var otherVariant = await service.JoinQueueAsync(Guid.NewGuid(), Key with { MatchVariant = MatchVariant.Tavla }, TestContext.Current.CancellationToken);
+        var otherType = await service.JoinQueueAsync(Guid.NewGuid(), Key with { MatchType = MatchType.SevenPointGame }, TestContext.Current.CancellationToken);
 
         // Act.
-        await service.MatchQueuedPlayersAsync();
+        await service.MatchQueuedPlayersAsync(TestContext.Current.CancellationToken);
 
         // Assert.
         Assert.Equal(BotLevel.Easy, GetLobby(service, first).QueueKey.BotLevel);
@@ -241,24 +241,24 @@ public class RankedBotMatchmakingTests
     }
 
     [Fact]
-    public async Task UnexpectedReadFailureDoesNotStrandHuman()
+    public async Task UnexpectedReadFailureDoesNotStrandPlayer()
     {
         // Arrange.
         var repository = new Mock<IRepositoryClient>();
         repository.Setup(value => value.GetRatingAsync(It.IsAny<Guid>(), Key.MatchVariant, Key.MatchType, It.IsAny<CancellationToken>()))
             .ThrowsAsync(new InvalidOperationException("read failed"));
-        var service = new RankedMatchmakingService(new PlayerConnectionRepository(), repository.Object);
-        var entry = Enqueue(service, 1200);
+        var service = new LocalRankedMatchmakingService(new PlayerConnectionRepository(), repository.Object);
+        var ticket = Enqueue(service, 1200);
 
         // Act.
-        await Assert.ThrowsAsync<InvalidOperationException>(() => service.MatchQueuedPlayersAsync());
+        await Assert.ThrowsAsync<InvalidOperationException>(() => service.MatchQueuedPlayersAsync(TestContext.Current.CancellationToken));
         repository.Setup(value => value.GetRatingAsync(It.IsAny<Guid>(), Key.MatchVariant, Key.MatchType, It.IsAny<CancellationToken>()))
             .ReturnsAsync((PlayerRatingResponseContract?)null);
-        await service.MatchQueuedPlayersAsync();
+        await service.MatchQueuedPlayersAsync(TestContext.Current.CancellationToken);
 
         // Assert.
-        Assert.Equal(BotLevel.Hard, GetLobby(service, entry).QueueKey.BotLevel);
-        Assert.Empty(service.GetQueueEntries());
+        Assert.Equal(BotLevel.Hard, GetLobby(service, ticket).QueueKey.BotLevel);
+        Assert.Empty(service.GetTickets());
     }
 
     [Theory]
@@ -282,7 +282,7 @@ public class RankedBotMatchmakingTests
     [Theory]
     [InlineData(null, false)]
     [InlineData("", false)]
-    [InlineData("human-connection", false)]
+    [InlineData("player-connection", false)]
     [InlineData("00000000-0000-0000-0000-000000000000", false)]
     [InlineData("3ab8c995-d304-4680-a106-fbc4c56d4e99", false)]
     [InlineData(WellKnownBotPlayers.ConnectionId, true)]
@@ -301,16 +301,16 @@ public class RankedBotMatchmakingTests
         Assert.Equal(expected, player.IsBot);
     }
 
-    private static QueueEntry Enqueue(RankedMatchmakingService service, double rating)
+    private static LobbyTicket Enqueue(LocalRankedMatchmakingService service, double rating)
     {
-        var entry = new QueueEntry(Guid.NewGuid(), Guid.NewGuid(), Key, DateTime.UtcNow, rating);
-        service.Enqueue(entry);
-        return entry;
+        var ticket = new LobbyTicket(Guid.NewGuid(), Guid.NewGuid(), Key, DateTime.UtcNow, rating);
+        service.Enqueue(ticket);
+        return ticket;
     }
 
-    private static MatchLobby GetLobby(RankedMatchmakingService service, QueueEntry entry)
+    private static MatchLobby GetLobby(LocalRankedMatchmakingService service, LobbyTicket ticket)
     {
-        Assert.True(service.TryFindMatchLobby(entry.Id, out var lobby));
+        Assert.True(service.TryFindMatchLobby(ticket.Id, out var lobby));
         return Assert.IsType<MatchLobby>(lobby);
     }
 

@@ -22,13 +22,13 @@ namespace GammonX.Server.Tests
         {
             // Arrange
             var connections = new PlayerConnectionRepository();
-            IMatchmakingService mode = modus switch
+            LocalMatchmakingServiceBase mode = modus switch
             {
-                MatchModus.Normal => new NormalMatchmakingService(connections),
-                MatchModus.Ranked => new RankedMatchmakingService(connections, new Mock<IRepositoryClient>().Object),
-                _ => new BotMatchmakingService(connections)
+                MatchModus.Normal => new LocalNormalMatchmakingService(connections),
+                MatchModus.Ranked => new LocalRankedMatchmakingService(connections, new Mock<IRepositoryClient>().Object),
+                _ => new LocalBotMatchmakingService(connections)
             };
-            var matcher = new CompositeMatchmakingService(connections);
+            var matcher = new LocalCompositeMatchmakingService(connections);
             matcher.AddService(modus, mode);
             var key = new QueueKey(MatchVariant.Backgammon, modus, MatchType.FivePointGame, BotLevel.Hard);
             var first = await CreateLobby();
@@ -98,7 +98,7 @@ namespace GammonX.Server.Tests
             var connections = new PlayerConnectionRepository();
             var matcher = new TestMatchmakingService(connections);
             var key = new QueueKey(MatchVariant.Backgammon, MatchModus.Normal, MatchType.CashGame, BotLevel.Unknown);
-            var existingEntry = CreateQueueEntry(key, 1500);
+            var existingEntry = CreateTicket(key, 1500);
             var existingLobby = new MatchLobby(Guid.NewGuid(), key, connections.GetOrCreate(existingEntry.PlayerId));
             matcher.Register(existingLobby, existingEntry);
 
@@ -115,12 +115,12 @@ namespace GammonX.Server.Tests
                 "same-registration" => matchId,
                 _ => Guid.NewGuid()
             };
-            var entry = new QueueEntry(queueId, Guid.NewGuid(), key, DateTime.UtcNow, 1500);
-            var lobby = new MatchLobby(matchId, key, connections.GetOrCreate(entry.PlayerId));
-            var entries = collision == "duplicate-queue" ? new[] { entry, entry } : new[] { entry };
+            var ticket = new LobbyTicket(queueId, Guid.NewGuid(), key, DateTime.UtcNow, 1500);
+            var lobby = new MatchLobby(matchId, key, connections.GetOrCreate(ticket.PlayerId));
+            var tickets = collision == "duplicate-queue" ? new[] { ticket, ticket } : new[] { ticket };
 
             // Act
-            Assert.Throws<InvalidOperationException>(() => matcher.Register(lobby, entries));
+            Assert.Throws<InvalidOperationException>(() => matcher.Register(lobby, tickets));
 
             // Assert
             Assert.Same(existingLobby, Assert.Single(matcher.GetMatchLobbies()));
@@ -138,33 +138,33 @@ namespace GammonX.Server.Tests
         }
 
         [Fact]
-        public async Task FailedLobbyPublicationKeepsBothQueueEntriesAvailableForRetry()
+        public async Task FailedLobbyPublicationKeepsBothTicketsAvailableForRetry()
         {
             // Arrange
             var connections = new PlayerConnectionRepository();
             var mode = new TestMatchmakingService(connections);
             var key = new QueueKey(MatchVariant.Backgammon, MatchModus.Normal, MatchType.CashGame);
-            var first = await mode.JoinQueueAsync(Guid.NewGuid(), key);
-            var second = await mode.JoinQueueAsync(Guid.NewGuid(), key);
+            var first = await mode.JoinQueueAsync(Guid.NewGuid(), key, TestContext.Current.CancellationToken);
+            var second = await mode.JoinQueueAsync(Guid.NewGuid(), key, TestContext.Current.CancellationToken);
             var collision = new MatchLobby(first.Id, key, connections.GetOrCreate(Guid.NewGuid()));
-            mode.Register(collision, CreateQueueEntry(key, 0));
+            mode.Register(collision, CreateTicket(key, 0));
 
             // Act
-            await Assert.ThrowsAsync<InvalidOperationException>(() => mode.MatchQueuedPlayersAsync());
+            await Assert.ThrowsAsync<InvalidOperationException>(() => mode.MatchQueuedPlayersAsync(TestContext.Current.CancellationToken));
 
             // Assert
-            Assert.True(mode.TryFindQueueEntry(first.Id, out var pendingFirst));
+            Assert.True(mode.TryFindTicket(first.Id, out var pendingFirst));
             Assert.Same(first, pendingFirst);
-            Assert.True(mode.TryFindQueueEntry(second.Id, out var pendingSecond));
+            Assert.True(mode.TryFindTicket(second.Id, out var pendingSecond));
             Assert.Same(second, pendingSecond);
 
             Assert.True(mode.TryRemoveMatchLobby(collision.MatchId));
-            await mode.MatchQueuedPlayersAsync();
+            await mode.MatchQueuedPlayersAsync(TestContext.Current.CancellationToken);
             Assert.True(mode.TryFindMatchLobby(first.Id, out var lobby));
             Assert.True(mode.TryFindMatchLobby(second.Id, out var sameLobby));
             Assert.Same(lobby, sameLobby);
-            Assert.Empty(mode.GetQueueEntries());
-            Assert.False(await mode.LeaveQueueAsync(first));
+            Assert.Empty(mode.GetTickets());
+            Assert.False(await mode.LeaveQueueAsync(first, TestContext.Current.CancellationToken));
         }
 
         [Fact]
@@ -181,12 +181,12 @@ namespace GammonX.Server.Tests
                     It.IsAny<CancellationToken>()))
                 .ReturnsAsync(new PlayerRatingResponseContract { Rating = 1375 });
             
-            var service = new RankedMatchmakingService(new PlayerConnectionRepository(), repository.Object);
+            var service = new LocalRankedMatchmakingService(new PlayerConnectionRepository(), repository.Object);
             var queueKey = new QueueKey(MatchVariant.Tavli, MatchModus.Ranked, MatchType.FivePointGame, BotLevel.Hard);
 
-            var entry = await service.JoinQueueAsync(playerId, queueKey);
+            var ticket = await service.JoinQueueAsync(playerId, queueKey, TestContext.Current.CancellationToken);
 
-            Assert.Equal(1375, entry.CurrentRating);
+            Assert.Equal(1375, ticket.CurrentRating);
             repository.VerifyAll();
         }
 
@@ -222,16 +222,16 @@ namespace GammonX.Server.Tests
         {
             // setup services
             var playerConnRepo = new PlayerConnectionRepository();
-            var rankedMatcher = new RankedMatchmakingService(playerConnRepo, new SimpleRepositoryClient());
-            var normalMatcher = new NormalMatchmakingService(playerConnRepo);
-            var botMatcher = new BotMatchmakingService(playerConnRepo);
-            var matcher = new CompositeMatchmakingService(playerConnRepo);
+            var rankedMatcher = new LocalRankedMatchmakingService(playerConnRepo, new SimpleRepositoryClient());
+            var normalMatcher = new LocalNormalMatchmakingService(playerConnRepo);
+            var botMatcher = new LocalBotMatchmakingService(playerConnRepo);
+            var matcher = new LocalCompositeMatchmakingService(playerConnRepo);
             matcher.AddService(MatchModus.Ranked, rankedMatcher);
             matcher.AddService(MatchModus.Normal, normalMatcher);
             matcher.AddService(MatchModus.Bot, botMatcher);
 
             var queueKey = new QueueKey(variant, modus, type, BotLevel.Hard);
-            MatchmakingServiceBaseImpl mode = modus switch
+            LocalMatchmakingServiceBase mode = modus switch
             {
                 MatchModus.Normal => normalMatcher,
                 MatchModus.Ranked => rankedMatcher,
@@ -241,11 +241,11 @@ namespace GammonX.Server.Tests
             const int playerCount = 100;
 
             // we only want a rating increase up to 50 (first search range)
-            var entries = Enumerable.Range(0, playerCount).Select(i => CreateQueueEntry(queueKey, 1500 + (double)i / 2));
+            var tickets = Enumerable.Range(0, playerCount).Select(i => CreateTicket(queueKey, 1500 + (double)i / 2));
 
-            foreach (var entry in entries)
+            foreach (var ticket in tickets)
             {
-                mode.Enqueue(entry);
+                mode.Enqueue(ticket);
             }
 
             // run matcher concurrently
@@ -269,7 +269,7 @@ namespace GammonX.Server.Tests
             Assert.Equal(matchedPlayers.Count, matchedPlayers.Distinct().Count());
 
             // no missing players
-            var unmatched = matcher.GetQueueEntries().Select(e => e.PlayerId);
+            var unmatched = matcher.GetTickets().Select(e => e.PlayerId);
 
             Assert.Empty(matchedPlayers.Intersect(unmatched));
         }
@@ -306,16 +306,16 @@ namespace GammonX.Server.Tests
         {
             // setup services
             var playerConnRepo = new PlayerConnectionRepository();
-            var rankedMatcher = new RankedMatchmakingService(playerConnRepo, new SimpleRepositoryClient());
-            var normalMatcher = new NormalMatchmakingService(playerConnRepo);
-            var botMatcher = new BotMatchmakingService(playerConnRepo);
-            var matcher = new CompositeMatchmakingService(playerConnRepo);
+            var rankedMatcher = new LocalRankedMatchmakingService(playerConnRepo, new SimpleRepositoryClient());
+            var normalMatcher = new LocalNormalMatchmakingService(playerConnRepo);
+            var botMatcher = new LocalBotMatchmakingService(playerConnRepo);
+            var matcher = new LocalCompositeMatchmakingService(playerConnRepo);
             matcher.AddService(MatchModus.Ranked, rankedMatcher);
             matcher.AddService(MatchModus.Normal, normalMatcher);
             matcher.AddService(MatchModus.Bot, botMatcher);
 
             var queueKey = new QueueKey(variant, modus, type, BotLevel.Hard);
-            MatchmakingServiceBaseImpl mode = modus switch
+            LocalMatchmakingServiceBase mode = modus switch
             {
                 MatchModus.Normal => normalMatcher,
                 MatchModus.Ranked => rankedMatcher,
@@ -323,21 +323,21 @@ namespace GammonX.Server.Tests
             };
 
             var initialEntries = Enumerable.Range(0, 20)
-                .Select(_ => CreateQueueEntry(queueKey, 1500))
+                .Select(_ => CreateTicket(queueKey, 1500))
                 .ToList();
 
-            foreach (var entry in initialEntries)
+            foreach (var ticket in initialEntries)
             {
-                mode.Enqueue(entry);
+                mode.Enqueue(ticket);
             }
 
-            var matchTask = Task.Run(matcher.MatchQueuedPlayersAsync, TestContext.Current.CancellationToken);
+            var matchTask = Task.Run(() => matcher.MatchQueuedPlayersAsync(TestContext.Current.CancellationToken), TestContext.Current.CancellationToken);
 
             var enqueueTask = Task.Run(() =>
             {
                 for (int i = 0; i < 20; i++)
                 {
-                    mode.Enqueue(CreateQueueEntry(queueKey, 1500));
+                    mode.Enqueue(CreateTicket(queueKey, 1500));
                 }
             },
             TestContext.Current.CancellationToken);
@@ -345,30 +345,30 @@ namespace GammonX.Server.Tests
             await Task.WhenAll(matchTask, enqueueTask);
 
             var lobbies = matcher.GetMatchLobbies();
-            var entries = matcher.GetQueueEntries();
+            var tickets = matcher.GetTickets();
 
             var matchedPlayerCount = lobbies.Sum(lobby =>
                 (lobby.Player1.IsBot ? 0 : 1) + (lobby.Player2 is { IsBot: false } ? 1 : 0));
-            Assert.Equal(40, entries.Length + matchedPlayerCount);
+            Assert.Equal(40, tickets.Length + matchedPlayerCount);
         }
 
         [Fact]
         public async Task LongWaitingPlayerEventuallyMatches()
         {
             var playerConnRepo = new PlayerConnectionRepository();
-            var matcher = new RankedMatchmakingService(playerConnRepo, new SimpleRepositoryClient());
+            var matcher = new LocalRankedMatchmakingService(playerConnRepo, new SimpleRepositoryClient());
             var queueKey = new QueueKey(MatchVariant.Backgammon, MatchModus.Ranked, MatchType.CashGame, BotLevel.Hard);
 
-            var oldPlayer = CreateQueueEntry(queueKey, 1200);
+            var oldPlayer = CreateTicket(queueKey, 1200);
             oldPlayer.EnqueuedAtUtc = DateTime.UtcNow.AddSeconds(-60);
 
-            var newPlayer = CreateQueueEntry(queueKey, 1600);
+            var newPlayer = CreateTicket(queueKey, 1600);
             newPlayer.EnqueuedAtUtc = DateTime.UtcNow.AddSeconds(-60);
 
             matcher.Enqueue(oldPlayer);
             matcher.Enqueue(newPlayer);
 
-            await matcher.MatchQueuedPlayersAsync();
+            await matcher.MatchQueuedPlayersAsync(TestContext.Current.CancellationToken);
 
             var lobbies = matcher.GetMatchLobbies();
             // Both players share one match lobby.
@@ -379,45 +379,45 @@ namespace GammonX.Server.Tests
         public void LastSeenTimeStampIsUpdated()
         {
             var playerConnRepo = new PlayerConnectionRepository();
-            var matcher = new RankedMatchmakingService(playerConnRepo, new SimpleRepositoryClient());
+            var matcher = new LocalRankedMatchmakingService(playerConnRepo, new SimpleRepositoryClient());
             var queueKey = new QueueKey(MatchVariant.Backgammon, MatchModus.Ranked, MatchType.CashGame, BotLevel.Hard);
-            var entry = CreateQueueEntry(queueKey, 1200);
-            var lastSeenUtc = entry.LastSeenUtc;
-            matcher.Enqueue(entry);
+            var ticket = CreateTicket(queueKey, 1200);
+            var lastSeenUtc = ticket.LastSeenUtc;
+            matcher.Enqueue(ticket);
 
-            matcher.TouchQueueEntry(entry.Id);
+            matcher.TouchTicket(ticket.Id);
 
-            Assert.NotEqual(lastSeenUtc, entry.LastSeenUtc);
+            Assert.NotEqual(lastSeenUtc, ticket.LastSeenUtc);
         }
 
         [Fact]
         public void QueueCleansUpExpiredEntries()
         {
             var playerConnRepo = new PlayerConnectionRepository();
-            var matcher = new RankedMatchmakingService(playerConnRepo, new SimpleRepositoryClient());
+            var matcher = new LocalRankedMatchmakingService(playerConnRepo, new SimpleRepositoryClient());
             var queueKey = new QueueKey(MatchVariant.Backgammon, MatchModus.Ranked, MatchType.CashGame, BotLevel.Hard);
-            var entry = CreateQueueEntry(queueKey, 1200);
-            matcher.Enqueue(entry);
+            var ticket = CreateTicket(queueKey, 1200);
+            matcher.Enqueue(ticket);
 
-            var entries= matcher.GetQueueEntries();
-            Assert.Single(entries);
+            var tickets= matcher.GetTickets();
+            Assert.Single(tickets);
 
-            matcher.CleanupExpiredQueueEntries(TimeSpan.FromSeconds(1));
-            entries = matcher.GetQueueEntries();
-            Assert.Single(entries);
+            matcher.CleanupExpiredTickets(TimeSpan.FromSeconds(1));
+            tickets = matcher.GetTickets();
+            Assert.Single(tickets);
 
-            matcher.CleanupExpiredQueueEntries(TimeSpan.FromTicks(1));
-            entries = matcher.GetQueueEntries();
-            Assert.Empty(entries);
+            matcher.CleanupExpiredTickets(TimeSpan.FromTicks(1));
+            tickets = matcher.GetTickets();
+            Assert.Empty(tickets);
         }
 
         [Fact]
         public async Task ConcurrentJoinsAcrossModesReserveOnlyOneParticipation()
         {
             var playerConnRepo = new PlayerConnectionRepository();
-            var participation = new MatchParticipation();
-            var matcher = new NormalMatchmakingService(playerConnRepo, participation);
-            var bot = new BotMatchmakingService(playerConnRepo, participation);
+            var participation = new LocalMatchParticipation();
+            var matcher = new LocalNormalMatchmakingService(playerConnRepo, participation);
+            var bot = new LocalBotMatchmakingService(playerConnRepo, participation);
             var queueKey = new QueueKey(MatchVariant.Backgammon, MatchModus.Normal, MatchType.CashGame, BotLevel.Hard);
             var playerId = Guid.NewGuid();
 
@@ -431,31 +431,58 @@ namespace GammonX.Server.Tests
             await Assert.ThrowsAsync<InvalidOperationException>(() => Task.WhenAll(joins));
 
             // Assert
-            var entry = await Assert.Single(joins, task => task.IsCompletedSuccessfully);
-            Assert.Equal(1, matcher.GetQueueEntries().Length + bot.LobbyCount);
-            if (entry.QueueKey.MatchModus == MatchModus.Normal)
+            var ticket = await Assert.Single(joins, task => task.IsCompletedSuccessfully);
+            Assert.Equal(1, matcher.GetTickets().Length + bot.LobbyCount);
+            if (ticket.QueueKey.MatchModus == MatchModus.Normal)
             {
-                Assert.True(await matcher.LeaveQueueAsync(entry));
-                Assert.NotNull(await bot.JoinQueueAsync(playerId, botKey));
+                Assert.True(await matcher.LeaveQueueAsync(ticket, TestContext.Current.CancellationToken));
+                Assert.NotNull(await bot.JoinQueueAsync(playerId, botKey, TestContext.Current.CancellationToken));
             }
+        }
+
+        [Fact]
+        public async Task ExpiredTicketCannotRenewOrReleaseItsReplacement()
+        {
+            // Arrange
+            var token = TestContext.Current.CancellationToken;
+            var participation = new LocalMatchParticipation();
+            var connections = new PlayerConnectionRepository();
+            var normal = new LocalNormalMatchmakingService(connections, participation);
+            var direct = new LocalBotMatchmakingService(connections, participation);
+            var key = new QueueKey(MatchVariant.Backgammon, MatchModus.Normal, MatchType.CashGame);
+            var player = Guid.NewGuid();
+            var old = await normal.JoinQueueAsync(player, key, token);
+            old.LastSeenUtc = DateTime.UtcNow - TimeSpan.FromSeconds(31);
+
+            // Act
+            var replacement = await direct.JoinQueueAsync(player, key with { MatchModus = MatchModus.Bot, BotLevel = BotLevel.Hard }, token);
+            var renewed = await normal.FindPendingAsync(player, old.Id, true, token);
+            await normal.ReleaseParticipationAsync(player, old.Id, token);
+
+            // Assert
+            Assert.Null(renewed);
+            Assert.False(await normal.LeaveQueueAsync(old, token));
+            Assert.Empty(normal.GetTickets());
+            Assert.Equal(replacement.AssignedMatchId, await direct.FindParticipantMatchAsync(player, replacement.Id, token));
+            Assert.NotNull(replacement.AssignedMatchId);
         }
 
         [Fact]
         public async Task SinglePlayerCannotMatch()
         {
             var playerConnRepo = new PlayerConnectionRepository();
-            var matcher = new NormalMatchmakingService(playerConnRepo);
+            var matcher = new LocalNormalMatchmakingService(playerConnRepo);
             var queueKey = new QueueKey(MatchVariant.Backgammon, MatchModus.Normal, MatchType.CashGame, BotLevel.Hard);
 
             // we enqueue single player
-            var entry = CreateQueueEntry(queueKey, 1500);
-            matcher.Enqueue(entry);
+            var ticket = CreateTicket(queueKey, 1500);
+            matcher.Enqueue(ticket);
 
-            await matcher.MatchQueuedPlayersAsync();
+            await matcher.MatchQueuedPlayersAsync(TestContext.Current.CancellationToken);
 
             // player should still be in queue
-            var entries = matcher.GetQueueEntries();
-            Assert.Single(entries);
+            var tickets = matcher.GetTickets();
+            Assert.Single(tickets);
             
             var lobbies = matcher.GetMatchLobbies();
             Assert.Empty(lobbies);
@@ -465,16 +492,16 @@ namespace GammonX.Server.Tests
         public async Task NoMatchLobbiesDuplicates()
         {
             var playerConnRepo = new PlayerConnectionRepository();
-            var matcher = new NormalMatchmakingService(playerConnRepo);
+            var matcher = new LocalNormalMatchmakingService(playerConnRepo);
             var queueKey = new QueueKey(MatchVariant.Backgammon, MatchModus.Normal, MatchType.CashGame, BotLevel.Hard);
 
             // we enqueue 10 players
             for (int i = 0; i < 10; i++)
             {
-                matcher.Enqueue(CreateQueueEntry(queueKey, 1500));
+                matcher.Enqueue(CreateTicket(queueKey, 1500));
             }
 
-            await matcher.MatchQueuedPlayersAsync();
+            await matcher.MatchQueuedPlayersAsync(TestContext.Current.CancellationToken);
 
             var lobbies = matcher.GetMatchLobbies();
 
@@ -488,16 +515,16 @@ namespace GammonX.Server.Tests
         public async Task MatchedPlayersAreNotDuplicated()
         {
             var playerConnRepo = new PlayerConnectionRepository();
-            var matcher = new NormalMatchmakingService(playerConnRepo);
+            var matcher = new LocalNormalMatchmakingService(playerConnRepo);
             var queueKey = new QueueKey(MatchVariant.Backgammon, MatchModus.Normal, MatchType.CashGame, BotLevel.Hard);
 
             // we enqueue 4 players
             for (int i = 0; i < 4; i++)
             {
-                matcher.Enqueue(CreateQueueEntry(queueKey, 1500));
+                matcher.Enqueue(CreateTicket(queueKey, 1500));
             }
 
-            await matcher.MatchQueuedPlayersAsync();
+            await matcher.MatchQueuedPlayersAsync(TestContext.Current.CancellationToken);
 
             var lobbies = matcher.GetMatchLobbies();
             var allPlayerIds = new List<Guid>();
@@ -523,19 +550,19 @@ namespace GammonX.Server.Tests
         public async Task RankedMatchmakingRatingDifference(double rating1, double rating2, int secondsWaiting)
         {
             var playerConnRepo = new PlayerConnectionRepository();
-            var matcher = new RankedMatchmakingService(playerConnRepo, new SimpleRepositoryClient());
+            var matcher = new LocalRankedMatchmakingService(playerConnRepo, new SimpleRepositoryClient());
             var queueKey = new QueueKey(MatchVariant.Backgammon, MatchModus.Ranked, MatchType.CashGame, BotLevel.Hard);
 
-            var entry1 = CreateQueueEntry(queueKey, rating1);
+            var entry1 = CreateTicket(queueKey, rating1);
             entry1.EnqueuedAtUtc = DateTime.UtcNow.AddSeconds(-secondsWaiting);
 
-            var entry2 = CreateQueueEntry(queueKey, rating2);
+            var entry2 = CreateTicket(queueKey, rating2);
             entry2.EnqueuedAtUtc = DateTime.UtcNow.AddSeconds(-secondsWaiting);
 
             matcher.Enqueue(entry1);
             matcher.Enqueue(entry2);
 
-            await matcher.MatchQueuedPlayersAsync();
+            await matcher.MatchQueuedPlayersAsync(TestContext.Current.CancellationToken);
 
             var lobbies = matcher.GetMatchLobbies();
             var ratingDiff = Math.Abs(rating1 - rating2);
@@ -558,24 +585,24 @@ namespace GammonX.Server.Tests
         public async Task RankedOldPlayerExpandsSearchRadius()
         {
             var playerConnRepo = new PlayerConnectionRepository();
-            var matcher = new RankedMatchmakingService(playerConnRepo, new SimpleRepositoryClient());
+            var matcher = new LocalRankedMatchmakingService(playerConnRepo, new SimpleRepositoryClient());
             var queueKey = new QueueKey(MatchVariant.Backgammon, MatchModus.Ranked, MatchType.CashGame, BotLevel.Hard);
 
             // we enqueue old player with rating 1500
-            var oldPlayer = CreateQueueEntry(queueKey, 1500);
+            var oldPlayer = CreateTicket(queueKey, 1500);
             oldPlayer.EnqueuedAtUtc = DateTime.UtcNow.AddSeconds(-40);
 
             // we enqueue new player with very different rating 2000
-            var newPlayer = CreateQueueEntry(queueKey, 2000);
+            var newPlayer = CreateTicket(queueKey, 2000);
             newPlayer.EnqueuedAtUtc = DateTime.UtcNow;
 
             matcher.Enqueue(oldPlayer);
             matcher.Enqueue(newPlayer);
 
-            await matcher.MatchQueuedPlayersAsync();
+            await matcher.MatchQueuedPlayersAsync(TestContext.Current.CancellationToken);
 
             var lobbies = matcher.GetMatchLobbies();
-            // Both humans must meet the radius requirement; otherwise each receives a bot.
+            // Both players must meet the radius requirement; otherwise each receives a bot.
             Assert.Equal(2, lobbies.Select(lobby => lobby.MatchId).Distinct().Count());
             Assert.All(lobbies, lobby => Assert.True(lobby.Player2!.IsBot));
         }
@@ -584,20 +611,20 @@ namespace GammonX.Server.Tests
         public async Task RankedBothOldPlayersMatch()
         {
             var playerConnRepo = new PlayerConnectionRepository();
-            var matcher = new RankedMatchmakingService(playerConnRepo, new SimpleRepositoryClient());
+            var matcher = new LocalRankedMatchmakingService(playerConnRepo, new SimpleRepositoryClient());
             var queueKey = new QueueKey(MatchVariant.Backgammon, MatchModus.Ranked, MatchType.CashGame, BotLevel.Hard);
 
             // we enqueue two old players with different ratings
-            var oldPlayer1 = CreateQueueEntry(queueKey, 1500);
+            var oldPlayer1 = CreateTicket(queueKey, 1500);
             oldPlayer1.EnqueuedAtUtc = DateTime.UtcNow.AddSeconds(-40);
 
-            var oldPlayer2 = CreateQueueEntry(queueKey, 1800);
+            var oldPlayer2 = CreateTicket(queueKey, 1800);
             oldPlayer2.EnqueuedAtUtc = DateTime.UtcNow.AddSeconds(-40);
 
             matcher.Enqueue(oldPlayer1);
             matcher.Enqueue(oldPlayer2);
 
-            await matcher.MatchQueuedPlayersAsync();
+            await matcher.MatchQueuedPlayersAsync(TestContext.Current.CancellationToken);
 
             var lobbies = matcher.GetMatchLobbies();
             // both have 400 rating diff allowed, 300 rating diff between them
@@ -611,12 +638,12 @@ namespace GammonX.Server.Tests
         public async Task FailedClaimRollsBackBothPlayers()
         {
             var playerConnRepo = new PlayerConnectionRepository();
-            var normalMatcher = new NormalMatchmakingService(playerConnRepo);
+            var normalMatcher = new LocalNormalMatchmakingService(playerConnRepo);
             var queueKey = new QueueKey(MatchVariant.Backgammon, MatchModus.Normal, MatchType.CashGame, BotLevel.Hard);
 
             //we enqueue 4 players
             var players = Enumerable.Range(0, 4)
-                .Select(_ => CreateQueueEntry(queueKey, 1500))
+                .Select(_ => CreateTicket(queueKey, 1500))
                 .ToList();
 
             foreach (var player in players)
@@ -627,51 +654,51 @@ namespace GammonX.Server.Tests
             // we run matcher multiple times - simulating concurrent access
             for (int i = 0; i < 3; i++)
             {
-                await normalMatcher.MatchQueuedPlayersAsync();
+                await normalMatcher.MatchQueuedPlayersAsync(TestContext.Current.CancellationToken);
             }
 
-            var entries = normalMatcher.GetQueueEntries();
+            var tickets = normalMatcher.GetTickets();
             var lobbies = normalMatcher.GetMatchLobbies();
 
             // We should have 2 lobbies and no unmatched players.
             Assert.Equal(2, lobbies.Length);
             var matchIds = lobbies.Select(l => l.MatchId).Distinct().ToList();
             Assert.Equal(2, matchIds.Count);
-            Assert.Empty(entries);
+            Assert.Empty(tickets);
         }
 
         [Fact]
         public async Task OddNumberOfPlayersLeavesOneUnmatched()
         {
             var playerConnRepo = new PlayerConnectionRepository();
-            var matcher = new NormalMatchmakingService(playerConnRepo);
+            var matcher = new LocalNormalMatchmakingService(playerConnRepo);
             var queueKey = new QueueKey(MatchVariant.Backgammon, MatchModus.Normal, MatchType.CashGame, BotLevel.Hard);
 
             // we enqueue 7 players (odd number)
             for (int i = 0; i < 7; i++)
             {
-                matcher.Enqueue(CreateQueueEntry(queueKey, 1500));
+                matcher.Enqueue(CreateTicket(queueKey, 1500));
             }
 
-            await matcher.MatchQueuedPlayersAsync();
+            await matcher.MatchQueuedPlayersAsync(TestContext.Current.CancellationToken);
 
-            var entries = matcher.GetQueueEntries();
+            var tickets = matcher.GetTickets();
             var lobbies = matcher.GetMatchLobbies();
 
             // We should have 3 lobbies and 1 unmatched player.
             Assert.Equal(3, lobbies.Length);
             var matchIds = lobbies.Select(l => l.MatchId).Distinct().ToList();
             Assert.Equal(3, matchIds.Count);
-            Assert.Single(entries);
+            Assert.Single(tickets);
         }
 
         [Fact]
         public async Task DifferentModusQueuesAreSeparate()
         {
             var playerConnRepo = new PlayerConnectionRepository();
-            var normalMatcher = new NormalMatchmakingService(playerConnRepo);
-            var botMatcher = new BotMatchmakingService(playerConnRepo);
-            var composite = new CompositeMatchmakingService(playerConnRepo);
+            var normalMatcher = new LocalNormalMatchmakingService(playerConnRepo);
+            var botMatcher = new LocalBotMatchmakingService(playerConnRepo);
+            var composite = new LocalCompositeMatchmakingService(playerConnRepo);
             composite.AddService(MatchModus.Normal, normalMatcher);
             composite.AddService(MatchModus.Bot, botMatcher);
 
@@ -679,43 +706,43 @@ namespace GammonX.Server.Tests
             var queueKeyBot = new QueueKey(MatchVariant.Backgammon, MatchModus.Bot, MatchType.CashGame, BotLevel.Hard);
 
             // we enqueue 2 normal and 2 bot players
-            normalMatcher.Enqueue(CreateQueueEntry(queueKeyNormal, 1500));
-            normalMatcher.Enqueue(CreateQueueEntry(queueKeyNormal, 1500));
-            botMatcher.Enqueue(CreateQueueEntry(queueKeyBot, 1500));
-            botMatcher.Enqueue(CreateQueueEntry(queueKeyBot, 1500));
+            normalMatcher.Enqueue(CreateTicket(queueKeyNormal, 1500));
+            normalMatcher.Enqueue(CreateTicket(queueKeyNormal, 1500));
+            botMatcher.Enqueue(CreateTicket(queueKeyBot, 1500));
+            botMatcher.Enqueue(CreateTicket(queueKeyBot, 1500));
 
-            await composite.MatchQueuedPlayersAsync();
+            await composite.MatchQueuedPlayersAsync(TestContext.Current.CancellationToken);
 
             var lobbies = composite.GetMatchLobbies();
-            // Normal players match; directly enqueued bot entries remain queued.
+            // Normal players match; directly enqueued bot tickets remain queued.
             Assert.Equal(MatchModus.Normal, Assert.Single(lobbies).QueueKey.MatchModus);
-            Assert.Equal(2, composite.GetQueueEntries().Length);
+            Assert.Equal(2, composite.GetTickets().Length);
         }
 
         [Fact]
         public async Task DifferentVariantQueuesAreNotMatched()
         {
             var playerConnRepo = new PlayerConnectionRepository();
-            var matcher = new NormalMatchmakingService(playerConnRepo);
+            var matcher = new LocalNormalMatchmakingService(playerConnRepo);
             var queueKeyBackgammon = new QueueKey(MatchVariant.Backgammon, MatchModus.Normal, MatchType.CashGame, BotLevel.Hard);
             var queueKeyTavla = new QueueKey(MatchVariant.Tavla, MatchModus.Normal, MatchType.CashGame, BotLevel.Hard);
 
             // we enqueue 2 backgammon and 2 tavla players
-            matcher.Enqueue(CreateQueueEntry(queueKeyBackgammon, 1500));
-            matcher.Enqueue(CreateQueueEntry(queueKeyBackgammon, 1500));
-            matcher.Enqueue(CreateQueueEntry(queueKeyTavla, 1500));
-            matcher.Enqueue(CreateQueueEntry(queueKeyTavla, 1500));
+            matcher.Enqueue(CreateTicket(queueKeyBackgammon, 1500));
+            matcher.Enqueue(CreateTicket(queueKeyBackgammon, 1500));
+            matcher.Enqueue(CreateTicket(queueKeyTavla, 1500));
+            matcher.Enqueue(CreateTicket(queueKeyTavla, 1500));
 
-            await matcher.MatchQueuedPlayersAsync();
+            await matcher.MatchQueuedPlayersAsync(TestContext.Current.CancellationToken);
 
             var lobbies = matcher.GetMatchLobbies();
-            var entries = matcher.GetQueueEntries();
+            var tickets = matcher.GetTickets();
 
             // We should have 2 lobbies and no unmatched players.
             Assert.Equal(2, lobbies.Length);
             var matchIds = lobbies.Select(l => l.MatchId).Distinct().ToList();
             Assert.Equal(2, matchIds.Count);
-            Assert.Empty(entries);
+            Assert.Empty(tickets);
 
             // we verify variants are correct
             var backgammonLobbies = lobbies.Count(l => l.QueueKey.MatchVariant == MatchVariant.Backgammon);
@@ -724,21 +751,21 @@ namespace GammonX.Server.Tests
             Assert.Equal(1, tavlaLobbies);
         }
 
-        private sealed class TestMatchmakingService : NormalMatchmakingService
+        private sealed class TestMatchmakingService : LocalNormalMatchmakingService
         {
             public TestMatchmakingService(PlayerConnectionRepository connections) : base(connections)
             {
             }
 
-            public void Register(MatchLobby lobby, params QueueEntry[] entries)
+            public void Register(Models.MatchLobby lobby, params LobbyTicket[] tickets)
             {
-                AddMatchLobby(lobby, entries);
+                AddMatchLobby(lobby, tickets);
             }
         }
 
-        private static QueueEntry CreateQueueEntry(QueueKey key, double rating)
+        private static LobbyTicket CreateTicket(QueueKey key, double rating)
         {
-            return new QueueEntry(Guid.NewGuid(), Guid.NewGuid(), key, DateTime.UtcNow, rating);
+            return new LobbyTicket(Guid.NewGuid(), Guid.NewGuid(), key, DateTime.UtcNow, rating);
         }
     }
 }

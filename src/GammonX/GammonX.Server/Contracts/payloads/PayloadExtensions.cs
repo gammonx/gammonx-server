@@ -4,14 +4,14 @@ namespace GammonX.Server.Contracts
 {
 	public static class PayloadExtensions
 	{
-		public static RequestQueueEntryPayload ToPayload(this QueueEntry entry)
+		public static RequestTicketPayload ToPayload(this LobbyTicket ticket)
 		{
-			return new RequestQueueEntryPayload { QueueId = entry.Id,  MatchId = null, Status = QueueEntryStatus.WaitingForOpponent };
+			return new RequestTicketPayload { QueueId = ticket.Id,  MatchId = null, Status = TicketStatus.WaitingForOpponent };
 		}
 
-		public static RequestQueueEntryPayload ToPayload(this MatchLobby lobby)
+		public static RequestTicketPayload ToPayload(this MatchLobby lobby)
 		{
-			return new RequestQueueEntryPayload { QueueId = null, MatchId = lobby.MatchId, Status = QueueEntryStatus.OpponentFound };
+			return new RequestTicketPayload { QueueId = null, MatchId = lobby.MatchId, Status = TicketStatus.OpponentFound };
 		}
 	}
 }

@@ -37,31 +37,31 @@ namespace GammonX.Server.Controllers
             {
                 var queueKey = new QueueKey(req.MatchVariant, req.MatchModus, req.MatchType, req.BotLevel ?? BotLevel.Unknown);
                 var matchMakingService = _serviceProvider.GetRequiredKeyedService<IMatchmakingService>(queueKey.MatchModus);
+
                 if (!IsCaller(req.PlayerId))
                 {
                     return Forbid();
                 }
-                var queueEntry = await matchMakingService.JoinQueueAsync(req.PlayerId, queueKey);
+
+                var ticket = await matchMakingService.JoinQueueAsync(req.PlayerId, queueKey, HttpContext?.RequestAborted ?? default);
                 
-                RequestQueueEntryPayload payload;
-                if (req.MatchModus == MatchModus.Bot && await matchMakingService.FindParticipantMatchAsync(req.PlayerId, queueEntry.Id) is Guid matchId)
+                RequestTicketPayload payload;
+                if (req.MatchModus == MatchModus.Bot && ticket.AssignedMatchId is Guid matchId)
                 {
                     // we can directly return a proper match lobby id for bot modus joins
                     payload = Matched(matchId);
                 }
                 else
                 {
-                    payload = queueEntry.ToPayload();
+                    payload = ticket.ToPayload();
                 }
 
-                var response = new ResponseContract<RequestQueueEntryPayload>("OK", payload);
+                var response = new ResponseContract<RequestTicketPayload>("OK", payload);
                 return Ok(response);
             }
-            catch (Exception e)
+            catch (Exception e) when (HttpContext?.RequestAborted.IsCancellationRequested != true)
             {
-                var payload = new RequestErrorPayload("JOIN_ERROR", e.Message);
-                var response = new ResponseContract<RequestErrorPayload>("ERROR", payload);
-                return BadRequest(response);
+                return MatchmakingError("JOIN_ERROR", e);
             }
         }
 
@@ -75,29 +75,27 @@ namespace GammonX.Server.Controllers
                 {
                     return Forbid();
                 }
-                if (await matchMakingService.FindPendingAsync(req.PlayerId, queueId, renew: false) is { } queueEntry &&
-                    await matchMakingService.LeaveQueueAsync(queueEntry))
+                if (await matchMakingService.FindPendingAsync(req.PlayerId, queueId, renew: false, HttpContext?.RequestAborted ?? default) is { } ticket &&
+                    await matchMakingService.LeaveQueueAsync(ticket, HttpContext?.RequestAborted ?? default))
                 {
-                    var payload = queueEntry.ToPayload();
-                    payload.Status = QueueEntryStatus.Discarded;
-                    var response = new ResponseContract<RequestQueueEntryPayload>("OK", payload);
+                    var payload = ticket.ToPayload();
+                    payload.Status = TicketStatus.Discarded;
+                    var response = new ResponseContract<RequestTicketPayload>("OK", payload);
                     return Ok(response);
                 }
-                if (await matchMakingService.FindParticipantMatchAsync(req.PlayerId, queueId) != null)
+                if (await matchMakingService.FindParticipantMatchAsync(req.PlayerId, queueId, HttpContext?.RequestAborted ?? default) != null)
                 {
-                    var payloadError = new RequestErrorPayload("QUEUE_ERROR", "Unable to cancel the queue entry. Matchlobby was already created");
+                    var payloadError = new RequestErrorPayload("QUEUE_ERROR", "Unable to cancel the ticket. Matchlobby was already created");
                     var responseError = new ResponseContract<RequestErrorPayload>("ERROR", payloadError);
                     return BadRequest(responseError);
                 }
 
-                var error = new RequestErrorPayload("QUEUE_ERROR", "No queue entry found with the given queue id");
+                var error = new RequestErrorPayload("QUEUE_ERROR", "No ticket found with the given queue id");
                 return BadRequest(new ResponseContract<RequestErrorPayload>("ERROR", error));
             }
-            catch (Exception e)
+            catch (Exception e) when (HttpContext?.RequestAborted.IsCancellationRequested != true)
             {
-                var payload = new RequestErrorPayload("QUEUE_ERROR", e.Message);
-                var response = new ResponseContract<RequestErrorPayload>("ERROR", payload);
-                return BadRequest(response);
+                return MatchmakingError("QUEUE_ERROR", e);
             }
         }
 
@@ -112,37 +110,46 @@ namespace GammonX.Server.Controllers
                 {
                     return Forbid();
                 }
-                if (await matchMakingService.FindPendingAsync(req.PlayerId, queueId, renew: true) is { } queueEntry)
+                if (await matchMakingService.FindPendingAsync(req.PlayerId, queueId, renew: true, HttpContext?.RequestAborted ?? default) is { } ticket)
                 {
-                    var payload = queueEntry.ToPayload();
-                    var response = new ResponseContract<RequestQueueEntryPayload>("OK", payload);
+                    var payload = ticket.ToPayload();
+                    var response = new ResponseContract<RequestTicketPayload>("OK", payload);
                     return Ok(response);
                 }
 
-                if (await matchMakingService.FindParticipantMatchAsync(req.PlayerId, queueId) is Guid matchId)
+                if (await matchMakingService.FindParticipantMatchAsync(req.PlayerId, queueId, HttpContext?.RequestAborted ?? default) is Guid matchId)
                 {
                     var payload = Matched(matchId);
-                    var response = new ResponseContract<RequestQueueEntryPayload>("OK", payload);
+                    var response = new ResponseContract<RequestTicketPayload>("OK", payload);
                     
                     return Ok(response);
                 }
 
-                var payloadError = new RequestErrorPayload("QUEUE_ERROR", "No queue entry or match lobby found with the given queue id");
+                var payloadError = new RequestErrorPayload("QUEUE_ERROR", "No ticket or match lobby found with the given queue id");
                 var responseError = new ResponseContract<RequestErrorPayload>("ERROR", payloadError);
                 
                 return BadRequest(responseError);
             }
-            catch (Exception e)
+            catch (Exception e) when (HttpContext?.RequestAborted.IsCancellationRequested != true)
             {
-                var payload = new RequestErrorPayload("QUEUE_ERROR", e.Message);
-                var response = new ResponseContract<RequestErrorPayload>("ERROR", payload);
-                return BadRequest(response);
+                return MatchmakingError("QUEUE_ERROR", e);
             }
         }
 
-        private static RequestQueueEntryPayload Matched(Guid matchId)
+        private IActionResult MatchmakingError(string code, Exception error)
         {
-            return new() { MatchId = matchId, Status = QueueEntryStatus.OpponentFound };
+            if (error is HttpRequestException or IOException or OperationCanceledException or System.Text.Json.JsonException)
+            {
+                var unavailable = new RequestErrorPayload(code, "The matchmaking service is temporarily unavailable.");
+                return StatusCode(StatusCodes.Status503ServiceUnavailable, new ResponseContract<RequestErrorPayload>("ERROR", unavailable));
+            }
+
+            return BadRequest(new ResponseContract<RequestErrorPayload>("ERROR", new RequestErrorPayload(code, error.Message)));
+        }
+
+        private static RequestTicketPayload Matched(Guid matchId)
+        {
+            return new() { MatchId = matchId, Status = TicketStatus.OpponentFound };
         }
 
         private bool IsCaller(Guid playerId)

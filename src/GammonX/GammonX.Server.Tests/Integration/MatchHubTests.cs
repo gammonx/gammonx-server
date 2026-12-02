@@ -36,9 +36,9 @@ namespace GammonX.Server.Tests.Integration
         private readonly IBotService _wildBgBot;
         private readonly IBotService _marsBot;
         private readonly MatchLobbyHub _hub;
-        private readonly NormalMatchmakingService _normalService;
-        private readonly RankedMatchmakingService _rankedService;
-        private readonly BotMatchmakingService _botMatchService;
+        private readonly LocalNormalMatchmakingService _normalService;
+        private readonly LocalRankedMatchmakingService _rankedService;
+        private readonly LocalBotMatchmakingService _botMatchService;
         private readonly Guid _player1Id = Guid.NewGuid();
         private readonly Guid _player2Id = Guid.NewGuid();
         private readonly Mock<IWorkQueueService> _workQueueService;
@@ -55,7 +55,7 @@ namespace GammonX.Server.Tests.Integration
             var gameSessionFactory = new GameSessionFactory(_diceFactory);
             var matchSessionFactory = new MatchSessionFactory(gameSessionFactory);
             _matchRepo = new MatchSessionRepository(matchSessionFactory);
-            _normalService = new NormalMatchmakingService(_playerConnRepo);
+            _normalService = new LocalNormalMatchmakingService(_playerConnRepo);
 
             var mockScopeFactory = new Mock<IServiceScopeFactory>();
             Assert.NotNull(mockScopeFactory);
@@ -70,9 +70,9 @@ namespace GammonX.Server.Tests.Integration
 
             var stubRepoClient = new SimpleRepositoryClient();
 
-            _rankedService = new RankedMatchmakingService(_playerConnRepo, stubRepoClient);
-            _botMatchService = new BotMatchmakingService(_playerConnRepo);
-            var compositeService = new CompositeMatchmakingService(_playerConnRepo);
+            _rankedService = new LocalRankedMatchmakingService(_playerConnRepo, stubRepoClient);
+            _botMatchService = new LocalBotMatchmakingService(_playerConnRepo);
+            var compositeService = new LocalCompositeMatchmakingService(_playerConnRepo);
             compositeService.AddService(MatchModus.Normal, _normalService);
             compositeService.AddService(MatchModus.Ranked, _rankedService);
             compositeService.AddService(MatchModus.Bot, _botMatchService);
@@ -110,12 +110,11 @@ namespace GammonX.Server.Tests.Integration
             fixture.Clients.Verify(value => value.Client(WellKnownBotPlayers.ConnectionId), Times.Never);
 
             var matchmaking = GetService(modus);
-            Assert.Equal(id, await matchmaking.FindParticipantMatchAsync(started.Player1.Id, fixture.QueueId));
+            Assert.Equal(id, await matchmaking.FindParticipantMatchAsync(started.Player1.Id, fixture.QueueId, TestContext.Current.CancellationToken));
             await fixture.Hub.ResignMatchAsync(id.ToString());
             Assert.Null(_matchRepo.Get(id));
-            Assert.Null(await matchmaking.FindParticipantMatchAsync(started.Player1.Id, fixture.QueueId));
-            var next = await matchmaking.JoinQueueAsync(started.Player1.Id,
-                new QueueKey(MatchVariant.Backgammon, modus, MatchType.SevenPointGame, BotLevel.Hard));
+            Assert.Null(await matchmaking.FindParticipantMatchAsync(started.Player1.Id, fixture.QueueId, TestContext.Current.CancellationToken));
+            var next = await matchmaking.JoinQueueAsync(started.Player1.Id, new QueueKey(MatchVariant.Backgammon, modus, MatchType.SevenPointGame, BotLevel.Hard), TestContext.Current.CancellationToken);
             Assert.NotEqual(fixture.QueueId, next.Id);
             _workQueueService.Verify(value => value.EnqueueRatingProcessingAsync(
                 It.Is<MatchRecordContracts>(records => records.Player1.Id == id && records.Player2.PlayerId == started.Player2.Id),
@@ -404,9 +403,9 @@ namespace GammonX.Server.Tests.Integration
             // Arrange.
             var matchmaking = GetService(modus);
             var key = new QueueKey(MatchVariant.Backgammon, modus, MatchType.SevenPointGame);
-            var entry = await matchmaking.JoinQueueAsync(_player1Id, key);
-            await matchmaking.JoinQueueAsync(_player2Id, key);
-            await matchmaking.MatchQueuedPlayersAsync();
+            var entry = await matchmaking.JoinQueueAsync(_player1Id, key, TestContext.Current.CancellationToken);
+            await matchmaking.JoinQueueAsync(_player2Id, key, TestContext.Current.CancellationToken);
+            await matchmaking.MatchQueuedPlayersAsync(TestContext.Current.CancellationToken);
             Assert.True(matchmaking.TryFindMatchLobby(entry.Id, out var lobby));
             Assert.NotNull(lobby);
             Assert.NotNull(lobby.Player2);
@@ -453,9 +452,9 @@ namespace GammonX.Server.Tests.Integration
         {
             // Arrange
             var key = new QueueKey(MatchVariant.Backgammon, MatchModus.Normal, MatchType.SevenPointGame);
-            var entry = await _normalService.JoinQueueAsync(Guid.NewGuid(), key);
-            await _normalService.JoinQueueAsync(Guid.NewGuid(), key);
-            await _normalService.MatchQueuedPlayersAsync();
+            var entry = await _normalService.JoinQueueAsync(Guid.NewGuid(), key, TestContext.Current.CancellationToken);
+            await _normalService.JoinQueueAsync(Guid.NewGuid(), key, TestContext.Current.CancellationToken);
+            await _normalService.MatchQueuedPlayersAsync(TestContext.Current.CancellationToken);
             Assert.True(_normalService.TryFindMatchLobby(entry.Id, out var lobby));
             using var firstTimer = new CancellationTokenSource();
             using var secondTimer = new CancellationTokenSource();
@@ -3159,12 +3158,12 @@ namespace GammonX.Server.Tests.Integration
         private async Task<Guid> CreatePlayerVsBotMatchLobbyAsync(QueueKey queueKey, Guid playerId)
         {
             var matchService = GetService(queueKey.MatchModus);
-            var queueEntry = await matchService.JoinQueueAsync(playerId, queueKey);
-            var payload = queueEntry.ToPayload();
-            Assert.Equal(QueueEntryStatus.WaitingForOpponent, payload.Status);
-            matchService.TryFindQueueEntry(queueEntry.Id, out var entry);
+            var ticket = await matchService.JoinQueueAsync(playerId, queueKey);
+            var payload = ticket.ToPayload();
+            Assert.Equal(TicketStatus.WaitingForOpponent, payload.Status);
+            matchService.TryFindTicket(ticket.Id, out var entry);
             Assert.Null(entry);
-            matchService.TryFindMatchLobby(queueEntry.Id, out var lobby);
+            matchService.TryFindMatchLobby(ticket.Id, out var lobby);
             Assert.NotNull(lobby);
             return lobby.MatchId;
         }
@@ -3172,17 +3171,17 @@ namespace GammonX.Server.Tests.Integration
         private async Task<Guid> CreatePlayerVsPlayerMatchLobbyAsync(QueueKey queueKey, Guid player1Id, Guid player2Id)
         {
             var matchService = GetService(queueKey.MatchModus);
-            var queueEntry1 = await matchService.JoinQueueAsync(player1Id, queueKey);
-            var queueContract1 = queueEntry1.ToPayload();
-            Assert.Equal(QueueEntryStatus.WaitingForOpponent, queueContract1.Status);
-            var queueEntry2 = await matchService.JoinQueueAsync(player2Id, queueKey);
-            var queueContract2 = queueEntry2.ToPayload();
-            Assert.Equal(QueueEntryStatus.WaitingForOpponent, queueContract2.Status);
+            var ticket1 = await matchService.JoinQueueAsync(player1Id, queueKey);
+            var queueContract1 = ticket1.ToPayload();
+            Assert.Equal(TicketStatus.WaitingForOpponent, queueContract1.Status);
+            var ticket2 = await matchService.JoinQueueAsync(player2Id, queueKey);
+            var queueContract2 = ticket2.ToPayload();
+            Assert.Equal(TicketStatus.WaitingForOpponent, queueContract2.Status);
 
             await matchService.MatchQueuedPlayersAsync();
-            matchService.TryFindMatchLobby(queueEntry1.Id, out var lobby1);
+            matchService.TryFindMatchLobby(ticket1.Id, out var lobby1);
             Assert.NotNull(lobby1);
-            matchService.TryFindMatchLobby(queueEntry2.Id, out var lobby2);
+            matchService.TryFindMatchLobby(ticket2.Id, out var lobby2);
             Assert.NotNull(lobby2);
             Assert.Equal(lobby1.MatchId, lobby1.MatchId);
             return lobby1.MatchId;
@@ -3271,7 +3270,7 @@ namespace GammonX.Server.Tests.Integration
             services.AddSingleton(matchmakingService);
             services.AddSingleton<IMatchSessionRepository>(_matchRepo);
             services.AddSingleton<ITurnDeadlineRegistration, InMemoryTurnDeadlineRegistration>();
-            services.AddSingleton<MatchLobbyCleanupService>();
+            services.AddSingleton<LobbyCleanupService>();
             services.AddSingleton<MatchLifecycleService>();
             services.AddSingleton(diceFactory ?? _diceFactory);
             services.AddKeyedSingleton(WellKnownBotServices.WildBg, _wildBgBot);
@@ -3294,7 +3293,7 @@ namespace GammonX.Server.Tests.Integration
             return services.BuildServiceProvider();
         }
 
-        private IMatchmakingService GetService(MatchModus modus)
+        private LocalMatchmakingServiceBase GetService(MatchModus modus)
         {
             if (modus == MatchModus.Normal)
             {

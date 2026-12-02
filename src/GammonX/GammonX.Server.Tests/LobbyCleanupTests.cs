@@ -15,7 +15,7 @@ using MatchType = GammonX.Models.Enums.MatchType;
 
 namespace GammonX.Server.Tests
 {
-    public class MatchLobbyCleanupTests
+    public class LobbyCleanupTests
     {
         private readonly PlayerConnectionRepository _connections = new();
         private readonly MatchSessionRepository _matches = new(new MatchSessionFactory(new GameSessionFactory(new DiceServiceFactory())));
@@ -23,16 +23,16 @@ namespace GammonX.Server.Tests
         private readonly Mock<IClientProxy> _client = new();
         private readonly Mock<IGroupManager> _groups = new();
 
-        private async Task<(IMatchmakingService Mode, MatchLobby Lobby, MatchLobbyCleanupService Cleanup, List<Guid> QueueIds)> CreateLobby(MatchModus modus)
+        private async Task<(LocalMatchmakingServiceBase Mode, MatchLobby Lobby, LobbyCleanupService Cleanup, List<Guid> QueueIds)> CreateLobby(MatchModus modus)
         {
             var repository = new Mock<IRepositoryClient>();
             repository.Setup(value => value.GetRatingAsync(It.IsAny<Guid>(), It.IsAny<MatchVariant>(), It.IsAny<MatchType>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(new PlayerRatingResponseContract { Rating = 1200 });
-            IMatchmakingService mode = modus switch
+            LocalMatchmakingServiceBase mode = modus switch
             {
-                MatchModus.Normal => new NormalMatchmakingService(_connections),
-                MatchModus.Ranked => new RankedMatchmakingService(_connections, repository.Object),
-                _ => new BotMatchmakingService(_connections)
+                MatchModus.Normal => new LocalNormalMatchmakingService(_connections),
+                MatchModus.Ranked => new LocalRankedMatchmakingService(_connections, repository.Object),
+                _ => new LocalBotMatchmakingService(_connections)
             };
             var key = new QueueKey(MatchVariant.Backgammon, modus, MatchType.SevenPointGame, BotLevel.Hard);
             var entry = await mode.JoinQueueAsync(Guid.NewGuid(), key);
@@ -49,7 +49,7 @@ namespace GammonX.Server.Tests
             var hub = new Mock<IHubContext<MatchLobbyHub>>();
             hub.SetupGet(value => value.Clients).Returns(clients.Object);
             hub.SetupGet(value => value.Groups).Returns(_groups.Object);
-            return (mode, lobby!, new MatchLobbyCleanupService(mode, _matches, _connections, _timers, new MatchEventDelivery(hub.Object)), queueIds);
+            return (mode, lobby!, new LobbyCleanupService(mode, _matches, _connections, _timers, new MatchEventDelivery(hub.Object)), queueIds);
         }
 
         [Theory]
@@ -83,7 +83,7 @@ namespace GammonX.Server.Tests
             }
             _client.Verify(value => value.SendCoreAsync(ServerEventTypes.ForceDisconnectEvent,
                 It.IsAny<object[]>(), It.IsAny<CancellationToken>()), Times.Once);
-            var next = await fixture.Mode.JoinQueueAsync(lobby.Player1.Id, lobby.QueueKey);
+            var next = await fixture.Mode.JoinQueueAsync(lobby.Player1.Id, lobby.QueueKey, TestContext.Current.CancellationToken);
             Assert.DoesNotContain(next.Id, fixture.QueueIds);
         }
 
@@ -178,9 +178,9 @@ namespace GammonX.Server.Tests
             var fixture = await CreateLobby(MatchModus.Normal);
             var mode = fixture.Mode;
             var busy = fixture.Lobby;
-            var other = await mode.JoinQueueAsync(Guid.NewGuid(), busy.QueueKey);
-            await mode.JoinQueueAsync(Guid.NewGuid(), busy.QueueKey);
-            await mode.MatchQueuedPlayersAsync();
+            var other = await mode.JoinQueueAsync(Guid.NewGuid(), busy.QueueKey, TestContext.Current.CancellationToken);
+            await mode.JoinQueueAsync(Guid.NewGuid(), busy.QueueKey, TestContext.Current.CancellationToken);
+            await mode.MatchQueuedPlayersAsync(TestContext.Current.CancellationToken);
             Assert.True(mode.TryFindMatchLobby(other.Id, out var otherLobby));
             var deadline = otherLobby!.CreatedAtUtc + MatchLobby.StartTimeout;
             var token = TestContext.Current.CancellationToken;
