@@ -13,10 +13,13 @@ namespace GammonX.Models.Contracts
         public static (GameRecordContract Winner, GameRecordContract Loser) ValidateGameRecords(GameRecordContract[]? records)
         {
             if (records == null || records.Length != 2 || records.Any(record => record == null))
+            {
                 throw new InvalidOperationException("A completed game requires exactly two player records.");
+            }
 
             var first = records[0];
             var second = records[1];
+
             ValidateCommonIdentity(
                 first.Id,
                 second.Id,
@@ -29,7 +32,9 @@ namespace GammonX.Models.Contracts
                 "game");
 
             if (first.MatchId == Guid.Empty || first.MatchId != second.MatchId)
+            {
                 throw new InvalidOperationException("Completed game records must reference the same match.");
+            }
 
             return SelectDecisivePair(first, second, record => record.Result.HasWon(), "game");
         }
@@ -46,7 +51,9 @@ namespace GammonX.Models.Contracts
             bool requireRanked)
         {
             if (records == null || records.Length != 2 || records.Any(record => record == null))
+            {
                 throw new InvalidOperationException("A completed match requires exactly two player records.");
+            }
 
             var first = records[0];
             var second = records[1];
@@ -62,9 +69,13 @@ namespace GammonX.Models.Contracts
                 "match");
 
             if (first.Variant != second.Variant || first.Type != second.Type || first.Modus != second.Modus || first.BotLevel != second.BotLevel)
+            {
                 throw new InvalidOperationException("Completed match records must have matching match settings.");
+            }
             if (requireRanked && first.Modus != MatchModus.Ranked)
+            {
                 throw new InvalidOperationException("Rating updates require a ranked match.");
+            }
 
             return SelectDecisivePair(first, second, record => record.Result.HasWon(), "match");
         }
@@ -98,10 +109,16 @@ namespace GammonX.Models.Contracts
         {
             var firstResult = resultSelector(first);
             var secondResult = resultSelector(second);
+
             if (firstResult == true && secondResult == false)
+            {
                 return (first, second);
+            }
+            
             if (firstResult == false && secondResult == true)
+            {
                 return (second, first);
+            }
 
             throw new InvalidOperationException($"Completed {itemName} records require one winner and one loser.");
         }
