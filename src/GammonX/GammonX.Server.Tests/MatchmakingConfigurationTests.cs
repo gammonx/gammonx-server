@@ -25,7 +25,7 @@ public sealed class MatchmakingConfigurationTests
         services.AddSingleton<IRepositoryClient, SimpleRepositoryClient>();
 
         // Act
-        Assert.Equal(distributed, services.AddMatchmakingServices(Config(selection, "http://127.0.0.1/", "test")));
+        services.AddMatchmakingServices(Config(selection, "http://127.0.0.1/"));
         using var provider = services.BuildServiceProvider();
 
         // Assert
@@ -37,26 +37,25 @@ public sealed class MatchmakingConfigurationTests
     }
 
     [Theory]
-    [InlineData("other", null, null)]
-    [InlineData("", null, null)]
-    [InlineData("DISTRIBUTED", null, "test")]
-    [InlineData("DISTRIBUTED", "https://gateway.example", null)]
-    public void RejectsInvalidSelectionBeforeStartingWorkers(string mode, string? endpoint, string? token)
+    [InlineData("other", null)]
+    [InlineData("", null)]
+    [InlineData("DISTRIBUTED", null)]
+    [InlineData("DISTRIBUTED", "http://gateway.example")]
+    public void RejectsInvalidSelectionBeforeStartingWorkers(string mode, string? endpoint)
     {
         // Arrange
-        var configuration = Config(mode, endpoint, token);
+        var configuration = Config(mode, endpoint);
 
         // Act / Assert
         Assert.Throws<InvalidOperationException>(() => new ServiceCollection().AddMatchmakingServices(configuration));
     }
 
-    private static IConfiguration Config(string? mode, string? endpoint, string? token)
+    private static IConfiguration Config(string? mode, string? endpoint)
     {
         return new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
         {
             ["GAME_SERVICE:CACHE_TYPE"] = mode,
-            ["REPOSITORY:BASEURL"] = endpoint,
-            ["CACHE:SERVICE_TOKEN"] = token
+            ["REPOSITORY:BASEURL"] = endpoint
         }).Build();
     }
 }

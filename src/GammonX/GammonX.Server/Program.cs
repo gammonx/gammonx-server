@@ -68,18 +68,13 @@ builder.Services.AddRepositoryServices(builder.Configuration.GetSection("REPOSIT
 // -------------------------------------------------------------------------------
 // DEPENDENCY INJECTION
 // -------------------------------------------------------------------------------
-builder.Services.AddKeyedSingleton<IMatchmakingService, NormalMatchmakingService>(MatchModus.Normal);
-builder.Services.AddKeyedSingleton<IMatchmakingService, BotMatchmakingService>(MatchModus.Bot);
-builder.Services.AddKeyedSingleton<IMatchmakingService, RankedMatchmakingService>(MatchModus.Ranked);
-builder.Services.AddKeyedSingleton<IMatchmakingService, UnknownMatchmakingService>(MatchModus.Unknown);
-builder.Services.AddSingleton<IMatchmakingService, CompositeMatchmakingService>();
+builder.Services.AddMatchmakingServices(builder.Configuration);
 builder.Services.AddHostedService<RankedMatchmakingWorker>();
 builder.Services.AddHostedService<NormalMatchmakingWorker>();
 builder.Services.AddHostedService<BotMatchmakingWorker>();
-builder.Services.AddSingleton<MatchLobbyCleanupService>();
+builder.Services.AddSingleton<LobbyCleanupService>();
 builder.Services.AddSingleton<IMatchSessionRepository, MatchSessionRepository>();
 builder.Services.AddSingleton<IPlayerConnectionRepository, PlayerConnectionRepository>();
-builder.Services.AddSingleton<MatchParticipation>();
 builder.Services.AddSingleton<IMatchSessionFactory, MatchSessionFactory>();
 builder.Services.AddSingleton<IGameSessionFactory, GameSessionFactory>();
 builder.Services.AddSingleton<IDiceServiceFactory, DiceServiceFactory>();

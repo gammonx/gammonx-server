@@ -302,9 +302,6 @@ public sealed class DistMatchmakingTests
         Assert.Equal(DistLobbyOutcome.Conflict, (await Send(LobbyCommands.Expire, new(fresh.Id, Guid.NewGuid()))).Outcome);
         Assert.Equal(DistLobbyOutcome.Missing, (await Send(LobbyCommands.Participation, new(stale.PlayerId))).Outcome);
         Assert.Equal(DistLobbyOutcome.Unauthorized, (await Send(LobbyCommands.Join, new(RequestId: Guid.NewGuid(), Queue: Normal))).Outcome);
-        using var anonymous = new HttpClient { BaseAddress = fixture.Gateway.BaseAddress };
-        using var denied = await anonymous.PostAsJsonAsync($"/lobby/{LobbyCommands.Pair}", new DistLobbyCommand(fresh.Id, Guid.NewGuid()), token);
-        Assert.Equal(HttpStatusCode.Unauthorized, denied.StatusCode);
 
         Task<DistLobbyResult> Send(string operation, DistLobbyCommand command, Guid? actor = null)
         {

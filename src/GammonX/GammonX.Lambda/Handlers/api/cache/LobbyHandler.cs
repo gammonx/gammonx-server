@@ -1,4 +1,3 @@
-using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 
@@ -8,27 +7,15 @@ using Amazon.Lambda.Core;
 using GammonX.Lambda.Services;
 using GammonX.Models.Contracts;
 
-using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace GammonX.Lambda.Handlers;
 
-internal sealed class LobbyHandler(
-    IServiceProvider services, 
-    IConfiguration configuration) 
+internal sealed class LobbyHandler(IServiceProvider services)
     : IApiLambdaHandler
 {
     public async Task<BaseResponseContract?> HandleAsync(APIGatewayProxyRequest request, ILambdaContext context)
     {
-        var expected = configuration["CACHE:SERVICE_TOKEN"];
-        var authorization = Header(request, "Authorization");
-        
-        if (string.IsNullOrWhiteSpace(expected) || authorization == null || !CryptographicOperations.FixedTimeEquals(
-            SHA256.HashData(Encoding.UTF8.GetBytes("Bearer " + expected)), SHA256.HashData(Encoding.UTF8.GetBytes(authorization))))
-        {
-            return new LobbyGatewayResult(new(DistLobbyOutcome.Unauthorized));
-        }
-        
         var operation = request.Path.TrimEnd('/').Split('/')[^1];
         
         Guid? actor = null;

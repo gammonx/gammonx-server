@@ -81,7 +81,7 @@ create_and_map_sqs_zip_lambda() {
         AWS__AWS_ACCESS_KEY_ID=local,
         AWS__AWS_SECRET_ACCESS_KEY=local,
         AWS__DYNAMODB_TABLENAME=GammonX,
-        AWS__DYNAMODB_LIVESTATE_TABLENAME=GammonX-LiveState
+        AWS__DYNAMODB_CACHE_TABLENAME=GammonX-Cache
       }" \
     --zip-file fileb:///tmp/lambdas/lambda.zip \
     --role arn:aws:iam::000000000000:role/lambda-role
@@ -109,9 +109,10 @@ create_api_gateway_zip_lambda() {
       AWS__AWS_ACCESS_KEY_ID=local,
       AWS__AWS_SECRET_ACCESS_KEY=local,
       AWS__DYNAMODB_TABLENAME=GammonX,
-      AWS__DYNAMODB_LIVESTATE_TABLENAME=GammonX-LiveState
+      AWS__DYNAMODB_CACHE_TABLENAME=GammonX-Cache
     }" \
     --zip-file fileb:///tmp/lambdas/lambda.zip \
+    --query FunctionArn --output text \
     --role arn:aws:iam::000000000000:role/lambda-role
 }
 
@@ -200,7 +201,7 @@ update_env_value() {
     echo "$key=$value" >> "$env_file"
   fi
 
-  echo "Updated $key in .env.local → $value"
+  echo "Updated $key in .env.local"
 }
 
 ### API GATEWAY ###
@@ -224,6 +225,10 @@ lambda_arn=$(awslocal lambda get-function \
 
 attach_lambda_to_method "$api_id" "$type_id" "GET" "$lambda_arn"
 attach_lambda_to_method "$api_id" "$games_id" "GET" "$lambda_arn"
+
+lobby_id=$(create_api_resource "$api_id" "$root_id" "lobby")
+lobby_operation_id=$(create_api_resource "$api_id" "$lobby_id" "{operation}")
+attach_lambda_to_method "$api_id" "$lobby_operation_id" "POST" "$lambda_arn"
 
 awslocal apigateway create-deployment \
   --rest-api-id $api_id \

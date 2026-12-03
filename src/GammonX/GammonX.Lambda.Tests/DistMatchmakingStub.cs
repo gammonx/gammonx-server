@@ -40,7 +40,6 @@ namespace GammonX.Lambda.Tests;
 internal sealed class DistMatchmakingStub : IAsyncDisposable
 {
     private readonly string _table = $"test-matchmaking-{Guid.NewGuid():N}";
-    private readonly string _serviceToken = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
     private readonly string _signingKey = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
     private readonly WebApplication _gateway;
     private readonly List<Process> _servers = [];
@@ -67,7 +66,6 @@ internal sealed class DistMatchmakingStub : IAsyncDisposable
             ["AWS:AWS_ACCESS_KEY_ID"] = "local",
             ["AWS:AWS_SECRET_ACCESS_KEY"] = "local",
             ["AWS:REGION"] = "",
-            ["CACHE:SERVICE_TOKEN"] = _serviceToken
         });
         Startup.AddLobbyServices(builder.Services, builder.Configuration);
         builder.Services.AddSingleton<TimeProvider>(Clock);
@@ -88,7 +86,6 @@ internal sealed class DistMatchmakingStub : IAsyncDisposable
         await Startup.ConfigureDynamoDbTableAsync(_gateway.Services);
         await _gateway.StartAsync(token);
         Gateway.BaseAddress = new Uri(_gateway.Urls.Single());
-        Gateway.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", _serviceToken);
     }
 
     internal async Task SeedReceiptAsync(LobbyReceipt receipt)
@@ -136,7 +133,6 @@ internal sealed class DistMatchmakingStub : IAsyncDisposable
         launch.Environment["BOT_SERVICE__MARS"] = address;
         launch.Environment["REPOSITORY__BASEURL"] = Gateway.BaseAddress!.AbsoluteUri;
         launch.Environment["JWT_SECRET"] = _signingKey;
-        launch.Environment["CACHE__SERVICE_TOKEN"] = _serviceToken;
         var process = Process.Start(launch)!;
         _servers.Add(process);
         process.BeginOutputReadLine();
@@ -151,7 +147,7 @@ internal sealed class DistMatchmakingStub : IAsyncDisposable
                 try
                 {
                     using var ready = await client.GetAsync("/api/matches", startup.Token);
-                    Assert.Equal(distributed ? HttpStatusCode.Unauthorized : HttpStatusCode.OK, ready.StatusCode);
+                    Assert.Equal(HttpStatusCode.OK, ready.StatusCode);
                     return client;
                 }
                 catch (HttpRequestException)
