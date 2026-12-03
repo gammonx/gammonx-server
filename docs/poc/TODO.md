@@ -3,21 +3,8 @@
 
 ## Active
 - make game service stateless
-    - or sticky sessions for clients?
-    - web socket/SignalR back plan > synchronizes hub contexts between ecs instances via pub/sub
-    - redis (AWS ElasticCache) as match/game state storage
-    - AWS API Gateway WebSockets?
-    - Match/Session affinity, players stick to an ecs instance
-        - create match and assign instance
-        - client connects with routing hint
-        - load balancer routes based on hint
-        - direct task routing ECS Service Discovery (AWS Cloud Map)
-    - dynamodb as cache persistence?
-
-### remaining
-- update docs
-- update local aws stack
-- update local image
+    - dynamodb as cache persistence
+    - AWS ElasticCache as web socket backplate
 
 ## TODO
 - invite friend by link

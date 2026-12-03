@@ -58,13 +58,13 @@ public class DynamoDbStartUpTests
     [InlineData(true, false)]
     [InlineData(false, true)]
     [InlineData(true, true)]
-    public async Task InitializationIsIndependentAndRepeatable(bool history, bool cache)
+    public async Task InitializationIsIndependentAndRepeatable(bool storage, bool cache)
     {
         // Arrange
         var suffix = Guid.NewGuid().ToString("N");
-        var historicalName = $"test-history-{suffix}";
+        var storageName = $"test-storage-{suffix}";
         var cacheName = $"test-cache-{suffix}";
-        using var provider = Configure(history ? historicalName : "", cache ? cacheName : "");
+        using var provider = Configure(storage ? storageName : "", cache ? cacheName : "");
         using var scope = provider.CreateScope();
         var services = scope.ServiceProvider;
         var client = services.GetService<IAmazonDynamoDB>();
@@ -76,12 +76,12 @@ public class DynamoDbStartUpTests
             await Startup.ConfigureDynamoDbTableAsync(services);
 
             // Assert
-            Assert.Equal(history || cache, client != null);
+            Assert.Equal(storage || cache, client != null);
             var repository = services.GetService<IDynamoDbRepository>();
-            Assert.Equal(history || cache, repository != null);
+            Assert.Equal(storage || cache, repository != null);
             var player = new PlayerItem { Id = Guid.NewGuid(), UserName = "test", CreatedAt = DateTime.UtcNow };
             var reservation = new PlayerParticipationItem(player.Id, Guid.NewGuid(), null);
-            if (history)
+            if (storage)
             {
                 await repository!.SaveAsync(player);
                 Assert.Equal(player.Id, (await repository.ReadAsync<PlayerItem>(player.Id, player.SK, token))!.Id);
@@ -93,18 +93,18 @@ public class DynamoDbStartUpTests
                 Assert.Equal(reservation, await repository.ReadAsync<PlayerParticipationItem>(player.Id, reservation.SK, token));
             }
 
-            if (history && cache)
+            if (storage && cache)
             {
-                Assert.False((await client!.GetItemAsync(historicalName, Key(reservation), true, token)).IsItemSet);
+                Assert.False((await client!.GetItemAsync(storageName, Key(reservation), true, token)).IsItemSet);
                 var key = new Dictionary<string, AttributeValue> { ["PK"] = new(player.PK), ["SK"] = new(player.SK) };
                 Assert.False((await client.GetItemAsync(cacheName, key, true, token)).IsItemSet);
             }
         }
         finally
         {
-            if (history)
+            if (storage)
             {
-                await DeleteTestTableAsync(client!, historicalName);
+                await DeleteTestTableAsync(client!, storageName);
             }
             if (cache)
             {
@@ -176,11 +176,11 @@ public class DynamoDbStartUpTests
         }
     }
 
-    private static ServiceProvider Configure(string history, string cache)
+    private static ServiceProvider Configure(string storage, string cache)
     {
         var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
         {
-            ["DYNAMODB_TABLENAME"] = history,
+            ["DYNAMODB_TABLENAME"] = storage,
             ["DYNAMODB_CACHE_TABLENAME"] = cache,
             ["DYNAMODB_SERVICEURL"] = "http://127.0.0.1:8000",
             ["AWS_ACCESS_KEY_ID"] = "local",

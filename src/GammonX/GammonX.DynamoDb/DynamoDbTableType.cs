@@ -8,7 +8,7 @@ public enum DynamoDbTableType
     /// <summary>
     /// Completed games, player profiles, statistics and ratings.
     /// </summary>
-    Historical,
+    Storage,
 
     /// <summary>
     /// Matchmaking, active sessions and scheduled turn obligations.

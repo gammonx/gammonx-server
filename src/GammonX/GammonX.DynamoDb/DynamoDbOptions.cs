@@ -31,7 +31,7 @@
 			ValidateTableNames();
 			return new Dictionary<DynamoDbTableType, string>
 			{
-				[DynamoDbTableType.Historical] = DYNAMODB_TABLENAME,
+				[DynamoDbTableType.Storage] = DYNAMODB_TABLENAME,
 				[DynamoDbTableType.DistCache] = DYNAMODB_CACHE_TABLENAME
 			};
 		}
@@ -40,7 +40,7 @@
 		{
 			if (!string.IsNullOrEmpty(DYNAMODB_TABLENAME) && DYNAMODB_TABLENAME == DYNAMODB_CACHE_TABLENAME)
 			{
-				throw new ArgumentException("The historical and live-state tables must have different names.");
+				throw new ArgumentException("The storage and cache tables must have different names.");
 			}
 			if (DYNAMODB_TABLENAME?.Trim() != DYNAMODB_TABLENAME || DYNAMODB_CACHE_TABLENAME?.Trim() != DYNAMODB_CACHE_TABLENAME)
 			{

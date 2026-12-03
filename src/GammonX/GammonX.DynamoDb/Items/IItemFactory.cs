@@ -11,7 +11,7 @@ namespace GammonX.DynamoDb.Items
 		/// <summary>
 		/// Gets the logical table where this type is persisted.
 		/// </summary>
-		DynamoDbTableType TableType => DynamoDbTableType.Historical;
+		DynamoDbTableType TableType => DynamoDbTableType.Storage;
 
 		/// <summary>
 		/// Gets the format of the primary key (hash key).

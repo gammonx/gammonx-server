@@ -67,7 +67,7 @@ internal sealed class DistMatchmakingStub : IAsyncDisposable
             ["AWS:AWS_ACCESS_KEY_ID"] = "local",
             ["AWS:AWS_SECRET_ACCESS_KEY"] = "local",
             ["AWS:REGION"] = "",
-            ["LIVE_STATE:SERVICE_TOKEN"] = _serviceToken
+            ["CACHE:SERVICE_TOKEN"] = _serviceToken
         });
         Startup.AddLobbyServices(builder.Services, builder.Configuration);
         builder.Services.AddSingleton<TimeProvider>(Clock);
@@ -75,7 +75,7 @@ internal sealed class DistMatchmakingStub : IAsyncDisposable
         _context = new TestLambdaContext { Logger = Mock.Of<ILambdaLogger>(), RemainingTime = TimeSpan.FromMinutes(1) };
         _gateway = builder.Build();
         _gateway.MapPost("/lobby/{operation}", DispatchAsync);
-        _gateway.MapGet("/history/players/{id:guid}/rating/{variant}/{type}", (Guid id) =>
+        _gateway.MapGet("/players/{id:guid}/rating/{variant}/{type}", (Guid id) =>
         {
             RatingReads.AddOrUpdate(id, 1, (_, count) => count + 1);
             var recorded = Ratings.TryGetValue(id, out var rating);
@@ -126,7 +126,7 @@ internal sealed class DistMatchmakingStub : IAsyncDisposable
         launch.ArgumentList.Add(typeof(MatchesController).Assembly.Location);
         // Isolate these children from developer credentials and from other integration test settings.
         foreach (var key in launch.Environment.Keys.Where(key => new[] { "AWS", "REPOSITORY", "WORK_QUEUE", "COGNITO",
-            "JWT_", "GAME_SERVICE", "BOT_SERVICE", "ASPNETCORE", "LIVE_STATE" }.Any(prefix => key.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))).ToArray())
+            "JWT_", "GAME_SERVICE", "BOT_SERVICE", "ASPNETCORE", "CACHE" }.Any(prefix => key.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))).ToArray())
         {
             launch.Environment.Remove(key);
         }
@@ -134,10 +134,9 @@ internal sealed class DistMatchmakingStub : IAsyncDisposable
         launch.Environment["DOTNET_RUNNING_IN_CONTAINER"] = "true";
         launch.Environment["GAME_SERVICE__CACHE_TYPE"] = distributed ? "DISTRIBUTED" : "LOCAL";
         launch.Environment["BOT_SERVICE__MARS"] = address;
-        launch.Environment["REPOSITORY__BASEURL"] = new Uri(Gateway.BaseAddress!, "/history/").AbsoluteUri;
+        launch.Environment["REPOSITORY__BASEURL"] = Gateway.BaseAddress!.AbsoluteUri;
         launch.Environment["JWT_SECRET"] = _signingKey;
-        launch.Environment["LIVE_STATE__BASEURL"] = Gateway.BaseAddress!.AbsoluteUri;
-        launch.Environment["LIVE_STATE__SERVICE_TOKEN"] = _serviceToken;
+        launch.Environment["CACHE__SERVICE_TOKEN"] = _serviceToken;
         var process = Process.Start(launch)!;
         _servers.Add(process);
         process.BeginOutputReadLine();

@@ -20,7 +20,7 @@ internal sealed class LobbyHandler(
 {
     public async Task<BaseResponseContract?> HandleAsync(APIGatewayProxyRequest request, ILambdaContext context)
     {
-        var expected = configuration["LIVE_STATE:SERVICE_TOKEN"];
+        var expected = configuration["CACHE:SERVICE_TOKEN"];
         var authorization = Header(request, "Authorization");
         
         if (string.IsNullOrWhiteSpace(expected) || authorization == null || !CryptographicOperations.FixedTimeEquals(

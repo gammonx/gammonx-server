@@ -55,8 +55,8 @@ public sealed class MatchmakingConfigurationTests
         return new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
         {
             ["GAME_SERVICE:CACHE_TYPE"] = mode,
-            ["LIVE_STATE:BASEURL"] = endpoint,
-            ["LIVE_STATE:SERVICE_TOKEN"] = token
+            ["REPOSITORY:BASEURL"] = endpoint,
+            ["CACHE:SERVICE_TOKEN"] = token
         }).Build();
     }
 }

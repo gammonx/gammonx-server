@@ -2,7 +2,7 @@
 {
 	internal static class ItemTypes
 	{
-		#region Historical Items
+		#region Storage Items
 
 		public const string PlayerItemType = "Player";
 
@@ -20,9 +20,9 @@
 
 		public const string GameHistoryItemType = "GameHistory";
 
-		#endregion Historical Items
+		#endregion Storage Items
 
-		#region Live State Items
+		#region Cache Items
 
 		public const string MatchLobbyItemType = "MatchLobby";
 
@@ -36,6 +36,6 @@
 
 		public const string TurnRegistrationItemType = "TurnRegistration";
 
-		#endregion Live State Items
+		#endregion Cache Items
 	}
 }

@@ -1,15 +1,15 @@
-﻿# Stateless game server implementation plan
+# Stateless game server implementation plan
 
 Matchmaking records, live match sessions and turn deadlines must survive a process restart once the durable provider is enabled. Implement each step behind the existing server entry points. The completion checks use in-memory repositories, DynamoDB Local and independent server processes. They can run before the AWS deployment decision.
 
 ### Provider selection and ownership
 
-| `GAME_SERVICE__CACHE_TYPE` | Game server dependency injection | Live-state storage |
+| `GAME_SERVICE__CACHE_TYPE` | Game server dependency injection | Cache provider |
 | --- | --- | --- |
 | `LOCAL` (default when unset) | Existing in-memory matchmaking, session and deadline implementations | Process memory |
 | `DISTRIBUTED` | Provider implementations backed by a dedicated lobby HTTP client | API Gateway routes handled by `GammonX.Lambda`, which accesses the live DynamoDB table |
 
-Keep `IRepositoryClient` and `ApiGatewayClient` dedicated to historical data, including the ratings used by ranked matchmaking. Use `ILobbyClient` and its HTTP implementation in the game server's `Services/distributed` directory. The game server calls domain operations through this client for **every** live-state access, including background work and recovery. Lambda owns table configuration, provisioning, item mapping, index queries and conditional transactions. The game server needs the gateway endpoint and service authorization; only Lambda needs access to the live table. This storage API is independent of the deployment decision for client connections and event delivery.
+Keep `IRepositoryClient` and `ApiGatewayClient` dedicated to historical data, including the ratings used by ranked matchmaking. Use `ILobbyClient` and its HTTP implementation in the game server's `Services/distributed` directory. The game server calls domain operations through this client for **every** cache access, including background work and recovery. Lambda owns table configuration, provisioning, item mapping, index queries and conditional transactions. The game server needs the gateway endpoint and service authorization; only Lambda needs access to the cache table. This storage API is independent of the deployment decision for client connections and event delivery.
 
 Select providers independently of authentication. The existing `TEST_ENVIRONMENT` switch is used by integration tests; the server selects Cognito using its Cognito configuration. Exercise distributed mode locally through the Lambda API boundary and DynamoDB Local. Keep live games on `LOCAL` until the complete distributed provider passes the step 8 cutover checks.
 
@@ -19,11 +19,11 @@ Select providers independently of authentication. The existing `TEST_ENVIRONMENT
 - [x] Supply memory implementations with one shared player participation reservation across normal, ranked and bot modes. Preserve immediate bot join, status polling by either queue ID, cancellation and participant-only match lookup. A retry of the same join returns the original outcome.
 - **Completion check.** Start the server with its existing configuration. Exercise join, poll, cancel, play and reconnect using the current payloads. Extend `MatchesControllerTests`, `MatchmakingServiceTests`, `RankedBotMatchmakingTests` and `MatchSessionRepositoryTests` to cover the new contracts.
 
-### 2. Create the independent live-state table
+### 2. Create the independent cache table
 
 - [x] Configure the additional table with `AWS__DYNAMODB_CACHE_TABLENAME`. Either table can be provisioned independently. Configuring both requires distinct names. Ratings use `AWS__DYNAMODB_TABLENAME`. The game server uses its memory providers until the three durable repositories are ready for cutover.
 - [x] Define keys for tickets, player reservations, lobbies, session revisions and per-player turn registrations. The sparse `GSI1` groups pending tickets by normalized queue, expiring lobbies by start deadline and turn registrations by next due time. Each query returns a page and a continuation key. Strong primary-key reads and conditional transactions verify candidates.
-- **Completion check.** Exercise neither table, either table alone and both together. Run initialization twice and concurrently. Verify records land in the intended table and the live-state schema supports each lookup.
+- **Completion check.** Exercise neither table, either table alone and both together. Run initialization twice and concurrently. Verify records land in the intended table and the cache schema supports each lookup.
 - **Provisioning.** Normal Lambda startup checks each configured table, creates missing tables, validates their schemas and waits for their indexes before accepting invocations. A shared repository routes reads and writes using the item factory and the configured table names.
 
 ### 3. Persist queue, participation and lobby transitions
@@ -32,7 +32,7 @@ All four increments are implemented. The [handover](#agent-handover) records the
 
 1. **Define the API contract.** Specify join/resume, participant-bound status and cancellation, candidate and expired-lobby paging, conditional pairing, lobby lookup and retirement, and fenced participation release. Define DTOs, opaque continuation tokens and outcomes for missing, expired, already matched and conflicting requests. Specify which operations require the game service identity and which also require a verified player identity. Workers must be able to authenticate without a player session.
 2. **Implement the Lambda operations.** Register the routes and handlers through `LambdaFunctionFactory` and expose them through API Gateway. Implement the transitions below with the shared DynamoDB repository. Each transition that updates multiple items must complete in one Lambda-side transaction. Exercise route dispatch, authorization, conditions and replay against DynamoDB Local.
-3. **Implement the server client and provider.** Map the HTTP outcomes to the existing matchmaking contracts. Follow continuation tokens, propagate cancellation and distinguish a lost response from a rejected condition. Reconcile ambiguous writes using the original request identity before retrying. Keep player and bot rating lookups on the historical client. Verify the HTTP client against the Lambda request and response contracts.
+3. **Implement the server client and provider.** Map the HTTP outcomes to the existing matchmaking contracts. Follow continuation tokens, propagate cancellation and distinguish a lost response from a rejected condition. Reconcile ambiguous writes using the original request identity before retrying. Keep player and bot rating lookups on the storage client. Verify the HTTP client against the Lambda request and response contracts.
 4. **Wire the cache selector.** Bind `GAME_SERVICE__CACHE_TYPE` at startup. Select the same matchmaking provider for controllers, keyed mode services, hub lookups, cleanup and workers. Reject unsupported values and fail startup for missing distributed endpoint configuration. Test unset, explicit `LOCAL`, `DISTRIBUTED` and invalid values. Step 3 exercises distributed matchmaking in isolation; steps 5 and 6 extend the same selector to sessions and deadlines.
 
 The transitions must meet both requirements below.
@@ -80,7 +80,7 @@ The transitions must meet both requirements below.
 
 #### Step 3 API and configuration
 
-The game server selects matchmaking with `GAME_SERVICE__CACHE_TYPE`. For `DISTRIBUTED`, set `LIVE_STATE__BASEURL` on the server and the same private `LIVE_STATE__SERVICE_TOKEN` on the server and API Lambda. HTTPS is required outside loopback. The local stack bootstrap generates a token and configures the gateway and server. Lambda uses `AWS__DYNAMODB_CACHE_TABLENAME`. Ranked player and bot ratings continue through the historical repository client.
+The game server selects matchmaking with `GAME_SERVICE__CACHE_TYPE`. For `DISTRIBUTED`, set `REPOSITORY__BASEURL` on the server and the same private `CACHE__SERVICE_TOKEN` on the server and API Lambda. HTTPS is required outside loopback. The local stack bootstrap generates a token and configures the gateway and server. Lambda uses `AWS__DYNAMODB_CACHE_TABLENAME`. Ranked player and bot ratings continue through the storage repository client.
 
 All routes below use HTTP POST and require the game service bearer credential. For player operations, the game server verifies the authenticated player's claim against the public request and supplies `X-GammonX-Player` to Lambda. Distributed player requests use Cognito or a configured JWT signing key. Workers send only the service credential.
 
@@ -108,29 +108,29 @@ The step 3 completion run passed 185 server tests, 41 Lambda tests and 36 Dynamo
 ```powershell
 dotnet test src/GammonX/GammonX.Lambda.Tests/GammonX.Lambda.Tests.csproj --filter "FullyQualifiedName~DistMatchmakingTests|FullyQualifiedName~DynamoDbStartUpTests"
 dotnet test src/GammonX/GammonX.Server.Tests/GammonX.Server.Tests.csproj --filter "FullyQualifiedName~MatchmakingConfigurationTests|FullyQualifiedName~LobbyClientTests|FullyQualifiedName~MatchesControllerTests|FullyQualifiedName~MatchmakingServiceTests|FullyQualifiedName~RankedBotMatchmakingTests|FullyQualifiedName~LobbyCleanupTests"
-dotnet test src/GammonX/GammonX.DynamoDb.Tests/GammonX.DynamoDb.Tests.csproj --filter "FullyQualifiedName~LiveStateItemTests|FullyQualifiedName~DynamoDbRepositoryTests"
+dotnet test src/GammonX/GammonX.DynamoDb.Tests/GammonX.DynamoDb.Tests.csproj --filter "FullyQualifiedName~DistCacheItemTests|FullyQualifiedName~DynamoDbRepositoryTests"
 git diff --check
 ```
 
 <details>
 <summary>Starting notes from the step 2 handover</summary>
 
-**Resume at step 3, increment 1.** Steps 1 and 2 provide the local behavior and DynamoDB schema. The earlier attempt to connect the game server directly to DynamoDB was reverted. The cache selector, lobby HTTP client and live-state Lambda routes are planned work. The decision about real-time deployment (ALB only, API Gateway with a SignalR replacement, or ALB with Redis/ElastiCache) remains open. Using API Gateway for the storage API does not select a real-time deployment.
+**Resume at step 3, increment 1.** Steps 1 and 2 provide the local behavior and DynamoDB schema. The earlier attempt to connect the game server directly to DynamoDB was reverted. The cache selector, lobby HTTP client and cache Lambda routes are planned work. The decision about real-time deployment (ALB only, API Gateway with a SignalR replacement, or ALB with Redis/ElastiCache) remains open. Using API Gateway for the storage API does not select a real-time deployment.
 
 #### Where to make the next changes
 
 | Area | Existing entry points and handover notes |
 | --- | --- |
 | Game server DI | [Program.cs](../../src/GammonX/GammonX.Server/Program.cs) registers keyed matchmaking services per mode, an unkeyed composite, workers and a lobby-count metric. Controllers resolve keyed services; the hub and lifecycle services resolve the composite. Verify both paths select the same state. Keep metric collection from issuing synchronous HTTP requests. |
-| Historical HTTP client | [RepositoryServiceExtensions.cs](../../src/GammonX/GammonX.Server/Extensions/RepositoryServiceExtensions.cs) uses `REPOSITORY__BASEURL` and selects `SimpleRepositoryClient` when it is absent. Keep that behavior for historical data. Decide explicitly how the live client obtains its endpoint and service credentials. A distributed startup configuration error must surface before workers accept work. |
+| Storage HTTP client | [RepositoryServiceExtensions.cs](../../src/GammonX/GammonX.Server/Extensions/RepositoryServiceExtensions.cs) uses `REPOSITORY__BASEURL` and selects `SimpleRepositoryClient` when it is absent. Keep that behavior for historical data. The lobby client uses the same gateway URL and authenticates with the cache service token. A distributed startup configuration error must surface before workers accept work. |
 | Lambda API | [LambdaFunctionFactory.cs](../../src/GammonX/GammonX.Lambda/Services/LambdaFunctionFactory.cs) dispatches by HTTP method and path. Register handlers as keyed services in [Startup.cs](../../src/GammonX/GammonX.Lambda/Startup.cs). [Program.cs](../../src/GammonX/GammonX.Lambda/Program.cs) currently returns HTTP 200 for every non-null handler result, 404 for an unknown route and 500 for exceptions. Decide how clients distinguish domain conflicts and missing records, and test the serialized gateway response as well as the handler. Preserve existing historical responses. |
-| Lambda storage | The [six live-state records and their factories](../../src/GammonX/GammonX.DynamoDb/Items/livestate) own the key formats. Use `ReadAsync<T>` for a strongly consistent exact-key read and `QueryIndexPageAsync<T>` for discovery. Pass the formatted partition from `QueueTicketItem.QueuePartition` and advance through `LastEvaluatedKey`. The GUID-only `GetItemsByGSIPKAsync<QueueTicketItem>` supplies one argument to a three-part key format and throws. Raw conditional transaction actions must carry the configured live table name inside Lambda. [Repository implementation](../../src/GammonX/GammonX.DynamoDb/Repository/DynamoDbRepository.cs) |
+| Lambda storage | The [six cache records and their factories](../../src/GammonX/GammonX.DynamoDb/Items/cache) own the key formats. Use `ReadAsync<T>` for a strongly consistent exact-key read and `QueryIndexPageAsync<T>` for discovery. Pass the formatted partition from `QueueTicketItem.QueuePartition` and advance through `LastEvaluatedKey`. The GUID-only `GetItemsByGSIPKAsync<QueueTicketItem>` supplies one argument to a three-part key format and throws. Raw conditional transaction actions must carry the configured cache table name inside Lambda. [Repository implementation](../../src/GammonX/GammonX.DynamoDb/Repository/DynamoDbRepository.cs) |
 
 #### Behavior to preserve at the API boundary
 
 - **Ownership and retry identity.** One player can hold one pending ticket or active match across all modes. A retry for the same normalized queue returns the original outcome. A different queue conflicts. Both participants can locate the same lobby via their respective tickets; knowing another player's ticket does not authorize polling or cancellation. Starting play retires the lobby while retaining the player reservations. Fence later release by the original ticket or match ID. [Local participation rules](../../src/GammonX/GammonX.Server/Services/local/LocalMatchParticipation.cs) · [Public controller](../../src/GammonX/GammonX.Server/Controllers/MatchesController.cs)
-- **Matching order and ratings.** Normal and ranked player queues ignore requested bot difficulty. Normal matches in FIFO order. Ranked prefers an eligible player using the smaller of the two players' rating windows: 50 points before 5 seconds, 100 before 15, 200 before 30 and 400 thereafter. The default player rating is 1200. If no player qualifies, choose the closest finite, recorded bot rating with stable level ordering. With no recorded bot ratings, the fallback thresholds are 1000, 1200 and 1500 for Easy, Medium, Hard and Expert. Direct bot joins return a match immediately and bots can play concurrent matches. [Ranked matcher](../../src/GammonX/GammonX.Server/Services/matchmaking/LocalRankedMatchmakingService.cs) · [Bot matcher](../../src/GammonX/GammonX.Server/Services/matchmaking/LocalBotMatchmakingService.cs)
-- **Discovery and expiry.** Pending tickets are indexed by enqueue time, while inactivity is measured from the last successful renewal. A fresh ticket near the front of a page does not establish that later tickets are fresh. Define how workers discover normalized queue partitions after restart and exhaust their pages. Recheck liveness in the write condition, including when racing renewal with expiry. When rebuilding a lobby, retain its original five-minute deadline; the existing in-memory constructor timestamps a new instance at construction. [MatchLobby](../../src/GammonX/GammonX.Server/Models/MatchLobby.cs) · [Cleanup service](../../src/GammonX/GammonX.Server/Services/matchmaking/LobbyCleanupService.cs)
+- **Matching order and ratings.** Normal and ranked player queues ignore requested bot difficulty. Normal matches in FIFO order. Ranked prefers an eligible player using the smaller of the two players' rating windows: 50 points before 5 seconds, 100 before 15, 200 before 30 and 400 thereafter. The default player rating is 1200. If no player qualifies, choose the closest finite, recorded bot rating with stable level ordering. With no recorded bot ratings, the fallback thresholds are 1000, 1200 and 1500 for Easy, Medium, Hard and Expert. Direct bot joins return a match immediately and bots can play concurrent matches. [Ranked matcher](../../src/GammonX/GammonX.Server/Services/local/LocalRankedMatchmakingService.cs) · [Bot matcher](../../src/GammonX/GammonX.Server/Services/local/LocalBotMatchmakingService.cs)
+- **Discovery and expiry.** Pending tickets are indexed by enqueue time, while inactivity is measured from the last successful renewal. A fresh ticket near the front of a page does not establish that later tickets are fresh. Define how workers discover normalized queue partitions after restart and exhaust their pages. Recheck liveness in the write condition, including when racing renewal with expiry. When rebuilding a lobby, retain its original five-minute deadline; the existing in-memory constructor timestamps a new instance at construction. [MatchLobby](../../src/GammonX/GammonX.Server/Models/MatchLobby.cs) · [Cleanup service](../../src/GammonX/GammonX.Server/Services/local/LobbyCleanupService.cs)
 
 #### Decisions to settle in the first contract tests
 
@@ -143,12 +143,12 @@ git diff --check
 Use the .NET 10 SDK and run from the repository root. The previous step 2 run passed 36 focused DynamoDB tests and 35 focused Lambda tests. Those results predate step 3. The startup fixture creates and removes uniquely named tables in DynamoDB Local at `http://127.0.0.1:8000`. It covers all four table configurations, repeated and concurrent startup, schema rejection, routing, pagination and conditional rollback.
 
 ```powershell
-dotnet test src/GammonX/GammonX.DynamoDb.Tests/GammonX.DynamoDb.Tests.csproj --filter "FullyQualifiedName~LiveStateItemTests|FullyQualifiedName~DynamoDbRepositoryTests|FullyQualifiedName~PlayerRatingCalculationTests"
+dotnet test src/GammonX/GammonX.DynamoDb.Tests/GammonX.DynamoDb.Tests.csproj --filter "FullyQualifiedName~DistCacheItemTests|FullyQualifiedName~DynamoDbRepositoryTests|FullyQualifiedName~PlayerRatingCalculationTests"
 dotnet test src/GammonX/GammonX.Lambda.Tests/GammonX.Lambda.Tests.csproj --filter "FullyQualifiedName~DynamoDbStartUpTests|FullyQualifiedName~PlayerStatsUpdatedLambdaHandlerTests|FullyQualifiedName~PlayerRatingUpdatedHandlerTests|FullyQualifiedName~GetPlayerRatingChangeTests|FullyQualifiedName~RecordedPlayerRatingTests"
 dotnet test src/GammonX/GammonX.Server.Tests/GammonX.Server.Tests.csproj --filter "FullyQualifiedName~MatchesControllerTests|FullyQualifiedName~MatchmakingServiceTests|FullyQualifiedName~RankedBotMatchmakingTests|FullyQualifiedName~LobbyCleanupTests"
 git diff --check
 ```
 
-Add the new route, client and distributed race tests to the relevant filters as each increment lands. The existing DynamoDB Local startup fixture calls the storage repository directly. The step 3 completion check must additionally exercise the game server HTTP client, Lambda dispatch and the live table together, including a committed write whose response is lost.
+Add the new route, client and distributed race tests to the relevant filters as each increment lands. The existing DynamoDB Local startup fixture calls the storage repository directly. The step 3 completion check must additionally exercise the game server HTTP client, Lambda dispatch and the cache table together, including a committed write whose response is lost.
 
 </details>
