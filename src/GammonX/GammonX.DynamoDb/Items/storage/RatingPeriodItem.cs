@@ -18,13 +18,13 @@ namespace GammonX.DynamoDb.Items
         /// <summary>
         /// Gets a primary key like 'PLAYER#{PlayerId}'.
 		/// </summary>
-		[DynamoDBHashKey("PK")]
+		[DynamoDBHashKey(KeyAttributes.PK)]
         public string PK => ConstructPK();
 
         /// <summary>
         /// Gets a sort key like 'MATCH#{Variant}#{Type}#{Modus}#{MatchId}'.
         /// </summary>
-        [DynamoDBRangeKey("SK")]
+        [DynamoDBRangeKey(KeyAttributes.SK)]
         public string SK => ConstructSK();
 
         public string ItemType { get; } = ItemTypes.RatingPeriodItemType;

@@ -7,12 +7,10 @@ namespace GammonX.DynamoDb.Items;
 /// </summary>
 /// <param name="MatchId">Identifier of the associated match.</param>
 /// <param name="Revision">Sequence number of this snapshot.</param>
-/// <param name="SchemaVersion">Version of the snapshot serialization format.</param>
-/// <param name="Snapshot">Serialized match session state.</param>
+/// <param name="Snapshot">Base64-encoded match session state.</param>
 public sealed record MatchSessionRevisionItem(
     Guid MatchId,
     long Revision,
-    int SchemaVersion,
     string Snapshot) : DistCacheItem
 {
     private static readonly IItemFactory<MatchSessionRevisionItem> Factory = ItemFactoryCreator.Create<MatchSessionRevisionItem>();
@@ -28,12 +26,7 @@ public sealed record MatchSessionRevisionItem(
     public long Revision { get; init; } = Revision;
 
     /// <summary>
-    /// Version of the snapshot serialization format.
-    /// </summary>
-    public int SchemaVersion { get; init; } = SchemaVersion;
-
-    /// <summary>
-    /// Serialized match session state.
+    /// Gets the base64-encoded match session state.
     /// </summary>
     public string Snapshot { get; init; } = Snapshot;
 

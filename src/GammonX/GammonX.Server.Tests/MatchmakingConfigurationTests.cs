@@ -1,3 +1,5 @@
+using GammonX.Engine.Services;
+using GammonX.Models.Contracts;
 using GammonX.Models.Enums;
 
 using GammonX.Server.Extensions;
@@ -20,8 +22,10 @@ public sealed class MatchmakingConfigurationTests
         // Arrange
         var services = new ServiceCollection();
         services.AddLogging();
+        services.AddSingleton<GameSessionFactory>();
+        services.AddSingleton<IDiceServiceFactory, DiceServiceFactory>();
         services.AddSingleton(TimeProvider.System);
-        services.AddSingleton<IPlayerConnectionRepository, PlayerConnectionRepository>();
+        services.AddSingleton<IPlayerConnectionRepository, LocalPlayerConnectionRepository>();
         services.AddSingleton<IRepositoryClient, SimpleRepositoryClient>();
 
         // Act
@@ -34,6 +38,12 @@ public sealed class MatchmakingConfigurationTests
             Assert.Equal(distributed, provider.GetRequiredKeyedService<IMatchmakingService>(mode) is DistMatchmakingService);
         }
         Assert.Equal(distributed, provider.GetRequiredService<IMatchmakingService>() is DistMatchmakingService);
+        if (distributed)
+        {
+            Assert.IsType<LobbyClient>(provider.GetRequiredKeyedService<IDistCacheClient>(typeof(LobbyCommands)));
+            Assert.IsType<MatchSessionClient>(provider.GetRequiredKeyedService<IDistCacheClient>(typeof(SessionCommands)));
+            Assert.IsType<DistMatchSessionRepository>(provider.GetRequiredKeyedService<IMatchSessionRepository>("DISTRIBUTED"));
+        }
     }
 
     [Theory]

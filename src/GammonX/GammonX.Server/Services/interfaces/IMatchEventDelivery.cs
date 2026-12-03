@@ -1,3 +1,5 @@
+using GammonX.Models.Contracts;
+
 using GammonX.Server.Contracts;
 
 namespace GammonX.Server.Services

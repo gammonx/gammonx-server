@@ -9,13 +9,16 @@ namespace GammonX.DynamoDb.Items;
 /// <summary>
 /// Maps TurnRegistration records to and from DynamoDB attributes.
 /// </summary>
-public sealed class TurnRegistrationItemFactory() : DistCacheItemFactory<TurnRegistrationItem>("MATCH#{0:N}", "TURN#{0:N}", "TURN#")
+public sealed class TurnRegistrationItemFactory() : DistCacheItemFactory<TurnRegistrationItem>(
+    CacheKeyFactory.MatchPartitionFormat,
+    CacheKeyFactory.TurnSortFormat,
+    CacheKeyFactory.TurnPrefix)
 {
     /// <inheritdoc />
-    public override string GSI1PKFormat => "TURN_DUE";
+    public override string GSI1PKFormat => CacheKeyFactory.TurnDuePartition;
 
     /// <inheritdoc />
-    public override string GSI1SKFormat => "{0:D19}#{1:N}#{2:N}";
+    public override string GSI1SKFormat => CacheKeyFactory.TurnIndexSortFormat;
 
     /// <inheritdoc />
     public override string GSI1SKPrefix => string.Empty;

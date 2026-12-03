@@ -5,7 +5,7 @@ namespace GammonX.Server.Tests
     [System.Diagnostics.CodeAnalysis.SuppressMessage("Usage", "xUnit1031:Do not use blocking task operations in test method", Justification = "test cases")]
     public class CancellationTokenServiceTests
     {
-        private readonly CancellationTokenServiceImpl _service = new CancellationTokenServiceImpl();
+        private readonly LocalCancelTokenService _service = new LocalCancelTokenService();
 
         private static CancellationTokenKey CreateKey(Guid playerId, Guid matchId, CancellationTokenCategory category)
         {

@@ -4,16 +4,18 @@ using System.Text.Json;
 using Amazon.Lambda.APIGatewayEvents;
 using Amazon.Lambda.Core;
 
-using GammonX.Lambda.Services;
+using GammonX.DynamoDb.Repository;
+
 using GammonX.Models.Contracts;
 
 using Microsoft.Extensions.DependencyInjection;
 
 namespace GammonX.Lambda.Handlers;
 
-internal sealed class LobbyHandler(IServiceProvider services)
-    : IApiLambdaHandler
+/// <inheritdoc />
+internal sealed class LobbyHandler([FromKeyedServices(typeof(LobbyCommands))] ICacheRepository repository) : IApiLambdaHandler
 {
+    /// <inheritdoc />
     public async Task<BaseResponseContract?> HandleAsync(APIGatewayProxyRequest request, ILambdaContext context)
     {
         var operation = request.Path.TrimEnd('/').Split('/')[^1];
@@ -27,7 +29,7 @@ internal sealed class LobbyHandler(IServiceProvider services)
         {
             if (!Guid.TryParse(Header(request, "X-GammonX-Player"), out var player) || player == Guid.Empty)
             {
-                return new LobbyGatewayResult(new(DistLobbyOutcome.Unauthorized));
+                return new CacheGatewayResult(new DistLobbyResult(CacheOperationOutcome.Unauthorized), CacheOperationOutcome.Unauthorized);
             }
             actor = player;
         }
@@ -41,43 +43,22 @@ internal sealed class LobbyHandler(IServiceProvider services)
         }
         catch (Exception ex) when (ex is JsonException or FormatException or ArgumentNullException)
         {
-            return new LobbyGatewayResult(new(DistLobbyOutcome.Invalid));
+            return new CacheGatewayResult(new DistLobbyResult(CacheOperationOutcome.Invalid), CacheOperationOutcome.Invalid);
         }
 
         if (command == null)
         {
-            return new LobbyGatewayResult(new(DistLobbyOutcome.Invalid));
+            return new CacheGatewayResult(new DistLobbyResult(CacheOperationOutcome.Invalid), CacheOperationOutcome.Invalid);
         }
 
-        var repo = services.GetRequiredService<LobbyRepository>();
         using var deadline = new CancellationTokenSource(context.RemainingTime > TimeSpan.Zero ? context.RemainingTime : TimeSpan.FromSeconds(30));
         
-        return new LobbyGatewayResult(await repo.ExecuteAsync(operation, actor, command, deadline.Token));
+        var result = await repository.ExecuteAsync<DistLobbyCommand, DistLobbyResult>(operation, actor, command, deadline.Token);
+        return new CacheGatewayResult(result, result.Outcome);
     }
 
     private static string? Header(APIGatewayProxyRequest request, string name)
     {
         return request.Headers?.FirstOrDefault(pair => string.Equals(pair.Key, name, StringComparison.OrdinalIgnoreCase)).Value;
-    }
-}
-
-internal sealed class LobbyGatewayResult(DistLobbyResult result) : BaseResponseContract
-{
-    internal APIGatewayProxyResponse ToResponse()
-    {
-        return new()
-        {
-            StatusCode = result.Outcome switch
-            {
-                DistLobbyOutcome.Unauthorized => 401,
-                DistLobbyOutcome.Invalid => 400,
-                DistLobbyOutcome.Missing => 404,
-                DistLobbyOutcome.Expired => 410,
-                DistLobbyOutcome.Conflict => 409,
-                _ => 200
-            },
-            Body = JsonSerializer.Serialize(result, JsonSerializerOptions.Web),
-            Headers = new Dictionary<string, string> { ["Content-Type"] = "application/json" }
-        };
     }
 }

@@ -183,9 +183,9 @@ public sealed class DistMatchmakingTests
         {
             await Task.Delay(100, deadline.Token);
             bot = await fixture.CommandAsync(LobbyCommands.Lobby, new(entry.QueueId!.Value), null, deadline.Token);
-        } while (bot.Outcome == DistLobbyOutcome.Missing ||
-            (await fixture.CommandAsync(LobbyCommands.Status, new(abandoned.Id), abandoned.PlayerId, deadline.Token)).Outcome != DistLobbyOutcome.Missing ||
-            (await fixture.CommandAsync(LobbyCommands.Status, new(stale.Id), stale.PlayerId, deadline.Token)).Outcome != DistLobbyOutcome.Missing);
+        } while (bot.Outcome == CacheOperationOutcome.Missing ||
+            (await fixture.CommandAsync(LobbyCommands.Status, new(abandoned.Id), abandoned.PlayerId, deadline.Token)).Outcome != CacheOperationOutcome.Missing ||
+            (await fixture.CommandAsync(LobbyCommands.Status, new(stale.Id), stale.PlayerId, deadline.Token)).Outcome != CacheOperationOutcome.Missing);
 
         // Assert
         var lobby = (await fixture.CommandAsync(LobbyCommands.Lobby, new(first.Id), null, token)).Lobby!;
@@ -212,46 +212,46 @@ public sealed class DistMatchmakingTests
         var admissions = await Task.WhenAll(Send(LobbyCommands.Join, normal, player), Send(LobbyCommands.Join, bot, player));
 
         // Assert
-        Assert.Single(admissions, result => result.Outcome == DistLobbyOutcome.Conflict);
-        var winner = Assert.Single(admissions, result => result.Outcome == DistLobbyOutcome.Ok).Ticket!;
+        Assert.Single(admissions, result => result.Outcome == CacheOperationOutcome.Conflict);
+        var winner = Assert.Single(admissions, result => result.Outcome == CacheOperationOutcome.Ok).Ticket!;
         if (winner.MatchId is Guid wonMatch)
         {
-            Assert.Equal(DistLobbyOutcome.Ok, (await Send(LobbyCommands.Retire, new(wonMatch, Guid.NewGuid(), Release: true))).Outcome);
+            Assert.Equal(CacheOperationOutcome.Ok, (await Send(LobbyCommands.Retire, new(wonMatch, Guid.NewGuid(), Release: true))).Outcome);
         }
         else
         {
-            Assert.Equal(DistLobbyOutcome.Ok, (await Send(LobbyCommands.Cancel, new(winner.Id, Guid.NewGuid()), player)).Outcome);
+            Assert.Equal(CacheOperationOutcome.Ok, (await Send(LobbyCommands.Cancel, new(winner.Id, Guid.NewGuid()), player)).Outcome);
         }
 
         var direct = bot with { RequestId = Guid.NewGuid() };
         var assigned = (await Send(LobbyCommands.Join, direct, player)).Ticket!;
         var match = assigned.MatchId!.Value;
-        Assert.Equal(DistLobbyOutcome.Conflict,
+        Assert.Equal(CacheOperationOutcome.Conflict,
             (await Send(LobbyCommands.Retire, new(match, Guid.NewGuid(), Release: true, Until: fixture.Clock.GetUtcNow().AddHours(1)))).Outcome);
         await Send(LobbyCommands.Retire, new(match, Guid.NewGuid()));
         Assert.Equal(assigned.Id, (await Send(LobbyCommands.Join, direct with { RequestId = Guid.NewGuid() }, player)).Ticket!.Id);
-        Assert.Equal(DistLobbyOutcome.Conflict, (await Send(LobbyCommands.Join, bot with { Queue = bot.Queue! with { BotLevel = BotLevel.Hard },
+        Assert.Equal(CacheOperationOutcome.Conflict, (await Send(LobbyCommands.Join, bot with { Queue = bot.Queue! with { BotLevel = BotLevel.Hard },
             RequestId = Guid.NewGuid() }, player)).Outcome);
         await Send(LobbyCommands.Release, new(player, Guid.NewGuid(), OtherId: match));
         var next = (await Send(LobbyCommands.Join, normal with { RequestId = Guid.NewGuid() }, player)).Ticket!;
         Assert.Equal(assigned, (await Send(LobbyCommands.Join, direct, player)).Ticket);
-        Assert.Equal(DistLobbyOutcome.Missing, (await Send(LobbyCommands.Release, new(player, Guid.NewGuid(), OtherId: match))).Outcome);
+        Assert.Equal(CacheOperationOutcome.Missing, (await Send(LobbyCommands.Release, new(player, Guid.NewGuid(), OtherId: match))).Outcome);
         Assert.Equal(next.Id, (await Send(LobbyCommands.Status, new(next.Id), player)).Ticket!.Id);
 
         var opponent = Guid.NewGuid();
         var other = (await Send(LobbyCommands.Join, normal with { RequestId = Guid.NewGuid() }, opponent)).Ticket!;
         var pair = new DistLobbyCommand(next.Id, Guid.NewGuid(), OtherId: other.Id);
         var race = await Task.WhenAll(Send(LobbyCommands.Pair, pair), Send(LobbyCommands.Cancel, new(next.Id, Guid.NewGuid()), player));
-        Assert.Single(race, result => result.Outcome == DistLobbyOutcome.Ok);
-        if (race[0].Outcome == DistLobbyOutcome.Ok)
+        Assert.Single(race, result => result.Outcome == CacheOperationOutcome.Ok);
+        if (race[0].Outcome == CacheOperationOutcome.Ok)
         {
             Assert.Equal(pair.RequestId, (await Send(LobbyCommands.Status, new(other.Id), opponent)).Ticket!.MatchId);
             Assert.Equal(race[0].Lobby, (await Send(LobbyCommands.Pair, pair)).Lobby);
-            Assert.Equal(DistLobbyOutcome.Matched, race[1].Outcome);
+            Assert.Equal(CacheOperationOutcome.Matched, race[1].Outcome);
         }
         else
         {
-            Assert.Equal(DistLobbyOutcome.Missing, (await Send(LobbyCommands.Lobby, new(pair.RequestId))).Outcome);
+            Assert.Equal(CacheOperationOutcome.Missing, (await Send(LobbyCommands.Lobby, new(pair.RequestId))).Outcome);
             Assert.Null((await Send(LobbyCommands.Status, new(other.Id), opponent)).Ticket!.MatchId);
         }
 
@@ -279,14 +279,14 @@ public sealed class DistMatchmakingTests
         var final = await Send(LobbyCommands.Candidates, new(Queue: Normal, Cursor: page.Cursor));
         Assert.Null(final.Cursor);
         Assert.Equal(tickets.Select(ticket => ticket.Id), page.Tickets!.Concat(final.Tickets!).Select(ticket => ticket.Id));
-        Assert.Equal(DistLobbyOutcome.Invalid, (await Send(LobbyCommands.Candidates, new(Queue: Normal with { Mode = MatchModus.Ranked }, Cursor: page.Cursor))).Outcome);
+        Assert.Equal(CacheOperationOutcome.Invalid, (await Send(LobbyCommands.Candidates, new(Queue: Normal with { Mode = MatchModus.Ranked }, Cursor: page.Cursor))).Outcome);
 
         // Act
         fixture.Clock.Advance(TimeSpan.FromSeconds(20));
         var fresh = tickets[0];
         var poll = new DistLobbyCommand(fresh.Id, Renew: true, RenewAt: fixture.Clock.GetUtcNow());
         var renewed = await Send(LobbyCommands.Status, poll, fresh.PlayerId);
-        Assert.Equal(DistLobbyOutcome.Ok, renewed.Outcome);
+        Assert.Equal(CacheOperationOutcome.Ok, renewed.Outcome);
         fixture.Clock.Advance(TimeSpan.FromSeconds(11));
         Assert.Equal(renewed.Ticket!.LastSeenAt, (await Send(LobbyCommands.Status, poll, fresh.PlayerId)).Ticket!.LastSeenAt);
         var stale = tickets[^1];
@@ -296,12 +296,12 @@ public sealed class DistMatchmakingTests
         await Task.WhenAll(renew, expire, pair);
 
         // Assert
-        Assert.Contains((await renew).Outcome, new[] { DistLobbyOutcome.Expired, DistLobbyOutcome.Missing });
-        Assert.Equal(DistLobbyOutcome.Ok, (await expire).Outcome);
-        Assert.Contains((await pair).Outcome, new[] { DistLobbyOutcome.Expired, DistLobbyOutcome.Missing });
-        Assert.Equal(DistLobbyOutcome.Conflict, (await Send(LobbyCommands.Expire, new(fresh.Id, Guid.NewGuid()))).Outcome);
-        Assert.Equal(DistLobbyOutcome.Missing, (await Send(LobbyCommands.Participation, new(stale.PlayerId))).Outcome);
-        Assert.Equal(DistLobbyOutcome.Unauthorized, (await Send(LobbyCommands.Join, new(RequestId: Guid.NewGuid(), Queue: Normal))).Outcome);
+        Assert.Contains((await renew).Outcome, new[] { CacheOperationOutcome.Expired, CacheOperationOutcome.Missing });
+        Assert.Equal(CacheOperationOutcome.Ok, (await expire).Outcome);
+        Assert.Contains((await pair).Outcome, new[] { CacheOperationOutcome.Expired, CacheOperationOutcome.Missing });
+        Assert.Equal(CacheOperationOutcome.Conflict, (await Send(LobbyCommands.Expire, new(fresh.Id, Guid.NewGuid()))).Outcome);
+        Assert.Equal(CacheOperationOutcome.Missing, (await Send(LobbyCommands.Participation, new(stale.PlayerId))).Outcome);
+        Assert.Equal(CacheOperationOutcome.Unauthorized, (await Send(LobbyCommands.Join, new(RequestId: Guid.NewGuid(), Queue: Normal))).Outcome);
 
         Task<DistLobbyResult> Send(string operation, DistLobbyCommand command, Guid? actor = null)
         {

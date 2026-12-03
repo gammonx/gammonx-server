@@ -3,6 +3,7 @@ using GammonX.Diagnostics.Server;
 using GammonX.Engine.Services;
 
 using GammonX.Models.Enums;
+using GammonX.Models.Contracts;
 
 using GammonX.Server.Bot;
 using GammonX.Server.Contracts;

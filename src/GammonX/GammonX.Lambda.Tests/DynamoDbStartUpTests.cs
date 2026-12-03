@@ -128,7 +128,7 @@ public class DynamoDbStartUpTests
         var first = Guid.Parse("00000000-0000-0000-0000-000000000001");
         var second = Guid.Parse("00000000-0000-0000-0000-000000000002");
         var session = new MatchSessionHeadItem(matchId, 0);
-        var revision = new MatchSessionRevisionItem(matchId, 1, 1, "{}");
+        var revision = new MatchSessionRevisionItem(matchId, 1, "e30=");
         var turn = new TurnRegistrationItem(matchId, playerId, Guid.NewGuid(), "move", now, now.AddMinutes(1), false, null, null);
         var ticket = new QueueTicketItem(first, playerId, MatchVariant.Tavli, MatchModus.Normal, MatchType.CashGame, now, now, 1000, null);
         var lobby = new LobbyItem(matchId, playerId, null, ticket.Variant, ticket.Mode, ticket.Type, default, now);

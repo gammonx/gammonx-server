@@ -16,15 +16,15 @@ namespace GammonX.DynamoDb.Items
 		/// <summary>
 		/// Gets a primary key like 'PLAYER#{playerId}'
 		/// </summary>
-		public string PKFormat => "PLAYER#{0:D}";
+		public string PKFormat => StorageKeyFormats.PlayerPartition;
 
 		/// <summary>
 		/// Gets a sort key like 'STATS#{Variant}#{Type}#{Modus}'
 		/// </summary>
-		public string SKPrefix => "STATS#";
+		public string SKPrefix => StorageKeyFormats.StatsPrefix;
 
 		// <inheritdoc />
-		public string SKFormat => "STATS#{0}#{1}#{2}";
+		public string SKFormat => StorageKeyFormats.Stats;
 
 		// <inheritdoc />
 		public string GSI1PKFormat => throw new InvalidOperationException("Global search index not applicable for this item type");
@@ -79,8 +79,8 @@ namespace GammonX.DynamoDb.Items
 			var typeStr = item.Type.ToString();
 			var itemDict = new Dictionary<string, AttributeValue>
 			{
-				{ "PK", new AttributeValue(item.PK) },
-				{ "SK", new AttributeValue(item.SK) },
+				{ KeyAttributes.PK, new AttributeValue(item.PK) },
+				{ KeyAttributes.SK, new AttributeValue(item.SK) },
 				{ "ItemType", new AttributeValue(item.ItemType) },
 				{ "PlayerId", new AttributeValue(item.PlayerId.ToString("D")) },
 				{ "Variant", new AttributeValue(variantStr) },

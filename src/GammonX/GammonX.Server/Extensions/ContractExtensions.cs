@@ -1,4 +1,5 @@
-﻿using GammonX.Server.Contracts;
+﻿using GammonX.Models.Contracts;
+
 using GammonX.Server.Models;
 
 namespace GammonX.Server.Extensions

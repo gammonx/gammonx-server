@@ -39,7 +39,7 @@ namespace GammonX.DynamoDb.Services
                     if (table.TableStatus == TableStatus.ACTIVE)
                     {
                         var index = table.GlobalSecondaryIndexes?.FirstOrDefault(candidate => candidate.IndexName == "GSI1");
-                        if (index == null || !HasKeys(table.KeySchema, "PK", "SK") || !HasKeys(index.KeySchema, "GSI1PK", "GSI1SK") ||
+                        if (index == null || !HasKeys(table.KeySchema, KeyAttributes.PK, KeyAttributes.SK) || !HasKeys(index.KeySchema, KeyAttributes.GSI1PK, KeyAttributes.GSI1SK) ||
                             index.Projection.ProjectionType != ProjectionType.ALL ||
                             schema.AttributeDefinitions.Any(expected => !table.AttributeDefinitions.Any(actual =>
                                 actual.AttributeName == expected.AttributeName && actual.AttributeType == expected.AttributeType)))
@@ -85,15 +85,15 @@ namespace GammonX.DynamoDb.Services
 				TableName = tableName,
 				AttributeDefinitions = new List<AttributeDefinition>
 				{
-					new("PK", ScalarAttributeType.S),
-					new("SK", ScalarAttributeType.S),
-					new("GSI1PK", ScalarAttributeType.S),
-					new("GSI1SK", ScalarAttributeType.S),
+					new(KeyAttributes.PK, ScalarAttributeType.S),
+					new(KeyAttributes.SK, ScalarAttributeType.S),
+					new(KeyAttributes.GSI1PK, ScalarAttributeType.S),
+					new(KeyAttributes.GSI1SK, ScalarAttributeType.S),
 				},
 				KeySchema = new List<KeySchemaElement>
 				{
-					new("PK", KeyType.HASH),
-					new("SK", KeyType.RANGE)
+					new(KeyAttributes.PK, KeyType.HASH),
+					new(KeyAttributes.SK, KeyType.RANGE)
 				},
 				GlobalSecondaryIndexes = new List<GlobalSecondaryIndex>
 				{
@@ -102,8 +102,8 @@ namespace GammonX.DynamoDb.Services
 						IndexName = "GSI1",
 						KeySchema = new List<KeySchemaElement>
 						{
-							new("GSI1PK", KeyType.HASH),
-							new("GSI1SK", KeyType.RANGE)
+							new(KeyAttributes.GSI1PK, KeyType.HASH),
+							new(KeyAttributes.GSI1SK, KeyType.RANGE)
 						},
 						Projection = new Projection
 						{

@@ -73,6 +73,7 @@ internal sealed class DistMatchmakingStub : IAsyncDisposable
         _context = new TestLambdaContext { Logger = Mock.Of<ILambdaLogger>(), RemainingTime = TimeSpan.FromMinutes(1) };
         _gateway = builder.Build();
         _gateway.MapPost("/lobby/{operation}", DispatchAsync);
+        _gateway.MapPost("/session/{operation}", DispatchAsync);
         _gateway.MapGet("/players/{id:guid}/rating/{variant}/{type}", (Guid id) =>
         {
             RatingReads.AddOrUpdate(id, 1, (_, count) => count + 1);
@@ -88,10 +89,10 @@ internal sealed class DistMatchmakingStub : IAsyncDisposable
         Gateway.BaseAddress = new Uri(_gateway.Urls.Single());
     }
 
-    internal async Task SeedReceiptAsync(LobbyReceipt receipt)
+    internal async Task<T?> ReadAsync<T>(Guid id, string sortKey, CancellationToken token) where T : DistCacheItem
     {
         using var scope = _gateway.Services.CreateScope();
-        await scope.ServiceProvider.GetRequiredService<IDynamoDbRepository>().SaveAsync(receipt);
+        return await scope.ServiceProvider.GetRequiredService<IDynamoDbRepository>().ReadAsync<T>(id, sortKey, token);
     }
 
     internal void DropNextJoin()

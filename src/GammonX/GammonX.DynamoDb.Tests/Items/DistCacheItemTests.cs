@@ -50,7 +50,7 @@ public class DistCacheItemTests
     [Fact]
     public void MatchSessionRevisionStoresTheVersionedSnapshot()
     {
-        var revision = new MatchSessionRevisionItem(Guid.NewGuid(), 42, 1, """{"turn":3}""");
+        var revision = new MatchSessionRevisionItem(Guid.NewGuid(), 42, "eyJ0dXJuIjozfQ==");
 
         AssertMapping(revision, $"MATCH#{revision.MatchId:N}", "REV#0000000000000000042");
     }

@@ -130,8 +130,8 @@ public class ServerMetricsTests
     {
         // Arrange
         var repository = CreateRepository();
-        var connections = new PlayerConnectionRepository();
-        var timers = new CancellationTokenServiceImpl();
+        var connections = new LocalPlayerConnectionRepository();
+        var timers = new LocalCancelTokenService();
         var bot = new LocalBotMatchmakingService(connections);
         using var state = new ServerStateMetrics(() => repository.Count, () => timers.Count, () => bot.LobbyCount);
         var key = new QueueKey(MatchVariant.Backgammon, MatchModus.Bot, MatchType.FivePointGame, BotLevel.Easy);
@@ -183,7 +183,7 @@ public class ServerMetricsTests
         Assert.Single(capture.Read("gammonx.server.moves.duration"));
     }
 
-    private static MatchSessionRepository CreateRepository() => new(new MatchSessionFactory(new GameSessionFactory(new DiceServiceFactory())));
+    private static LocalMatchSessionRepository CreateRepository() => new(new MatchSessionFactory(new GameSessionFactory(new DiceServiceFactory())));
 
     public class TestHub : Hub
     {

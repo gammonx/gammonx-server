@@ -1,4 +1,4 @@
-﻿using Amazon.Lambda.APIGatewayEvents;
+using Amazon.Lambda.APIGatewayEvents;
 using Amazon.Lambda.Core;
 
 using GammonX.Lambda.Handlers;
@@ -123,6 +123,11 @@ namespace GammonX.Lambda.Services
 			{
 				routes.Add(("POST", $"/lobby/{command}"), typeof(LobbyHandler));
 			}
+
+            foreach (var command in SessionCommands.All)
+            {
+                routes.Add(("POST", $"/session/{command}"), typeof(SessionHandler));
+            }
 
 			return routes;
 		}

@@ -1,3 +1,4 @@
+using GammonX.Models.Contracts;
 using GammonX.Engine.Models;
 using GammonX.Engine.Services;
 
@@ -38,6 +39,11 @@ internal sealed class GameSessionSnapshot : IGameSessionModel, ICloneable
     /// </summary>
     /// <returns>Writable game session clone.</returns>
     internal IGameSessionModel Detach() => Write;
+
+    internal GameSessionState Capture(Guid black)
+    {
+        return ((GameSessionImpl)Read).Capture(black);
+    }
 
     internal static IGameSessionModel? CloneSession(IGameSessionModel? session)
     {

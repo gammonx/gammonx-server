@@ -1,5 +1,7 @@
 using GammonX.Diagnostics.Server;
 
+using GammonX.Models.Contracts;
+
 using GammonX.Server.Bot;
 using GammonX.Server.Contracts;
 

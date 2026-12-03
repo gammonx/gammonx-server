@@ -1,5 +1,5 @@
 ﻿using GammonX.Engine.Services;
-
+using GammonX.Models.Contracts;
 using GammonX.Models.Enums;
 
 using GammonX.Server.Bot;

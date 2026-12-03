@@ -1,4 +1,5 @@
-﻿using GammonX.Server.Contracts;
+﻿using GammonX.Models.Contracts;
+using GammonX.Server.Contracts;
 using GammonX.Server.Models;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.SignalR.Client;

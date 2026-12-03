@@ -9,7 +9,14 @@ namespace GammonX.Server.Models
     /// </summary>
     public sealed class PlayerConnection
 	{
-		public PlayerConnection(Guid playerId) 
+        internal PlayerConnection(Guid playerId, string? connectionId, DateTime lastSeenUtc)
+        {
+            Id = playerId;
+            ConnectionId = connectionId;
+            LastSeenUtc = lastSeenUtc;
+        }
+
+		public PlayerConnection(Guid playerId)
 		{
 			Id = playerId;
 			LastSeenUtc = DateTime.UtcNow;

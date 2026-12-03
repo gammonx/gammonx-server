@@ -13,14 +13,17 @@ namespace GammonX.DynamoDb.Items;
 /// <summary>
 /// Maps Lobby records to and from DynamoDB attributes.
 /// </summary>
-public sealed class LobbyItemFactory() : DistCacheItemFactory<LobbyItem>("MATCH#{0:N}", "LOBBY", "LOBBY")
+public sealed class LobbyItemFactory() : DistCacheItemFactory<LobbyItem>(
+    CacheKeyFactory.MatchPartitionFormat,
+    CacheKeyFactory.LobbySortKey,
+    CacheKeyFactory.LobbySortKey)
 {
     /// <inheritdoc />
 
-    public override string GSI1PKFormat => "LOBBY_EXPIRY";
+    public override string GSI1PKFormat => CacheKeyFactory.LobbyExpiryPartition;
 
     /// <inheritdoc />
-    public override string GSI1SKFormat => "{0:D19}#{1:N}";
+    public override string GSI1SKFormat => CacheKeyFactory.TimeIndexSortFormat;
 
     /// <inheritdoc />
     public override string GSI1SKPrefix => string.Empty;

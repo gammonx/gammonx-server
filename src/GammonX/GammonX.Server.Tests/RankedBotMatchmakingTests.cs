@@ -21,7 +21,7 @@ public class RankedBotMatchmakingTests
     {
         // Arrange
         var repository = new Mock<IRepositoryClient>();
-        var service = new LocalRankedMatchmakingService(new PlayerConnectionRepository(), repository.Object);
+        var service = new LocalRankedMatchmakingService(new LocalPlayerConnectionRepository(), repository.Object);
         var playerId = Guid.NewGuid();
         var ticket = await service.JoinQueueAsync(playerId, Key, TestContext.Current.CancellationToken);
         await service.MatchQueuedPlayersAsync(TestContext.Current.CancellationToken);
@@ -54,7 +54,7 @@ public class RankedBotMatchmakingTests
     {
         // Arrange.
         var repository = new Mock<IRepositoryClient>();
-        var service = new LocalRankedMatchmakingService(new PlayerConnectionRepository(), repository.Object);
+        var service = new LocalRankedMatchmakingService(new LocalPlayerConnectionRepository(), repository.Object);
         var ticket = Enqueue(service, rating);
 
         // Act.
@@ -88,7 +88,7 @@ public class RankedBotMatchmakingTests
         SetRating(repository, BotLevel.Expert, expert, true);
         SetRating(repository, BotLevel.Hard, 1600, false);
         SetRating(repository, BotLevel.Medium, 1600, null);
-        var service = new LocalRankedMatchmakingService(new PlayerConnectionRepository(), repository.Object);
+        var service = new LocalRankedMatchmakingService(new LocalPlayerConnectionRepository(), repository.Object);
         var ticket = Enqueue(service, 1600);
 
         // Act.
@@ -109,7 +109,7 @@ public class RankedBotMatchmakingTests
         // Arrange.
         var repository = new Mock<IRepositoryClient>();
         SetRating(repository, BotLevel.Easy, 1200, recorded);
-        var service = new LocalRankedMatchmakingService(new PlayerConnectionRepository(), repository.Object);
+        var service = new LocalRankedMatchmakingService(new LocalPlayerConnectionRepository(), repository.Object);
         var ticket = Enqueue(service, 1200);
 
         // Act.
@@ -124,7 +124,7 @@ public class RankedBotMatchmakingTests
     {
         // Arrange.
         var repository = new Mock<IRepositoryClient>();
-        var service = new LocalRankedMatchmakingService(new PlayerConnectionRepository(), repository.Object);
+        var service = new LocalRankedMatchmakingService(new LocalPlayerConnectionRepository(), repository.Object);
         var first = await service.JoinQueueAsync(Guid.NewGuid(), Key with { BotLevel = BotLevel.Easy }, TestContext.Current.CancellationToken);
         var second = await service.JoinQueueAsync(Guid.NewGuid(), Key with { BotLevel = BotLevel.Expert }, TestContext.Current.CancellationToken);
 
@@ -144,7 +144,7 @@ public class RankedBotMatchmakingTests
     public async Task IncompatibleCandidateRemainsAvailableToLaterPlayer()
     {
         // Arrange.
-        var service = new LocalRankedMatchmakingService(new PlayerConnectionRepository(), new SimpleRepositoryClient());
+        var service = new LocalRankedMatchmakingService(new LocalPlayerConnectionRepository(), new SimpleRepositoryClient());
         var first = Enqueue(service, 800);
         var skipped = Enqueue(service, 1800);
         var partner = Enqueue(service, 820);
@@ -166,7 +166,7 @@ public class RankedBotMatchmakingTests
         // Arrange.
         var repository = new Mock<IRepositoryClient>();
         SetRating(repository, BotLevel.Medium, 1200, true);
-        var connections = new PlayerConnectionRepository();
+        var connections = new LocalPlayerConnectionRepository();
         var service = new LocalRankedMatchmakingService(connections, repository.Object);
         var first = Enqueue(service, 800);
         var second = Enqueue(service, 1800);
@@ -192,7 +192,7 @@ public class RankedBotMatchmakingTests
         var repository = new Mock<IRepositoryClient>();
         repository.Setup(value => value.GetRatingAsync(It.IsAny<Guid>(), Key.MatchVariant, Key.MatchType, It.IsAny<CancellationToken>()))
             .Returns(pending.Task);
-        var service = new LocalRankedMatchmakingService(new PlayerConnectionRepository(), repository.Object);
+        var service = new LocalRankedMatchmakingService(new LocalPlayerConnectionRepository(), repository.Object);
         var ticket = Enqueue(service, 1200);
 
         // Act.
@@ -210,7 +210,7 @@ public class RankedBotMatchmakingTests
     public async Task ConcurrentPassesPublishOnlyOneLobby()
     {
         // Arrange.
-        var service = new LocalRankedMatchmakingService(new PlayerConnectionRepository(), new SimpleRepositoryClient());
+        var service = new LocalRankedMatchmakingService(new LocalPlayerConnectionRepository(), new SimpleRepositoryClient());
         Enqueue(service, 1200);
 
         // Act.
@@ -226,7 +226,7 @@ public class RankedBotMatchmakingTests
         // Arrange.
         var repository = new Mock<IRepositoryClient>();
         SetRating(repository, BotLevel.Easy, 1200, true);
-        var service = new LocalRankedMatchmakingService(new PlayerConnectionRepository(), repository.Object);
+        var service = new LocalRankedMatchmakingService(new LocalPlayerConnectionRepository(), repository.Object);
         var first = Enqueue(service, 1200);
         var otherVariant = await service.JoinQueueAsync(Guid.NewGuid(), Key with { MatchVariant = MatchVariant.Tavla }, TestContext.Current.CancellationToken);
         var otherType = await service.JoinQueueAsync(Guid.NewGuid(), Key with { MatchType = MatchType.SevenPointGame }, TestContext.Current.CancellationToken);
@@ -247,7 +247,7 @@ public class RankedBotMatchmakingTests
         var repository = new Mock<IRepositoryClient>();
         repository.Setup(value => value.GetRatingAsync(It.IsAny<Guid>(), Key.MatchVariant, Key.MatchType, It.IsAny<CancellationToken>()))
             .ThrowsAsync(new InvalidOperationException("read failed"));
-        var service = new LocalRankedMatchmakingService(new PlayerConnectionRepository(), repository.Object);
+        var service = new LocalRankedMatchmakingService(new LocalPlayerConnectionRepository(), repository.Object);
         var ticket = Enqueue(service, 1200);
 
         // Act.

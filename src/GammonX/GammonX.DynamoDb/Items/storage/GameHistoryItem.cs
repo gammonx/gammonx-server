@@ -9,13 +9,13 @@ namespace GammonX.DynamoDb.Items
 		/// <summary>
 		/// Gets a primary key like 'GAME#{gameId}'
 		/// </summary>
-		[DynamoDBHashKey("PK")]
+		[DynamoDBHashKey(KeyAttributes.PK)]
 		public string PK => ConstructPK();
 
 		/// <summary>
 		/// Gets a sort key like 'HISTORY'
 		/// </summary>
-		[DynamoDBRangeKey("SK")]
+		[DynamoDBRangeKey(KeyAttributes.SK)]
 		public string SK => ConstructSK();
 
 		/// <summary>

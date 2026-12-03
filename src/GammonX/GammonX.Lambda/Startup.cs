@@ -1,13 +1,15 @@
-﻿using Amazon.DynamoDBv2;
+using Amazon.DynamoDBv2;
 
 using DotNetEnv;
 
 using GammonX.DynamoDb;
 using GammonX.DynamoDb.Extensions;
+using GammonX.DynamoDb.Repository;
 
 using GammonX.DynamoDb.Services;
 
 using GammonX.Lambda.Handlers;
+using GammonX.Models.Contracts;
 
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -36,7 +38,9 @@ namespace GammonX.Lambda
 		{
 			services.AddSingleton(configuration);
 			services.AddSingleton(TimeProvider.System);
-			services.AddTransient<Services.LobbyRepository>();
+			services.AddKeyedTransient<ICacheRepository, LobbyRepository>(typeof(LobbyCommands));
+            services.AddKeyedTransient<ICacheRepository, SessionRepository>(typeof(SessionCommands));
+            services.AddKeyedTransient<IApiLambdaHandler, SessionHandler>(typeof(SessionHandler));
 			services.AddKeyedTransient<IApiLambdaHandler, LobbyHandler>(typeof(LobbyHandler));
 		}
 

@@ -21,7 +21,7 @@ namespace GammonX.Server.Tests
         public async Task LobbyIndexResolvesAllIdsAndRemovesOnlyTheSelectedMatch(MatchModus modus, bool botOpponent)
         {
             // Arrange
-            var connections = new PlayerConnectionRepository();
+            var connections = new LocalPlayerConnectionRepository();
             LocalMatchmakingServiceBase mode = modus switch
             {
                 MatchModus.Normal => new LocalNormalMatchmakingService(connections),
@@ -95,7 +95,7 @@ namespace GammonX.Server.Tests
         public void LobbyIdCollisionDoesNotPartiallyRegisterLobby(string collision)
         {
             // Arrange
-            var connections = new PlayerConnectionRepository();
+            var connections = new LocalPlayerConnectionRepository();
             var matcher = new TestMatchmakingService(connections);
             var key = new QueueKey(MatchVariant.Backgammon, MatchModus.Normal, MatchType.CashGame, BotLevel.Unknown);
             var existingEntry = CreateTicket(key, 1500);
@@ -141,7 +141,7 @@ namespace GammonX.Server.Tests
         public async Task FailedLobbyPublicationKeepsBothTicketsAvailableForRetry()
         {
             // Arrange
-            var connections = new PlayerConnectionRepository();
+            var connections = new LocalPlayerConnectionRepository();
             var mode = new TestMatchmakingService(connections);
             var key = new QueueKey(MatchVariant.Backgammon, MatchModus.Normal, MatchType.CashGame);
             var first = await mode.JoinQueueAsync(Guid.NewGuid(), key, TestContext.Current.CancellationToken);
@@ -181,7 +181,7 @@ namespace GammonX.Server.Tests
                     It.IsAny<CancellationToken>()))
                 .ReturnsAsync(new PlayerRatingResponseContract { Rating = 1375 });
             
-            var service = new LocalRankedMatchmakingService(new PlayerConnectionRepository(), repository.Object);
+            var service = new LocalRankedMatchmakingService(new LocalPlayerConnectionRepository(), repository.Object);
             var queueKey = new QueueKey(MatchVariant.Tavli, MatchModus.Ranked, MatchType.FivePointGame, BotLevel.Hard);
 
             var ticket = await service.JoinQueueAsync(playerId, queueKey, TestContext.Current.CancellationToken);
@@ -221,7 +221,7 @@ namespace GammonX.Server.Tests
         public async Task ConcurrentMatchingDoesNotDoubleMatchPlayers(MatchVariant variant, MatchModus modus, MatchType type)
         {
             // setup services
-            var playerConnRepo = new PlayerConnectionRepository();
+            var playerConnRepo = new LocalPlayerConnectionRepository();
             var rankedMatcher = new LocalRankedMatchmakingService(playerConnRepo, new SimpleRepositoryClient());
             var normalMatcher = new LocalNormalMatchmakingService(playerConnRepo);
             var botMatcher = new LocalBotMatchmakingService(playerConnRepo);
@@ -305,7 +305,7 @@ namespace GammonX.Server.Tests
         public async Task ConcurrentEnqueueDoesNotLosePlayers(MatchVariant variant, MatchModus modus, MatchType type)
         {
             // setup services
-            var playerConnRepo = new PlayerConnectionRepository();
+            var playerConnRepo = new LocalPlayerConnectionRepository();
             var rankedMatcher = new LocalRankedMatchmakingService(playerConnRepo, new SimpleRepositoryClient());
             var normalMatcher = new LocalNormalMatchmakingService(playerConnRepo);
             var botMatcher = new LocalBotMatchmakingService(playerConnRepo);
@@ -355,7 +355,7 @@ namespace GammonX.Server.Tests
         [Fact]
         public async Task LongWaitingPlayerEventuallyMatches()
         {
-            var playerConnRepo = new PlayerConnectionRepository();
+            var playerConnRepo = new LocalPlayerConnectionRepository();
             var matcher = new LocalRankedMatchmakingService(playerConnRepo, new SimpleRepositoryClient());
             var queueKey = new QueueKey(MatchVariant.Backgammon, MatchModus.Ranked, MatchType.CashGame, BotLevel.Hard);
 
@@ -378,7 +378,7 @@ namespace GammonX.Server.Tests
         [Fact]
         public void LastSeenTimeStampIsUpdated()
         {
-            var playerConnRepo = new PlayerConnectionRepository();
+            var playerConnRepo = new LocalPlayerConnectionRepository();
             var matcher = new LocalRankedMatchmakingService(playerConnRepo, new SimpleRepositoryClient());
             var queueKey = new QueueKey(MatchVariant.Backgammon, MatchModus.Ranked, MatchType.CashGame, BotLevel.Hard);
             var ticket = CreateTicket(queueKey, 1200);
@@ -393,7 +393,7 @@ namespace GammonX.Server.Tests
         [Fact]
         public void QueueCleansUpExpiredEntries()
         {
-            var playerConnRepo = new PlayerConnectionRepository();
+            var playerConnRepo = new LocalPlayerConnectionRepository();
             var matcher = new LocalRankedMatchmakingService(playerConnRepo, new SimpleRepositoryClient());
             var queueKey = new QueueKey(MatchVariant.Backgammon, MatchModus.Ranked, MatchType.CashGame, BotLevel.Hard);
             var ticket = CreateTicket(queueKey, 1200);
@@ -414,7 +414,7 @@ namespace GammonX.Server.Tests
         [Fact]
         public async Task ConcurrentJoinsAcrossModesReserveOnlyOneParticipation()
         {
-            var playerConnRepo = new PlayerConnectionRepository();
+            var playerConnRepo = new LocalPlayerConnectionRepository();
             var participation = new LocalMatchParticipation();
             var matcher = new LocalNormalMatchmakingService(playerConnRepo, participation);
             var bot = new LocalBotMatchmakingService(playerConnRepo, participation);
@@ -446,7 +446,7 @@ namespace GammonX.Server.Tests
             // Arrange
             var token = TestContext.Current.CancellationToken;
             var participation = new LocalMatchParticipation();
-            var connections = new PlayerConnectionRepository();
+            var connections = new LocalPlayerConnectionRepository();
             var normal = new LocalNormalMatchmakingService(connections, participation);
             var direct = new LocalBotMatchmakingService(connections, participation);
             var key = new QueueKey(MatchVariant.Backgammon, MatchModus.Normal, MatchType.CashGame);
@@ -470,7 +470,7 @@ namespace GammonX.Server.Tests
         [Fact]
         public async Task SinglePlayerCannotMatch()
         {
-            var playerConnRepo = new PlayerConnectionRepository();
+            var playerConnRepo = new LocalPlayerConnectionRepository();
             var matcher = new LocalNormalMatchmakingService(playerConnRepo);
             var queueKey = new QueueKey(MatchVariant.Backgammon, MatchModus.Normal, MatchType.CashGame, BotLevel.Hard);
 
@@ -491,7 +491,7 @@ namespace GammonX.Server.Tests
         [Fact]
         public async Task NoMatchLobbiesDuplicates()
         {
-            var playerConnRepo = new PlayerConnectionRepository();
+            var playerConnRepo = new LocalPlayerConnectionRepository();
             var matcher = new LocalNormalMatchmakingService(playerConnRepo);
             var queueKey = new QueueKey(MatchVariant.Backgammon, MatchModus.Normal, MatchType.CashGame, BotLevel.Hard);
 
@@ -514,7 +514,7 @@ namespace GammonX.Server.Tests
         [Fact]
         public async Task MatchedPlayersAreNotDuplicated()
         {
-            var playerConnRepo = new PlayerConnectionRepository();
+            var playerConnRepo = new LocalPlayerConnectionRepository();
             var matcher = new LocalNormalMatchmakingService(playerConnRepo);
             var queueKey = new QueueKey(MatchVariant.Backgammon, MatchModus.Normal, MatchType.CashGame, BotLevel.Hard);
 
@@ -549,7 +549,7 @@ namespace GammonX.Server.Tests
         [InlineData(1200, 1800, 65)]  // 600 rating diff, should not match after 30 seconds
         public async Task RankedMatchmakingRatingDifference(double rating1, double rating2, int secondsWaiting)
         {
-            var playerConnRepo = new PlayerConnectionRepository();
+            var playerConnRepo = new LocalPlayerConnectionRepository();
             var matcher = new LocalRankedMatchmakingService(playerConnRepo, new SimpleRepositoryClient());
             var queueKey = new QueueKey(MatchVariant.Backgammon, MatchModus.Ranked, MatchType.CashGame, BotLevel.Hard);
 
@@ -584,7 +584,7 @@ namespace GammonX.Server.Tests
         [Fact]
         public async Task RankedOldPlayerExpandsSearchRadius()
         {
-            var playerConnRepo = new PlayerConnectionRepository();
+            var playerConnRepo = new LocalPlayerConnectionRepository();
             var matcher = new LocalRankedMatchmakingService(playerConnRepo, new SimpleRepositoryClient());
             var queueKey = new QueueKey(MatchVariant.Backgammon, MatchModus.Ranked, MatchType.CashGame, BotLevel.Hard);
 
@@ -610,7 +610,7 @@ namespace GammonX.Server.Tests
         [Fact]
         public async Task RankedBothOldPlayersMatch()
         {
-            var playerConnRepo = new PlayerConnectionRepository();
+            var playerConnRepo = new LocalPlayerConnectionRepository();
             var matcher = new LocalRankedMatchmakingService(playerConnRepo, new SimpleRepositoryClient());
             var queueKey = new QueueKey(MatchVariant.Backgammon, MatchModus.Ranked, MatchType.CashGame, BotLevel.Hard);
 
@@ -637,7 +637,7 @@ namespace GammonX.Server.Tests
         [Fact]
         public async Task FailedClaimRollsBackBothPlayers()
         {
-            var playerConnRepo = new PlayerConnectionRepository();
+            var playerConnRepo = new LocalPlayerConnectionRepository();
             var normalMatcher = new LocalNormalMatchmakingService(playerConnRepo);
             var queueKey = new QueueKey(MatchVariant.Backgammon, MatchModus.Normal, MatchType.CashGame, BotLevel.Hard);
 
@@ -670,7 +670,7 @@ namespace GammonX.Server.Tests
         [Fact]
         public async Task OddNumberOfPlayersLeavesOneUnmatched()
         {
-            var playerConnRepo = new PlayerConnectionRepository();
+            var playerConnRepo = new LocalPlayerConnectionRepository();
             var matcher = new LocalNormalMatchmakingService(playerConnRepo);
             var queueKey = new QueueKey(MatchVariant.Backgammon, MatchModus.Normal, MatchType.CashGame, BotLevel.Hard);
 
@@ -695,7 +695,7 @@ namespace GammonX.Server.Tests
         [Fact]
         public async Task DifferentModusQueuesAreSeparate()
         {
-            var playerConnRepo = new PlayerConnectionRepository();
+            var playerConnRepo = new LocalPlayerConnectionRepository();
             var normalMatcher = new LocalNormalMatchmakingService(playerConnRepo);
             var botMatcher = new LocalBotMatchmakingService(playerConnRepo);
             var composite = new LocalCompositeMatchmakingService(playerConnRepo);
@@ -722,7 +722,7 @@ namespace GammonX.Server.Tests
         [Fact]
         public async Task DifferentVariantQueuesAreNotMatched()
         {
-            var playerConnRepo = new PlayerConnectionRepository();
+            var playerConnRepo = new LocalPlayerConnectionRepository();
             var matcher = new LocalNormalMatchmakingService(playerConnRepo);
             var queueKeyBackgammon = new QueueKey(MatchVariant.Backgammon, MatchModus.Normal, MatchType.CashGame, BotLevel.Hard);
             var queueKeyTavla = new QueueKey(MatchVariant.Tavla, MatchModus.Normal, MatchType.CashGame, BotLevel.Hard);
@@ -753,7 +753,7 @@ namespace GammonX.Server.Tests
 
         private sealed class TestMatchmakingService : LocalNormalMatchmakingService
         {
-            public TestMatchmakingService(PlayerConnectionRepository connections) : base(connections)
+            public TestMatchmakingService(LocalPlayerConnectionRepository connections) : base(connections)
             {
             }
 

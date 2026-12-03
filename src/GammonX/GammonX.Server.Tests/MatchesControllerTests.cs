@@ -331,7 +331,7 @@ namespace GammonX.Server.Tests
             Assert.Equal(matchId, await JoinBotAsync());
         }
 
-		private sealed class MatchDuringQueueLookup(bool publishAfterRead) : LocalNormalMatchmakingService(new PlayerConnectionRepository())
+		private sealed class MatchDuringQueueLookup(bool publishAfterRead) : LocalNormalMatchmakingService(new LocalPlayerConnectionRepository())
 		{
 			public override bool TryFindTicket(Guid queueId, out LobbyTicket? entry)
 			{

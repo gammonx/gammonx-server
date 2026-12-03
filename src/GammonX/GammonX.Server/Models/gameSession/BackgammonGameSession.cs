@@ -1,9 +1,7 @@
-﻿using GammonX.Engine.Services;
-using GammonX.Engine.Models;
+using GammonX.Engine.Services;
 
 using GammonX.Models.Enums;
-
-using GammonX.Server.Contracts;
+using GammonX.Models.Contracts;
 
 namespace GammonX.Server.Models.gameSession
 {
@@ -37,6 +35,11 @@ namespace GammonX.Server.Models.gameSession
 	// <inheritdoc />
 	public sealed class BackgammonGameSession : GameSessionImpl, IDoublingCubeGameSession
 	{
+        internal BackgammonGameSession(Guid matchId, GameSessionState state, IBoardService boardService, IDiceService diceService)
+            : base(matchId, state, boardService, diceService)
+        {
+        }
+
 		private BackgammonGameSession(BackgammonGameSession source) : base(source)
 		{
 			// pass

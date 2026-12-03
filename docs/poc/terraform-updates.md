@@ -1,0 +1,5 @@
+- game service <> sqs policy allow GetQueueAttributesAsync
+- env variables
+    - WORK_QUEUE__PLAYER_CREATED_QUEUE_URL
+    - AWS__DYNAMODB_CACHE_TABLENAME
+- create new dynamodb table for cache

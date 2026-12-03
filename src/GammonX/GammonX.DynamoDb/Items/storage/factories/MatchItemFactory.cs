@@ -11,29 +11,29 @@ namespace GammonX.DynamoDb.Items
 	public class MatchItemFactory : IItemFactory<MatchItem>
 	{
 		// <inheritdoc />
-		public string PKFormat => "MATCH#{0:D}";
+		public string PKFormat => StorageKeyFormats.MatchPartition;
 
 		// <inheritdoc />
-		public string SKFormat => "DETAILS#{0}";
+		public string SKFormat => StorageKeyFormats.MatchDetails;
 
 		// <inheritdoc />
-		public string SKPrefix => "DETAILS#";
+		public string SKPrefix => StorageKeyFormats.DetailsPrefix;
 
 		// <inheritdoc />
-		public string GSI1PKFormat => "PLAYER#{0:D}";
+		public string GSI1PKFormat => StorageKeyFormats.PlayerPartition;
 
 		/// <summary>
 		/// Format for GSI1SK like 'MATCH#{Variant}#{Type}#{Modus}#{WON|LOST|NOTFINISHED#{PlayerId}'.
 		/// </summary>
-		public string GSI1SKFormat => "MATCH#{0}#{1}#{2}#{3}";
+		public string GSI1SKFormat => StorageKeyFormats.MatchIndex;
 
 		/// <summary>
 		/// Format for GSI1SK like 'MATCH#{variant}#{type}#{modus}'
 		/// </summary>
-		public string GSI1SKAllFormat => "MATCH#{0}#{1}#{2}";
+		public string GSI1SKAllFormat => StorageKeyFormats.MatchIndexFilter;
 
 		// <inheritdoc />
-		public string GSI1SKPrefix => "MATCH#";
+		public string GSI1SKPrefix => StorageKeyFormats.MatchPrefix;
 
 		// <inheritdoc />
 		public MatchItem CreateItem(Dictionary<string, AttributeValue> item)
@@ -76,10 +76,10 @@ namespace GammonX.DynamoDb.Items
 			var resultStr = item.Result.ToString();
 			var itemDict = new Dictionary<string, AttributeValue>
 			{
-				{ "PK", new AttributeValue(item.PK) },
-				{ "SK", new AttributeValue(item.SK) },
-				{ "GSI1PK", new AttributeValue(item.GSI1PK) },
-				{ "GSI1SK", new AttributeValue(item.GSI1SK) },
+				{ KeyAttributes.PK, new AttributeValue(item.PK) },
+				{ KeyAttributes.SK, new AttributeValue(item.SK) },
+				{ KeyAttributes.GSI1PK, new AttributeValue(item.GSI1PK) },
+				{ KeyAttributes.GSI1SK, new AttributeValue(item.GSI1SK) },
 				{ "ItemType", new AttributeValue(item.ItemType) },
 				{ "Id", new AttributeValue(item.Id.ToString("D")) },
 				{ "PlayerId", new AttributeValue(item.PlayerId.ToString("D")) },

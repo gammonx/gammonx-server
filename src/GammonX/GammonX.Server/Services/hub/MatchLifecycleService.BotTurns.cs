@@ -2,8 +2,9 @@ using GammonX.Diagnostics.Server;
 
 using GammonX.Engine.Models;
 
-using GammonX.Server.Bot;
+using GammonX.Models.Contracts;
 
+using GammonX.Server.Bot;
 using GammonX.Server.Contracts;
 using GammonX.Server.Models;
 

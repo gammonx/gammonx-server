@@ -7,7 +7,7 @@ namespace GammonX.Server.Services
     /// <summary>
     /// Tracks the current live connection for each player in this server process.
     /// </summary>
-    public sealed class PlayerConnectionRepository : IPlayerConnectionRepository
+    public sealed class LocalPlayerConnectionRepository : IPlayerConnectionRepository
     {
         private readonly ConcurrentDictionary<Guid, Lazy<PlayerConnection>> _connections = new();
 

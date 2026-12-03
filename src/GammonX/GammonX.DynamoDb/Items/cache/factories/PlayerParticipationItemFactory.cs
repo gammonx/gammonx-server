@@ -5,7 +5,10 @@ namespace GammonX.DynamoDb.Items;
 /// <summary>
 /// Maps PlayerParticipation records to and from DynamoDB attributes.
 /// </summary>
-public sealed class PlayerParticipationItemFactory() : DistCacheItemFactory<PlayerParticipationItem>("PLAYER#{0:N}", "PARTICIPATION", "PARTICIPATION")
+public sealed class PlayerParticipationItemFactory() : DistCacheItemFactory<PlayerParticipationItem>(
+    CacheKeyFactory.PlayerPartitionFormat,
+    CacheKeyFactory.ParticipationSortKey,
+    CacheKeyFactory.ParticipationSortKey)
 {
     /// <inheritdoc />
     protected override void Write(PlayerParticipationItem item, Dictionary<string, AttributeValue> attributes)

@@ -6,9 +6,9 @@ namespace GammonX.Server.Tests.Repository
 {
     public class PlayerConnectionRepositoryTests
     {
-        private static PlayerConnectionRepository CreateRepo()
+        private static LocalPlayerConnectionRepository CreateRepo()
         {
-            return new PlayerConnectionRepository();
+            return new LocalPlayerConnectionRepository();
         }
 
         [Fact]
@@ -137,7 +137,7 @@ namespace GammonX.Server.Tests.Repository
         {
             var id = Guid.NewGuid();
 
-            var repo = new PlayerConnectionRepository();
+            var repo = new LocalPlayerConnectionRepository();
 
             var tasks = Enumerable.Range(0, 50)
                 .Select(_ => Task.Run(() =>

@@ -41,15 +41,15 @@ public abstract class DistCacheItemFactory<T>(
     {
         var attributes = new Dictionary<string, AttributeValue>
         {
-            ["PK"] = new(item.PK),
-            ["SK"] = new(item.SK),
+            [KeyAttributes.PK] = new(item.PK),
+            [KeyAttributes.SK] = new(item.SK),
             ["ItemType"] = new(item.ItemType)
         };
 
         if (item.GSI1PK is { } partition && item.GSI1SK is { } sortKey)
         {
-            attributes["GSI1PK"] = new(partition);
-            attributes["GSI1SK"] = new(sortKey);
+            attributes[KeyAttributes.GSI1PK] = new(partition);
+            attributes[KeyAttributes.GSI1SK] = new(sortKey);
         }
 
         Write(item, attributes);

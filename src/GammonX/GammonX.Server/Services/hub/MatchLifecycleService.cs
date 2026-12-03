@@ -1,4 +1,5 @@
 using GammonX.Models.Enums;
+using GammonX.Models.Contracts;
 
 using GammonX.Server.Contracts;
 using GammonX.Server.Extensions;

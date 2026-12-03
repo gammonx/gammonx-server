@@ -1,11 +1,13 @@
 using GammonX.Engine.Extensions;
 using GammonX.Engine.Services;
-using GammonX.Mars.NN.Models;
+
 using GammonX.Mars.NN.Nets;
 using GammonX.Mars.NN.Services;
 using GammonX.Mars.Training.Generator;
+
 using GammonX.Models.Contracts;
 using GammonX.Models.Enums;
+
 using Microsoft.Extensions.Hosting;
 
 using static TorchSharp.torch;

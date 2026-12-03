@@ -2,6 +2,7 @@
 using GammonX.Engine.Services;
 
 using GammonX.Models;
+using GammonX.Models.Contracts;
 using GammonX.Models.Enums;
 
 using GammonX.Server.Bot;
@@ -30,8 +31,8 @@ namespace GammonX.Server.Tests.Integration
     {
         private readonly HttpClient _wildBgClient = new() { BaseAddress = new Uri("http://localhost:8082/bot/wildbg/") };
         private readonly MarsClient _marsClient = new(null, null) { BaseAddress = new Uri("http://localhost:8083/bot/mars/") };
-        private readonly MatchSessionRepository _matchRepo;
-        private readonly PlayerConnectionRepository _playerConnRepo;
+        private readonly LocalMatchSessionRepository _matchRepo;
+        private readonly LocalPlayerConnectionRepository _playerConnRepo;
         private readonly IDiceServiceFactory _diceFactory;
         private readonly IBotService _wildBgBot;
         private readonly IBotService _marsBot;
@@ -50,11 +51,11 @@ namespace GammonX.Server.Tests.Integration
 
         public MatchHubTests()
         {
-            _playerConnRepo = new PlayerConnectionRepository();
+            _playerConnRepo = new LocalPlayerConnectionRepository();
             _diceFactory = new DiceServiceFactory();
             var gameSessionFactory = new GameSessionFactory(_diceFactory);
             var matchSessionFactory = new MatchSessionFactory(gameSessionFactory);
-            _matchRepo = new MatchSessionRepository(matchSessionFactory);
+            _matchRepo = new LocalMatchSessionRepository(matchSessionFactory);
             _normalService = new LocalNormalMatchmakingService(_playerConnRepo);
 
             var mockScopeFactory = new Mock<IServiceScopeFactory>();
@@ -78,7 +79,7 @@ namespace GammonX.Server.Tests.Integration
             compositeService.AddService(MatchModus.Bot, _botMatchService);
             _wildBgBot = new WildbgBotService(_wildBgClient);
             _marsBot = new MarsBotService(_marsClient);
-            _cancellationTokenService = new CancellationTokenServiceImpl();
+            _cancellationTokenService = new LocalCancelTokenService();
             _botRecovery = new BotTurnRecoveryService(_cancellationTokenService, _deadlineClock);
             _hub = new MatchLobbyHub(BuildServiceProvider(compositeService));
         }
@@ -2948,7 +2949,7 @@ namespace GammonX.Server.Tests.Integration
             {
                 Assert.NotNull(afterFirst.Get());
                 Assert.False(firstExpiry.IsCompleted);
-                Assert.Equal(2, ((CancellationTokenServiceImpl)_cancellationTokenService).Count);
+                Assert.Equal(2, ((LocalCancelTokenService)_cancellationTokenService).Count);
             }
             _deadlineClock.SetUtcNow(_deadlineClock.GetUtcNow() + second.DisconnectGracePeriod);
             _deadlineClock.FireDueTimers();
@@ -2956,7 +2957,7 @@ namespace GammonX.Server.Tests.Integration
 
             // Assert
             Assert.Null(_matchRepo.Get(match.Id));
-            Assert.Equal(0, ((CancellationTokenServiceImpl)_cancellationTokenService).Count);
+            Assert.Equal(0, ((LocalCancelTokenService)_cancellationTokenService).Count);
             Assert.Empty(_completedMatches);
         }
 
@@ -2984,7 +2985,7 @@ namespace GammonX.Server.Tests.Integration
                 Assert.Equal(0, _matchRepo.Count);
                 Assert.Null(_playerConnRepo.Get(match.Player1.Id));
                 Assert.Null(_playerConnRepo.Get(match.Player2.Id));
-                Assert.Equal(0, ((CancellationTokenServiceImpl)_cancellationTokenService).Count);
+                Assert.Equal(0, ((LocalCancelTokenService)_cancellationTokenService).Count);
             }
         }
 
@@ -3012,7 +3013,7 @@ namespace GammonX.Server.Tests.Integration
             // Assert
             Assert.True(expiry.IsCompletedSuccessfully);
             Assert.True(disconnect.IsCompletedSuccessfully);
-            Assert.Equal(0, ((CancellationTokenServiceImpl)_cancellationTokenService).Count);
+            Assert.Equal(0, ((LocalCancelTokenService)_cancellationTokenService).Count);
             Assert.False(lease.Get()!.IsMatchOver());
             Assert.Empty(_completedMatches);
         }

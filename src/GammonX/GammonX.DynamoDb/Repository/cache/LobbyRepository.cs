@@ -3,9 +3,7 @@ using System.Text.Json;
 
 using Amazon.DynamoDBv2.Model;
 
-using GammonX.DynamoDb;
 using GammonX.DynamoDb.Items;
-using GammonX.DynamoDb.Repository;
 using GammonX.Models.Contracts;
 using GammonX.Models.Enums;
 
@@ -15,21 +13,32 @@ using GammonX.Models.Helpers;
 
 using Microsoft.Extensions.Options;
 
-namespace GammonX.Lambda.Services;
+namespace GammonX.DynamoDb.Repository;
 
-internal sealed partial class LobbyRepository(
+/// <inheritdoc />
+public sealed partial class LobbyRepository(
     IDynamoDbRepository repository, 
     IOptions<DynamoDbOptions> options, 
     TimeProvider clock)
+    : ICacheRepository
 {
-    private const string Absent = "attribute_not_exists(PK)";
+    private const string Absent = $"attribute_not_exists({KeyAttributes.PK})";
 
-    private const string Pending = "attribute_exists(PK) AND attribute_not_exists(MatchId)";
+    private const string Pending = $"attribute_exists({KeyAttributes.PK}) AND attribute_not_exists(MatchId)";
     
     private readonly string _table = options.Value.DYNAMODB_CACHE_TABLENAME;
 
-    internal async Task<DistLobbyResult> ExecuteAsync(string operation, Guid? actor, DistLobbyCommand command, CancellationToken token)
+    /// <inheritdoc />
+    public async Task<TResult> ExecuteAsync<TCommand, TResult>(
+        string operation, 
+        Guid? actor, 
+        TCommand command, 
+        CancellationToken token)
+        where TResult : DistResultBase
     {
+        var lobbyCommand = command as DistLobbyCommand;
+        ArgumentNullException.ThrowIfNull(lobbyCommand, nameof(command));
+
         var mutation = operation 
             is LobbyCommands.Join 
             or LobbyCommands.Resume
@@ -39,9 +48,9 @@ internal sealed partial class LobbyRepository(
             or LobbyCommands.Retire 
             or LobbyCommands.Release;
 
-        if (mutation && command.RequestId == Guid.Empty)
+        if (mutation && lobbyCommand.RequestId == Guid.Empty)
         {
-            return new(DistLobbyOutcome.Invalid);
+            return (TResult)(new DistLobbyResult(CacheOperationOutcome.Invalid) as DistResultBase);
         }
 
         // Bind a receipt to all arguments, including the service-verified player.
@@ -51,27 +60,27 @@ internal sealed partial class LobbyRepository(
         {
             token.ThrowIfCancellationRequested();
 
-            if (mutation && await ReadAsync<LobbyReceipt>(command.RequestId, token) is { } receipt)
+            if (mutation && await ReadAsync<LobbyReceipt>(lobbyCommand.RequestId, token) is { } receipt)
             {
                 return receipt.Fingerprint == fingerprint
-                    ? JsonSerializer.Deserialize<DistLobbyResult>(receipt.Result)!
-                    : new(DistLobbyOutcome.Conflict);
+                    ? JsonSerializer.Deserialize<TResult>(receipt.Result)!
+                    : (TResult)(new DistLobbyResult(CacheOperationOutcome.Conflict) as DistResultBase);
             }
 
             var writes = new List<TransactWriteItem>();
             var now = clock.GetUtcNow();
             var result = operation switch
             {
-                LobbyCommands.Join or LobbyCommands.Resume => await JoinAsync(actor!.Value, command, now, writes, operation == LobbyCommands.Resume, token),
-                LobbyCommands.Status or LobbyCommands.Cancel => await ParticipantAsync(operation, actor!.Value, command, now, writes, token),
-                LobbyCommands.Expire => await ExpireAsync(command, now, writes, token),
-                LobbyCommands.Pair => await PairAsync(command, now, writes, token),
-                LobbyCommands.Lobby => await LobbyAsync(command.Id, token),
-                LobbyCommands.Retire => await RetireAsync(command, writes, token),
-                LobbyCommands.Participation => await ParticipationAsync(command.Id, now, token),
-                LobbyCommands.Release => await ReleaseAsync(command, writes, token),
-                LobbyCommands.Candidates or LobbyCommands.Lobbies => await PageAsync(operation, command, token),
-                _ => new DistLobbyResult(DistLobbyOutcome.Invalid)
+                LobbyCommands.Join or LobbyCommands.Resume => await JoinAsync(actor!.Value, lobbyCommand, now, writes, operation == LobbyCommands.Resume, token),
+                LobbyCommands.Status or LobbyCommands.Cancel => await ParticipantAsync(operation, actor!.Value, lobbyCommand, now, writes, token),
+                LobbyCommands.Expire => await ExpireAsync(lobbyCommand, now, writes, token),
+                LobbyCommands.Pair => await PairAsync(lobbyCommand, now, writes, token),
+                LobbyCommands.Lobby => await LobbyAsync(lobbyCommand.Id, token),
+                LobbyCommands.Retire => await RetireAsync(lobbyCommand, writes, token),
+                LobbyCommands.Participation => await ParticipationAsync(lobbyCommand.Id, now, token),
+                LobbyCommands.Release => await ReleaseAsync(lobbyCommand, writes, token),
+                LobbyCommands.Candidates or LobbyCommands.Lobbies => await PageAsync(operation, lobbyCommand, token),
+                _ => new DistLobbyResult(CacheOperationOutcome.Invalid)
             };
 
             if (result == null)
@@ -83,25 +92,25 @@ internal sealed partial class LobbyRepository(
             // A concurrent copy may have committed between the receipt and domain reads.
             if (mutation && writes.Count == 0)
             {
-                if (await ReadAsync<LobbyReceipt>(command.RequestId, token) != null)
+                if (await ReadAsync<LobbyReceipt>(lobbyCommand.RequestId, token) != null)
                 {
                     continue;
                 }
-                return result;
+                return (TResult)(result as DistResultBase);
             }
 
             if (mutation)
             {
-                writes.Add(Put(new LobbyReceipt(command.RequestId, fingerprint!, JsonSerializer.Serialize(result)), Absent));
+                writes.Add(Put(new LobbyReceipt(lobbyCommand.RequestId, fingerprint!, JsonSerializer.Serialize(result)), Absent));
             }
             if (writes.Count == 0)
             {
-                return result;
+                return (TResult)(result as DistResultBase);
             }
             try
             {
                 await repository.TransactWriteAsync(DynamoDbTableType.DistCache, writes, token);
-                return result;
+                return (TResult)(result as DistResultBase);
             }
             catch (TransactionCanceledException ex) when (ex.CancellationReasons?.Any(reason =>
                 reason.Code is "ConditionalCheckFailed" or "TransactionConflict") == true)
@@ -122,7 +131,7 @@ internal sealed partial class LobbyRepository(
         if (command.Queue is not { } queue || !ValidQueue(queue) || !double.IsFinite(command.Rating) ||
             (queue.Mode == MatchModus.Bot && queue.BotLevel.GetPlayerId() == actor))
         {
-            return new(DistLobbyOutcome.Invalid);
+            return new(CacheOperationOutcome.Invalid);
         }
         queue = queue.Mode == MatchModus.Bot ? queue : queue with { BotLevel = BotLevel.Unknown };
         var reservation = await ReadAsync<PlayerParticipationItem>(actor, token);
@@ -139,16 +148,16 @@ internal sealed partial class LobbyRepository(
             {
                 if (Ticket(current).Queue != queue)
                 {
-                    return new(DistLobbyOutcome.Conflict);
+                    return new(CacheOperationOutcome.Conflict);
                 }
                 writes.Add(Check(reservation, "TicketId = :ticket", Values(":ticket", current.TicketId)));
                 writes.Add(Check(current, current.MatchId.HasValue ? "attribute_exists(MatchId)" : Pending + " AND LastSeenAt >= :cutoff",
                     current.MatchId.HasValue ? null : Cutoff(now)));
-                return new(DistLobbyOutcome.Ok, Ticket(current));
+                return new(CacheOperationOutcome.Ok, Ticket(current));
             }
             if (resumeOnly)
             {
-                return new(DistLobbyOutcome.Missing);
+                return new(CacheOperationOutcome.Missing);
             }
             writes.Add(Delete(current, Pending + " AND LastSeenAt < :cutoff", Cutoff(now)));
             reservationCondition = "TicketId = :ticket AND attribute_not_exists(MatchId)";
@@ -157,7 +166,7 @@ internal sealed partial class LobbyRepository(
 
         if (resumeOnly)
         {
-            return new(DistLobbyOutcome.Missing);
+            return new(CacheOperationOutcome.Missing);
         }
         Guid? matchId = queue.Mode == MatchModus.Bot ? Guid.NewGuid() : null;
         var ticket = new QueueTicketItem(command.RequestId, actor, queue.Variant, queue.Mode, queue.Type,
@@ -169,7 +178,7 @@ internal sealed partial class LobbyRepository(
             writes.Add(Put(new LobbyItem(matchId.Value, actor, queue.BotLevel.GetPlayerId(), queue.Variant, queue.Mode,
                 queue.Type, queue.BotLevel, now + LobbyRules.StartTimeout), Absent));
         }
-        return new(DistLobbyOutcome.Ok, Ticket(ticket));
+        return new(CacheOperationOutcome.Ok, Ticket(ticket));
     }
 
     private async Task<DistLobbyResult> ParticipantAsync(string operation, Guid actor, DistLobbyCommand command, DateTimeOffset now,
@@ -177,25 +186,25 @@ internal sealed partial class LobbyRepository(
     {
         if (command.Renew && (command.RenewAt == null || command.RenewAt > now.AddSeconds(5)))
         {
-            return new(DistLobbyOutcome.Invalid);
+            return new(CacheOperationOutcome.Invalid);
         }
         var reservation = await ReadAsync<PlayerParticipationItem>(actor, token);
         if (reservation == null || (reservation.TicketId != command.Id && reservation.MatchId != command.Id))
         {
-            return new(DistLobbyOutcome.Missing);
+            return new(CacheOperationOutcome.Missing);
         }
         var ticket = await ReadAsync<QueueTicketItem>(reservation.TicketId, token);
         if (ticket == null || ticket.PlayerId != actor || (command.Mode != MatchModus.Unknown && ticket.Mode != command.Mode))
         {
-            return new(DistLobbyOutcome.Missing);
+            return new(CacheOperationOutcome.Missing);
         }
         if (ticket.MatchId.HasValue)
         {
-            return new(DistLobbyOutcome.Matched, Ticket(ticket));
+            return new(CacheOperationOutcome.Matched, Ticket(ticket));
         }
         if (!IsLive(ticket, now))
         {
-            return new(DistLobbyOutcome.Expired);
+            return new(CacheOperationOutcome.Expired);
         }
         if (operation == LobbyCommands.Cancel)
         {
@@ -209,7 +218,7 @@ internal sealed partial class LobbyRepository(
             ticket = ticket with { LastSeenAt = now, LastPollAt = renewal.ToUniversalTime() };
             writes.Add(Put(ticket, Pending + " AND LastSeenAt = :seen AND LastSeenAt >= :cutoff AND (attribute_not_exists(LastPollAt) OR LastPollAt < :poll)", condition));
         }
-        return new(DistLobbyOutcome.Ok, Ticket(ticket));
+        return new(CacheOperationOutcome.Ok, Ticket(ticket));
     }
 
     private async Task<DistLobbyResult> ExpireAsync(DistLobbyCommand command, DateTimeOffset now, List<TransactWriteItem> writes, CancellationToken token)
@@ -217,14 +226,14 @@ internal sealed partial class LobbyRepository(
         var ticket = await ReadAsync<QueueTicketItem>(command.Id, token);
         if (ticket == null)
         {
-            return new(DistLobbyOutcome.Missing);
+            return new(CacheOperationOutcome.Missing);
         }
         if (ticket.MatchId.HasValue || IsLive(ticket, now))
         {
-            return new(DistLobbyOutcome.Conflict);
+            return new(CacheOperationOutcome.Conflict);
         }
         Discard(ticket, Pending + " AND LastSeenAt < :cutoff", now, writes);
-        return new(DistLobbyOutcome.Ok);
+        return new(CacheOperationOutcome.Ok);
     }
 
     private void Discard(QueueTicketItem ticket, string condition, DateTimeOffset now, List<TransactWriteItem> writes)
@@ -240,15 +249,15 @@ internal sealed partial class LobbyRepository(
         var second = command.OtherId is Guid other ? await ReadAsync<QueueTicketItem>(other, token) : null;
         if (first == null || (command.OtherId.HasValue && second == null))
         {
-            return new(DistLobbyOutcome.Missing);
+            return new(CacheOperationOutcome.Missing);
         }
         if (first.MatchId.HasValue || second?.MatchId != null)
         {
-            return new(DistLobbyOutcome.Conflict);
+            return new(CacheOperationOutcome.Conflict);
         }
         if (!IsLive(first, now) || (second != null && !IsLive(second, now)))
         {
-            return new(DistLobbyOutcome.Expired);
+            return new(CacheOperationOutcome.Expired);
         }
         if (second != null)
         {
@@ -256,13 +265,13 @@ internal sealed partial class LobbyRepository(
                 command.BotLevel != BotLevel.Unknown ||
                 (first.Mode == MatchModus.Ranked && !LobbyRules.Eligible(first.Rating, first.EnqueuedAt, second.Rating, second.EnqueuedAt, now)))
             {
-                return new(DistLobbyOutcome.Invalid);
+                return new(CacheOperationOutcome.Invalid);
             }
         }
         else if (first.Mode != MatchModus.Ranked || !Enum.IsDefined(command.BotLevel) ||
             command.BotLevel == BotLevel.Unknown || command.BotLevel.GetPlayerId() == first.PlayerId)
         {
-            return new(DistLobbyOutcome.Invalid);
+            return new(CacheOperationOutcome.Invalid);
         }
         var matchId = command.RequestId;
         var lobby = new LobbyItem(matchId, first.PlayerId, second?.PlayerId ?? command.BotLevel.GetPlayerId(), first.Variant,
@@ -273,7 +282,7 @@ internal sealed partial class LobbyRepository(
         {
             Claim(second);
         }
-        return new(DistLobbyOutcome.Ok, Lobby: Lobby(lobby));
+        return new(CacheOperationOutcome.Ok, Lobby: Lobby(lobby));
 
         void Claim(QueueTicketItem ticket)
         {
@@ -292,7 +301,7 @@ internal sealed partial class LobbyRepository(
         {
             lobby = await ReadAsync<LobbyItem>(matchId, token);
         }
-        return lobby == null ? new(DistLobbyOutcome.Missing) : new(DistLobbyOutcome.Ok, Lobby: Lobby(lobby));
+        return lobby == null ? new(CacheOperationOutcome.Missing) : new(CacheOperationOutcome.Ok, Lobby: Lobby(lobby));
     }
 
     private async Task<DistLobbyResult> ParticipationAsync(Guid player, DateTimeOffset now, CancellationToken token)
@@ -300,10 +309,10 @@ internal sealed partial class LobbyRepository(
         var reservation = await ReadAsync<PlayerParticipationItem>(player, token);
         if (reservation?.MatchId is Guid id)
         {
-            return new(await ReadAsync<LobbyItem>(id, token) == null ? DistLobbyOutcome.Missing : DistLobbyOutcome.Ok);
+            return new(await ReadAsync<LobbyItem>(id, token) == null ? CacheOperationOutcome.Missing : CacheOperationOutcome.Ok);
         }
         var pending = reservation == null ? null : await ReadAsync<QueueTicketItem>(reservation.TicketId, token);
-        return new(pending != null && IsLive(pending, now) ? DistLobbyOutcome.Ok : DistLobbyOutcome.Missing);
+        return new(pending != null && IsLive(pending, now) ? CacheOperationOutcome.Ok : CacheOperationOutcome.Missing);
     }
 
     private async Task<DistLobbyResult> RetireAsync(DistLobbyCommand command, List<TransactWriteItem> writes, CancellationToken token)
@@ -311,14 +320,14 @@ internal sealed partial class LobbyRepository(
         var lobby = await ReadAsync<LobbyItem>(command.Id, token);
         if (lobby == null)
         {
-            return new(DistLobbyOutcome.Missing);
+            return new(CacheOperationOutcome.Missing);
         }
         // Deadlines are immutable. Recheck a discovered lobby against the storage clock before retiring it.
         if (command.Until is { } cutoff && (lobby.ExpiresAt > cutoff || lobby.ExpiresAt > clock.GetUtcNow()))
         {
-            return new(DistLobbyOutcome.Conflict);
+            return new(CacheOperationOutcome.Conflict);
         }
-        writes.Add(Delete(lobby, "attribute_exists(PK)"));
+        writes.Add(Delete(lobby, $"attribute_exists({KeyAttributes.PK})"));
         if (command.Release)
         {
             await ReleaseAsync(new(lobby.FirstPlayerId, OtherId: lobby.MatchId), writes, token);
@@ -327,7 +336,7 @@ internal sealed partial class LobbyRepository(
                 await ReleaseAsync(new(player, OtherId: lobby.MatchId), writes, token);
             }
         }
-        return new(DistLobbyOutcome.Ok);
+        return new(CacheOperationOutcome.Ok);
     }
 
     private async Task<DistLobbyResult> ReleaseAsync(DistLobbyCommand command, List<TransactWriteItem> writes, CancellationToken token)
@@ -335,7 +344,7 @@ internal sealed partial class LobbyRepository(
         var reservation = await ReadAsync<PlayerParticipationItem>(command.Id, token);
         if (reservation == null || command.OtherId != (reservation.MatchId ?? reservation.TicketId))
         {
-            return new(DistLobbyOutcome.Missing);
+            return new(CacheOperationOutcome.Missing);
         }
         var condition = reservation.MatchId.HasValue ? "MatchId = :fence" : "TicketId = :fence AND attribute_not_exists(MatchId)";
         var fence = Values(":fence", command.OtherId.Value);
@@ -344,7 +353,7 @@ internal sealed partial class LobbyRepository(
         {
             writes.Add(Delete(ticket, condition, fence));
         }
-        return new(DistLobbyOutcome.Ok);
+        return new(CacheOperationOutcome.Ok);
     }
 
     private static bool ValidQueue(DistLobbyQueue queue)
@@ -402,7 +411,7 @@ internal sealed partial class LobbyRepository(
 
     private static Dictionary<string, AttributeValue> Key(DistCacheItem item)
     {
-        return new() { ["PK"] = new(item.PK), ["SK"] = new(item.SK) };
+        return new() { [KeyAttributes.PK] = new(item.PK), [KeyAttributes.SK] = new(item.SK) };
     }
 
     private static Dictionary<string, AttributeValue> Values(string name, Guid id)

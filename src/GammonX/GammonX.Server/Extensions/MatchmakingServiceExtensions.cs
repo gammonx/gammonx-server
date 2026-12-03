@@ -1,3 +1,4 @@
+using GammonX.Models.Contracts;
 using GammonX.Models.Enums;
 
 using GammonX.Server.Services;
@@ -42,7 +43,9 @@ internal static class MatchmakingServiceExtensions
         
         services.AddKeyedSingleton<IMatchmakingService, LocalUnknownMatchmakingService>(MatchModus.Unknown);
         services.AddSingleton<DistLobbyCount>();
-        services.AddSingleton<ILobbyClient, LobbyClient>();
+        services.AddKeyedSingleton<IDistCacheClient, LobbyClient>(typeof(LobbyCommands));
+        services.AddKeyedSingleton<IDistCacheClient, MatchSessionClient>(typeof(SessionCommands));
+        services.AddKeyedSingleton<IMatchSessionRepository, DistMatchSessionRepository>("DISTRIBUTED");
         
         foreach (var mode in new[] { MatchModus.Normal, MatchModus.Ranked, MatchModus.Bot })
         {

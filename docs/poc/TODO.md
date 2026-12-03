@@ -5,6 +5,8 @@
 - make game service stateless
     - dynamodb as cache persistence
     - AWS ElasticCache as web socket backplate
+- fix bot queue join on client
+- reconnect issue
 
 ## TODO
 - invite friend by link

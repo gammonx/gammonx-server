@@ -2,19 +2,22 @@ using System.Buffers;
 
 using GammonX.Engine.Models;
 using GammonX.Engine.Services;
+
 using GammonX.Models.Enums;
 using GammonX.Models.Helpers;
-using GammonX.Server;
+
 using GammonX.Server.Contracts;
-using GammonX.Diagnostics.Server;
 using GammonX.Server.Models;
 using GammonX.Server.Services;
+
+using GammonX.Diagnostics.Server;
 
 using Microsoft.AspNetCore.SignalR;
 using Microsoft.AspNetCore.SignalR.Protocol;
 using Microsoft.Extensions.Options;
 
 using MatchType = GammonX.Models.Enums.MatchType;
+using GammonX.Models.Contracts;
 
 namespace GammonX.Server.Performance;
 
@@ -197,9 +200,9 @@ internal sealed record RunSimulationModel(string Name, GameModus Variant, int Di
     /// </summary>
     /// <param name="rolled">Whether to commit the fixture dice before sampling.</param>
     /// <returns>The repository containing the prepared match.</returns>
-    private MatchSessionRepository CreateRepository(bool rolled)
+    private LocalMatchSessionRepository CreateRepository(bool rolled)
     {
-        var repository = new MatchSessionRepository(new MatchSessionFactory(new GameSessionFactory(new FixedDiceFactory(Die1, Die2))));
+        var repository = new LocalMatchSessionRepository(new MatchSessionFactory(new GameSessionFactory(new FixedDiceFactory(Die1, Die2))));
         var lease = Acquire(repository);
         try
         {
@@ -222,7 +225,7 @@ internal sealed record RunSimulationModel(string Name, GameModus Variant, int Di
         return repository;
     }
 
-    private static MatchSessionRepository.MatchSessionLease Acquire(MatchSessionRepository repository)
+    private static LocalMatchSessionRepository.MatchSessionLease Acquire(LocalMatchSessionRepository repository)
     {
         var task = repository.AcquireStateAsync(Match);
         if (!task.IsCompletedSuccessfully)
@@ -234,10 +237,10 @@ internal sealed record RunSimulationModel(string Name, GameModus Variant, int Di
 
     private sealed class TurnCommand : IDisposable
     {
-        internal MatchSessionRepository.MatchSessionLease Lease { get; }
+        internal LocalMatchSessionRepository.MatchSessionLease Lease { get; }
         internal IMatchSessionModel Match { get; }
 
-        internal TurnCommand(MatchSessionRepository repository)
+        internal TurnCommand(LocalMatchSessionRepository repository)
         {
             Lease = Acquire(repository);
             Match = Lease.Get()!;

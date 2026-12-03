@@ -1,4 +1,4 @@
-﻿using Amazon.Lambda.APIGatewayEvents;
+using Amazon.Lambda.APIGatewayEvents;
 using Amazon.Lambda.Core;
 using Amazon.Lambda.RuntimeSupport;
 using Amazon.Lambda.Serialization.SystemTextJson;
@@ -170,7 +170,7 @@ namespace GammonX.Lambda
                     var error = ContractExtensions.ToResponse("An error occurred while handling the api request");
                     return CreateGatewayResponse(500, error);
                 }
-                if (result is Handlers.LobbyGatewayResult lobby)
+                if (result is Handlers.CacheGatewayResult lobby)
                 {
                     return lobby.ToResponse();
                 }

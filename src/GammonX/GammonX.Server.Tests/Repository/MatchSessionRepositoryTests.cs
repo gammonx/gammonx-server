@@ -183,9 +183,9 @@ namespace GammonX.Server.Tests.Repository
             Assert.False(query.Commit()); // A state query never loads a working match.
         }
 
-        private static MatchSessionRepository CreateRepo()
+        private static LocalMatchSessionRepository CreateRepo()
         {
-            return new MatchSessionRepository(new MatchSessionFactory(new GameSessionFactory(new DiceServiceFactory())));
+            return new LocalMatchSessionRepository(new MatchSessionFactory(new GameSessionFactory(new DiceServiceFactory())));
         }
 
         [Fact]

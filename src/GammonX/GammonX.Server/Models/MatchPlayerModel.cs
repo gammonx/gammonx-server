@@ -1,8 +1,35 @@
-﻿namespace GammonX.Server.Models
+using GammonX.Models.Contracts;
+using GammonX.Server.Contracts;
+
+namespace GammonX.Server.Models
 {
 	public class MatchPlayerModel : ICloneable
 	{
-		private readonly PlayerConnection _playerConnection;
+		private PlayerConnection _playerConnection;
+
+        internal void BindConnection(Services.IPlayerConnectionRepository connections)
+        {
+            if (Claimed && !IsBot && connections.Get(Id) is { } live)
+            {
+                _playerConnection = live;
+            }
+        }
+
+        internal SeatState Capture()
+        {
+            return new(IsBot, NextGameAccepted, LastSeenUtc);
+        }
+
+        internal static MatchPlayerModel Restore(PlayerContract player, SeatState seat)
+        {
+            var connection = new PlayerConnection(player.Id, seat.IsBot ? Bot.WellKnownBotPlayers.ConnectionId : null, seat.LastSeenUtc);
+            return new(connection)
+            {
+                Points = player.Points.GetValueOrDefault(),
+                StartDiceRoll = player.StartDiceRoll,
+                NextGameAccepted = seat.NextGameAccepted
+            };
+        }
 
 		public MatchPlayerModel(PlayerConnection playerConnection)
 		{

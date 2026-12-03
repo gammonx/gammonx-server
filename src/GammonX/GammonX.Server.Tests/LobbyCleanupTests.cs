@@ -17,9 +17,9 @@ namespace GammonX.Server.Tests
 {
     public class LobbyCleanupTests
     {
-        private readonly PlayerConnectionRepository _connections = new();
-        private readonly MatchSessionRepository _matches = new(new MatchSessionFactory(new GameSessionFactory(new DiceServiceFactory())));
-        private readonly CancellationTokenServiceImpl _timers = new();
+        private readonly LocalPlayerConnectionRepository _connections = new();
+        private readonly LocalMatchSessionRepository _matches = new(new MatchSessionFactory(new GameSessionFactory(new DiceServiceFactory())));
+        private readonly LocalCancelTokenService _timers = new();
         private readonly Mock<IClientProxy> _client = new();
         private readonly Mock<IGroupManager> _groups = new();
 

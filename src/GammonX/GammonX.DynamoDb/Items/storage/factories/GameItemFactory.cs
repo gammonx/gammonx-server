@@ -11,24 +11,24 @@ namespace GammonX.DynamoDb.Items
 	public class GameItemFactory : IItemFactory<GameItem>
 	{
 		// <inheritdoc />
-		public string PKFormat => "MATCH#{0:D}";
+		public string PKFormat => StorageKeyFormats.MatchPartition;
 
 		// <inheritdoc />
-		public string SKPrefix => "GAME#";
+		public string SKPrefix => StorageKeyFormats.GamePrefix;
 
 		// <inheritdoc />
-		public string SKFormat => "GAME#{0:D}#{1}";
+		public string SKFormat => StorageKeyFormats.GameDetails;
 
 		// <inheritdoc />
-		public string GSI1PKFormat => "PLAYER#{0:D}";
+		public string GSI1PKFormat => StorageKeyFormats.PlayerPartition;
 
 		/// <summary>
 		/// Format for GSI1SK like 'GAME#{GameModus}#{WON|LOST|NOTFINISHED#{PlayerId}'.
 		/// </summary>
-		public string GSI1SKFormat => "GAME#{0}#{1}";
+		public string GSI1SKFormat => StorageKeyFormats.GameIndex;
 
 		// <inheritdoc />
-		public string GSI1SKPrefix => "GAME#";
+		public string GSI1SKPrefix => StorageKeyFormats.GamePrefix;
 
 		// <inheritdoc />
 		public GameItem CreateItem(Dictionary<string, AttributeValue> item)
@@ -67,10 +67,10 @@ namespace GammonX.DynamoDb.Items
 			var resultStr = item.Result.ToString();
 			var itemDict = new Dictionary<string, AttributeValue>
 			{
-				{ "PK", new AttributeValue(item.PK) },
-				{ "SK", new AttributeValue(item.SK) },
-				{ "GSI1PK", new AttributeValue(item.GSI1PK) },
-				{ "GSI1SK", new AttributeValue(item.GSI1SK) },
+				{ KeyAttributes.PK, new AttributeValue(item.PK) },
+				{ KeyAttributes.SK, new AttributeValue(item.SK) },
+				{ KeyAttributes.GSI1PK, new AttributeValue(item.GSI1PK) },
+				{ KeyAttributes.GSI1SK, new AttributeValue(item.GSI1SK) },
 				{ "ItemType", new AttributeValue(item.ItemType) },
 				{ "Id", new AttributeValue(item.Id.ToString("D")) },
 				{ "PlayerId", new AttributeValue(item.PlayerId.ToString("D")) },

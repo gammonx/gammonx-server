@@ -1,3 +1,5 @@
+using System.Globalization;
+
 using Amazon.DynamoDBv2.DataModel;
 
 namespace GammonX.DynamoDb.Items;
@@ -15,25 +17,25 @@ public abstract record DistCacheItem
     /// <summary>
     /// Gets the partition key.
     /// </summary>
-    [DynamoDBHashKey("PK")]
+    [DynamoDBHashKey(KeyAttributes.PK)]
     public abstract string PK { get; }
 
     /// <summary>
     /// Gets the sort key.
     /// </summary>
-    [DynamoDBRangeKey("SK")]
+    [DynamoDBRangeKey(KeyAttributes.SK)]
     public abstract string SK { get; }
 
     /// <summary>
     /// Gets the discovery partition while the record is indexed.
     /// </summary>
-    [DynamoDBGlobalSecondaryIndexHashKey("GSI1PK")]
+    [DynamoDBGlobalSecondaryIndexHashKey(KeyAttributes.GSI1PK)]
     public virtual string? GSI1PK => null;
 
     /// <summary>
     /// Gets the ordering key within the discovery partition.
     /// </summary>
-    [DynamoDBGlobalSecondaryIndexRangeKey("GSI1SK")]
+    [DynamoDBGlobalSecondaryIndexRangeKey(KeyAttributes.GSI1SK)]
     public virtual string? GSI1SK => null;
 
     /// <summary>Builds an inclusive upper bound for time-ordered index queries.</summary>
@@ -41,6 +43,6 @@ public abstract record DistCacheItem
     /// <returns>A key sorting after every identifier at the cutoff tick.</returns>
     public static string IndexUpperBound(DateTimeOffset cutoff)
     {
-        return FormattableString.Invariant($"{cutoff.UtcTicks:D19}#~");
+        return string.Format(CultureInfo.InvariantCulture, CacheKeyFactory.TimeIndexUpperBoundFormat, cutoff.UtcTicks);
     }
 }

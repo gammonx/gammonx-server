@@ -1,7 +1,7 @@
 namespace GammonX.Server.Services
 {
     // <inheritdoc />
-    public class CancellationTokenServiceImpl : ICancellationTokenService
+    public class LocalCancelTokenService : ICancellationTokenService
     {
         private sealed class Entry(CancellationTokenSource source)
         {

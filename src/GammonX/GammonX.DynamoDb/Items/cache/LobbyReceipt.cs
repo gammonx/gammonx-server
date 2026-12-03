@@ -1,3 +1,4 @@
+using System.Globalization;
 using Amazon.DynamoDBv2.Model;
 
 namespace GammonX.DynamoDb.Items;
@@ -9,16 +10,19 @@ namespace GammonX.DynamoDb.Items;
 public sealed record LobbyReceipt(Guid Id, string Fingerprint, string Result) : DistCacheItem
 {
     /// <inheritdoc />
-    public override string PK => $"REQUEST#{Id:N}";
+    public override string PK => string.Format(CultureInfo.InvariantCulture, CacheKeyFactory.ReceiptPartitionFormat, Id);
 
     /// <inheritdoc />
-    public override string SK => "RECEIPT";
+    public override string SK => CacheKeyFactory.ReceiptSortKey;
 
     /// <inheritdoc />
     public override string ItemType => "LobbyReceipt";
 }
 
-internal sealed class LobbyReceiptFactory() : DistCacheItemFactory<LobbyReceipt>("REQUEST#{0:N}", "RECEIPT", "RECEIPT")
+internal sealed class LobbyReceiptFactory() : DistCacheItemFactory<LobbyReceipt>(
+    CacheKeyFactory.ReceiptPartitionFormat,
+    CacheKeyFactory.ReceiptSortKey,
+    CacheKeyFactory.ReceiptSortKey)
 {
     protected override void Write(LobbyReceipt item, Dictionary<string, AttributeValue> attributes)
     {

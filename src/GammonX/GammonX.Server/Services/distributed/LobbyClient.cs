@@ -1,59 +1,31 @@
 using System.Net;
-using System.Text.Json;
 
 using GammonX.Models.Contracts;
 
 namespace GammonX.Server.Services;
 
-internal sealed class LobbyClient(IHttpClientFactory clients) : ILobbyClient
+/// <inheritdoc />
+internal sealed class LobbyClient(IHttpClientFactory clients) : IDistCacheClient
 {
+    private readonly CacheHttpClient _http = new(clients);
+
     /// <inheritdoc />
-    public async Task<DistLobbyResult> SendAsync(string operation, DistLobbyCommand command, Guid? actor, CancellationToken token)
+    public async Task<TResult> SendAsync<TCommand, TResult>(
+        string operation, 
+        TCommand command, 
+        Guid? actor, 
+        CancellationToken token) 
+        where TResult : DistResultBase
     {
-        using var client = clients.CreateClient(nameof(LobbyClient));
-        for (var attempt = 0; ; attempt++)
-        {
-            using var request = new HttpRequestMessage(HttpMethod.Post, $"lobby/{operation}")
-            {
-                Content = JsonContent.Create(command)
-            };
-            if (actor.HasValue)
-            {
-                request.Headers.Add("X-GammonX-Player", actor.Value.ToString("D"));
-            }
-            try
-            {
-                using var response = await client.SendAsync(request, token);
-                if (response.StatusCode is HttpStatusCode.OK or HttpStatusCode.Conflict or HttpStatusCode.NotFound or HttpStatusCode.Gone)
-                {
-                    var result = await response.Content.ReadFromJsonAsync<DistLobbyResult>(token);
-                    if (result != null && (response.StatusCode, result.Outcome) is
-                        (HttpStatusCode.OK, DistLobbyOutcome.Ok or DistLobbyOutcome.Matched) or
-                        (HttpStatusCode.Conflict, DistLobbyOutcome.Conflict) or
-                        (HttpStatusCode.NotFound, DistLobbyOutcome.Missing) or (HttpStatusCode.Gone, DistLobbyOutcome.Expired))
-                    {
-                        return result;
-                    }
-                    throw new InvalidDataException("Unexpected lobby response.");
-                }
-                if (response.StatusCode == HttpStatusCode.BadRequest)
-                {
-                    throw new ArgumentException("Invalid lobby request.");
-                }
-                response.EnsureSuccessStatusCode();
-                throw new InvalidDataException("Unexpected lobby HTTP status.");
-            }
-            catch (Exception ex) when (attempt < 2 && !token.IsCancellationRequested && Ambiguous(ex))
-            {
-                // Lambda resolves the same request against its committed receipt before any new write.
-                await Task.Delay(TimeSpan.FromMilliseconds(25 * (attempt + 1)), token);
-            }
-        }
+        return await _http.SendAsync<TCommand, TResult>(
+            $"lobby/{operation}", 
+            command, 
+            actor,
+            (status, result) => (status, result.Outcome) is
+                (HttpStatusCode.OK, CacheOperationOutcome.Ok or CacheOperationOutcome.Matched) or
+                (HttpStatusCode.Conflict, CacheOperationOutcome.Conflict) or (HttpStatusCode.NotFound, CacheOperationOutcome.Missing) or
+                (HttpStatusCode.Gone, CacheOperationOutcome.Expired), 
+            token);
     }
 
-    private static bool Ambiguous(Exception ex)
-    {
-        return ex is IOException or JsonException or OperationCanceledException ||
-            ex is HttpRequestException { StatusCode: null or >= HttpStatusCode.InternalServerError or HttpStatusCode.RequestTimeout or HttpStatusCode.TooManyRequests };
-    }
 }

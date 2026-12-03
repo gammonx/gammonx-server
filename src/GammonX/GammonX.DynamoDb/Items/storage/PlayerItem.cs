@@ -7,13 +7,13 @@ namespace GammonX.DynamoDb.Items
 		/// <summary>
 		/// Gets a primary key like 'PLAYER#{playerId}'
 		/// </summary>
-		[DynamoDBHashKey("PK")]
+		[DynamoDBHashKey(KeyAttributes.PK)]
 		public string PK => ConstructPK();
 
 		/// <summary>
 		/// Gets a sort key like 'PROFILE'
 		/// </summary>
-		[DynamoDBRangeKey("SK")]
+		[DynamoDBRangeKey(KeyAttributes.SK)]
 		public string SK => ConstructSK();
 
 		public Guid Id { get; set; } = Guid.Empty;

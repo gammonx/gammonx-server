@@ -1,4 +1,5 @@
-﻿using GammonX.Engine.Extensions;
+using GammonX.Models.Contracts;
+using GammonX.Engine.Extensions;
 
 using GammonX.Models.Enums;
 using GammonX.Models;
@@ -12,6 +13,10 @@ namespace GammonX.Server.Models
 	// <inheritdoc />
 	public sealed class TavliMatchSession : MatchSession
 	{
+        internal TavliMatchSession(SessionState state, GameSessionFactory games) : base(state, games)
+        {
+        }
+
 		private TavliMatchSession(TavliMatchSession source) : base(source)
 		{
 			// pass

@@ -80,39 +80,18 @@ public sealed record DistLobby(
     DateTimeOffset ExpiresAt);
 
 /// <summary>
-/// Domain result returned by a lobby operation.
-/// </summary>
-public enum DistLobbyOutcome
-{
-    /// <summary>The operation completed.</summary>
-    Ok,
-    /// <summary>No current record belongs to this caller.</summary>
-    Missing,
-    /// <summary>The ticket exceeded the inactivity limit.</summary>
-    Expired,
-    /// <summary>The ticket already has a match.</summary>
-    Matched,
-    /// <summary>A competing transition or incompatible join won.</summary>
-    Conflict,
-    /// <summary>The request fields or cursor are invalid.</summary>
-    Invalid,
-    /// <summary>A required service or participant identity was absent.</summary>
-    Unauthorized
-}
-
-/// <summary>
 /// Wire result of a lobby command or page query.
 /// </summary>
-/// <param name="Outcome">Domain result.</param>
 /// <param name="Ticket">Current or originally committed ticket.</param>
 /// <param name="Lobby">Published lobby for a lookup.</param>
 /// <param name="Tickets">One ordered page of candidates.</param>
 /// <param name="Lobbies">One ordered page of lobbies.</param>
 /// <param name="Cursor">Continuation for the same query, or null on the final page.</param>
-public sealed record DistLobbyResult(
-    [property: System.Text.Json.Serialization.JsonRequired] DistLobbyOutcome Outcome,
+public record DistLobbyResult(
+    CacheOperationOutcome Outcome,
     DistLobbyTicket? Ticket = null,
     DistLobby? Lobby = null,
     DistLobbyTicket[]? Tickets = null,
     DistLobby[]? Lobbies = null,
-    string? Cursor = null);
+    string? Cursor = null)
+    : DistResultBase(Outcome);

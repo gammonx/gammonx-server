@@ -1,6 +1,6 @@
-﻿using System.Runtime.Serialization;
+using System.Runtime.Serialization;
 
-namespace GammonX.Server.Contracts
+namespace GammonX.Models.Contracts
 {
 	[DataContract]
 	public class DiceRollContract : ICloneable

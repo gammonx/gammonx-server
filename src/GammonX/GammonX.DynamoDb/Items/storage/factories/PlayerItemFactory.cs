@@ -8,13 +8,13 @@ namespace GammonX.DynamoDb.Items
     public class PlayerItemFactory : IItemFactory<PlayerItem>
     {
         // <inheritdoc />
-        public string PKFormat => "PLAYER#{0:D}";
+        public string PKFormat => StorageKeyFormats.PlayerPartition;
 
         // <inheritdoc />
-        public string SKFormat => "PROFILE";
+        public string SKFormat => StorageKeyFormats.Profile;
 
         // <inheritdoc />
-        public string SKPrefix => "PROFILE";
+        public string SKPrefix => StorageKeyFormats.Profile;
 
         // <inheritdoc />
         public string GSI1PKFormat => throw new InvalidOperationException("Global search index not applicable for this item type");
@@ -41,8 +41,8 @@ namespace GammonX.DynamoDb.Items
         {
             var itemDict = new Dictionary<string, AttributeValue>
             {
-                { "PK", new AttributeValue(item.PK) },
-                { "SK", new AttributeValue(item.SK) },
+                { KeyAttributes.PK, new AttributeValue(item.PK) },
+                { KeyAttributes.SK, new AttributeValue(item.SK) },
                 { "Id", new AttributeValue(item.Id.ToString("D")) },
                 { "ItemType", new AttributeValue(item.ItemType) },
                 { "Username", new AttributeValue(item.UserName) },

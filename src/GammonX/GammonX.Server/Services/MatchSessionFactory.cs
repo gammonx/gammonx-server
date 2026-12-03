@@ -1,4 +1,5 @@
-﻿using GammonX.Models.Enums;
+using GammonX.Models.Contracts;
+using GammonX.Models.Enums;
 
 using GammonX.Server.Models;
 
@@ -22,6 +23,17 @@ namespace GammonX.Server.Services
 	public class MatchSessionFactory : IMatchSessionFactory
 	{
 		private readonly IGameSessionFactory _gameSessionFactory;
+
+        internal static MatchSession Restore(SessionState state, GameSessionFactory games)
+        {
+            return state.Variant switch
+            {
+                MatchVariant.Backgammon => new BackgammonMatchSession(state, games),
+                MatchVariant.Tavla => new TavlaMatchSession(state, games),
+                MatchVariant.Tavli => new TavliMatchSession(state, games),
+                _ => throw new InvalidDataException("Unknown match rules.")
+            };
+        }
 
 		public MatchSessionFactory(IGameSessionFactory gameSessionFactory)
 		{

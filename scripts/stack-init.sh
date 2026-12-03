@@ -229,6 +229,9 @@ attach_lambda_to_method "$api_id" "$games_id" "GET" "$lambda_arn"
 lobby_id=$(create_api_resource "$api_id" "$root_id" "lobby")
 lobby_operation_id=$(create_api_resource "$api_id" "$lobby_id" "{operation}")
 attach_lambda_to_method "$api_id" "$lobby_operation_id" "POST" "$lambda_arn"
+session_id=$(create_api_resource "$api_id" "$root_id" "session")
+session_operation_id=$(create_api_resource "$api_id" "$session_id" "{operation}")
+attach_lambda_to_method "$api_id" "$session_operation_id" "POST" "$lambda_arn"
 
 awslocal apigateway create-deployment \
   --rest-api-id $api_id \

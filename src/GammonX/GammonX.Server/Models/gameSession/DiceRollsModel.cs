@@ -1,8 +1,7 @@
 ﻿using GammonX.Engine.Models;
 
+using GammonX.Models.Contracts;
 using GammonX.Models.Enums;
-
-using GammonX.Server.Contracts;
 
 using Serilog;
 

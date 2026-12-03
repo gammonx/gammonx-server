@@ -11,15 +11,15 @@ namespace GammonX.DynamoDb.Items
     internal class RatingPeriodItemFactory : IItemFactory<RatingPeriodItem>
     {
         // <inheritdoc />
-        public string PKFormat => "PLAYER#{0:D}";
+        public string PKFormat => StorageKeyFormats.PlayerPartition;
 
         /// <summary>
         /// Gets the sk format for a rating period. E.g. MATCH#{variant}#{type}#{modus}#{matchId}.
         /// </summary>
-        public string SKFormat => "MATCH#{0}#{1}#{2}#{3:D}";
+        public string SKFormat => StorageKeyFormats.RatingPeriod;
 
         // <inheritdoc />
-        public string SKPrefix => "MATCH#";
+        public string SKPrefix => StorageKeyFormats.MatchPrefix;
 
         // <inheritdoc />
         public string GSI1PKFormat => throw new InvalidOperationException("Global search index not applicable for this item type");
@@ -61,8 +61,8 @@ namespace GammonX.DynamoDb.Items
             var typeStr = item.Type.ToString();
             var itemDict = new Dictionary<string, AttributeValue>
             {
-                { "PK", new AttributeValue(item.PK) },
-                { "SK", new AttributeValue(item.SK) },
+                { KeyAttributes.PK, new AttributeValue(item.PK) },
+                { KeyAttributes.SK, new AttributeValue(item.SK) },
                 { "PlayerId", new AttributeValue(item.PlayerId.ToString("D")) },
                 { "OpponentId", new AttributeValue(item.OpponentId.ToString("D")) },
                 { "MatchId", new AttributeValue(item.MatchId.ToString("D")) },

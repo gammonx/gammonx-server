@@ -32,16 +32,16 @@ public sealed class LobbyClientTests
             }
             return new(timeout ? HttpStatusCode.OK : HttpStatusCode.Conflict)
             {
-                Content = JsonContent.Create(new DistLobbyResult(timeout ? DistLobbyOutcome.Ok : DistLobbyOutcome.Conflict))
+                Content = JsonContent.Create(new DistLobbyResult(timeout ? CacheOperationOutcome.Ok : CacheOperationOutcome.Conflict))
             };
         });
         var client = CreateClient(handler);
 
         // Act
-        var result = await client.SendAsync(LobbyCommands.Cancel, command, actor, token);
+        var result = await client.SendAsync<DistLobbyCommand, DistLobbyResult>(LobbyCommands.Cancel, command, actor, token);
 
         // Assert
-        Assert.Equal(timeout ? DistLobbyOutcome.Ok : DistLobbyOutcome.Conflict, result.Outcome);
+        Assert.Equal(timeout ? CacheOperationOutcome.Ok : CacheOperationOutcome.Conflict, result.Outcome);
         Assert.Equal(timeout ? 2 : 1, observed.Count);
         Assert.All(observed, sent => Assert.Equal(command, sent));
     }
@@ -62,7 +62,7 @@ public sealed class LobbyClientTests
         var client = CreateClient(handler);
 
         // Act / Assert
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => client.SendAsync(LobbyCommands.Lobbies, new(), null, cancelled.Token));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => client.SendAsync<DistLobbyCommand, DistLobbyResult>(LobbyCommands.Lobbies, new(), null, cancelled.Token));
         Assert.Equal(1, calls);
     }
 

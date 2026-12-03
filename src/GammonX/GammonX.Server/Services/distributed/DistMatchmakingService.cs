@@ -19,7 +19,7 @@ internal sealed class DistLobbyCount
 /// <inheritdoc />
 internal sealed class DistMatchmakingService(
     MatchModus mode,
-    ILobbyClient client,
+    [FromKeyedServices(typeof(LobbyCommands))] IDistCacheClient client,
     IRepositoryClient ratings,
     IPlayerConnectionRepository connections,
     TimeProvider clock,
@@ -48,8 +48,8 @@ internal sealed class DistMatchmakingService(
 
         if (queue.Mode == MatchModus.Ranked)
         {
-            var resumed = await client.SendAsync(LobbyCommands.Resume, new(RequestId: Guid.NewGuid(), Queue: queue), playerId, cancellationToken);
-            if (resumed.Outcome != DistLobbyOutcome.Missing)
+            var resumed = await client.SendAsync<DistLobbyCommand, DistLobbyResult>(LobbyCommands.Resume, new(RequestId: Guid.NewGuid(), Queue: queue), playerId, cancellationToken);
+            if (resumed.Outcome != CacheOperationOutcome.Missing)
             {
                 return JoinedTicket(resumed);
             }
@@ -59,7 +59,7 @@ internal sealed class DistMatchmakingService(
             ? (await ratings.GetRatingAsync(playerId, queue.Variant, queue.Type, cancellationToken))?.Rating ?? 1200
             : 0;
 
-        var result = await client.SendAsync(LobbyCommands.Join, new(RequestId: Guid.NewGuid(), Queue: queue, Rating: rating), playerId, cancellationToken);
+        var result = await client.SendAsync<DistLobbyCommand, DistLobbyResult>(LobbyCommands.Join, new(RequestId: Guid.NewGuid(), Queue: queue, Rating: rating), playerId, cancellationToken);
 
         return JoinedTicket(result);
     }
@@ -68,15 +68,15 @@ internal sealed class DistMatchmakingService(
     public async ValueTask<LobbyTicket?> FindPendingAsync(Guid playerId, Guid queueId, bool renew, CancellationToken cancellationToken = default)
     {
         var command = new DistLobbyCommand(queueId, Mode: mode, Renew: renew, RenewAt: renew ? clock.GetUtcNow() : null);
-        var result = await client.SendAsync(LobbyCommands.Status, command, playerId, cancellationToken);
-        return result is { Outcome: DistLobbyOutcome.Ok, Ticket: { } ticket } ? ToTicket(ticket) : null;
+        var result = await client.SendAsync<DistLobbyCommand, DistLobbyResult>(LobbyCommands.Status, command, playerId, cancellationToken);
+        return result is { Outcome: CacheOperationOutcome.Ok, Ticket: { } ticket } ? ToTicket(ticket) : null;
     }
 
     /// <inheritdoc />
     public async ValueTask<Guid?> FindParticipantMatchAsync(Guid playerId, Guid ticketOrMatchId, CancellationToken cancellationToken = default)
     {
         var command = new DistLobbyCommand(ticketOrMatchId, Mode: mode);
-        var result = await client.SendAsync(LobbyCommands.Status, command, playerId, cancellationToken);
+        var result = await client.SendAsync<DistLobbyCommand, DistLobbyResult>(LobbyCommands.Status, command, playerId, cancellationToken);
         return result.Ticket?.MatchId;
     }
 
@@ -84,15 +84,15 @@ internal sealed class DistMatchmakingService(
     public async Task<bool> LeaveQueueAsync(LobbyTicket ticket, CancellationToken cancellationToken = default)
     {
         var command = new DistLobbyCommand(ticket.Id, RequestId: Guid.NewGuid(), Mode: mode);
-        var result = await client.SendAsync(LobbyCommands.Cancel, command, ticket.PlayerId, cancellationToken);
-        return result.Outcome == DistLobbyOutcome.Ok;
+        var result = await client.SendAsync<DistLobbyCommand, DistLobbyResult>(LobbyCommands.Cancel, command, ticket.PlayerId, cancellationToken);
+        return result.Outcome == CacheOperationOutcome.Ok;
     }
 
     /// <inheritdoc />
     public async ValueTask<MatchLobby?> FindLobbyAsync(Guid matchOrTicketId, CancellationToken cancellationToken = default)
     {
         var command = new DistLobbyCommand(matchOrTicketId, Mode: mode);
-        var result = await client.SendAsync(LobbyCommands.Lobby, command, null, cancellationToken);
+        var result = await client.SendAsync<DistLobbyCommand, DistLobbyResult>(LobbyCommands.Lobby, command, null, cancellationToken);
         if (result.Lobby is not { } lobby || (mode != MatchModus.Unknown && lobby.Queue.Mode != mode))
         {
             return null;
@@ -122,23 +122,23 @@ internal sealed class DistMatchmakingService(
     public async ValueTask<bool> RemoveLobbyAsync(Guid matchId, bool release = false, DateTime? expiredAtUtc = null, CancellationToken cancellationToken = default)
     {
         var command = new DistLobbyCommand(matchId, Guid.NewGuid(), Release: release, Until: expiredAtUtc);
-        var result = await client.SendAsync(LobbyCommands.Retire, command, null, cancellationToken);
-        return result.Outcome == DistLobbyOutcome.Ok;
+        var result = await client.SendAsync<DistLobbyCommand, DistLobbyResult>(LobbyCommands.Retire, command, null, cancellationToken);
+        return result.Outcome == CacheOperationOutcome.Ok;
     }
 
     /// <inheritdoc />
     public async ValueTask<bool> HasPendingParticipationAsync(Guid playerId, CancellationToken cancellationToken = default)
     {
         var command = new DistLobbyCommand(playerId);
-        var result = await client.SendAsync(LobbyCommands.Participation, command, null, cancellationToken);
-        return result.Outcome == DistLobbyOutcome.Ok;
+        var result = await client.SendAsync<DistLobbyCommand, DistLobbyResult>(LobbyCommands.Participation, command, null, cancellationToken);
+        return result.Outcome == CacheOperationOutcome.Ok;
     }
 
     /// <inheritdoc />
     public async ValueTask ReleaseParticipationAsync(Guid playerId, Guid matchId, CancellationToken cancellationToken = default)
     {
         var command = new DistLobbyCommand(playerId, Guid.NewGuid(), OtherId: matchId);
-        await client.SendAsync(LobbyCommands.Release, command, null, cancellationToken);
+        await client.SendAsync<DistLobbyCommand, DistLobbyResult>(LobbyCommands.Release, command, null, cancellationToken);
     }
 
     /// <inheritdoc />
@@ -170,7 +170,7 @@ internal sealed class DistMatchmakingService(
                 foreach (var ticket in page.Tickets!.Where(t => clock.GetUtcNow() - t.LastSeenAt > timeout))
                 {
                     var expireCommand = new DistLobbyCommand(ticket.Id, Guid.NewGuid());
-                    await client.SendAsync(LobbyCommands.Expire, expireCommand, null, cancellationToken);
+                    await client.SendAsync<DistLobbyCommand, DistLobbyResult>(LobbyCommands.Expire, expireCommand, null, cancellationToken);
                 }
             }
         }
@@ -216,8 +216,8 @@ internal sealed class DistMatchmakingService(
                 }
 
                 var pairCommand = new DistLobbyCommand(first.Id, Guid.NewGuid(), OtherId: second?.Id, BotLevel: level);
-                var paired = await client.SendAsync(LobbyCommands.Pair, pairCommand, null, cancellationToken);
-                if (paired.Outcome != DistLobbyOutcome.Ok)
+                var paired = await client.SendAsync<DistLobbyCommand, DistLobbyResult>(LobbyCommands.Pair, pairCommand, null, cancellationToken);
+                if (paired.Outcome != CacheOperationOutcome.Ok)
                 {
                     // Another worker changed this page. Rediscover in FIFO order on the next pass.
                     break;
@@ -256,7 +256,7 @@ internal sealed class DistMatchmakingService(
     {
         do
         {
-            var page = await client.SendAsync(operation, query, null, token);
+            var page = await client.SendAsync<DistLobbyCommand, DistLobbyResult>(operation, query, null, token);
             yield return page;
             query = query with { Cursor = page.Cursor };
         } while (query.Cursor != null);
@@ -264,7 +264,7 @@ internal sealed class DistMatchmakingService(
 
     private static LobbyTicket JoinedTicket(DistLobbyResult result)
     {
-        if (result.Outcome == DistLobbyOutcome.Conflict)
+        if (result.Outcome == CacheOperationOutcome.Conflict)
         {
             throw new InvalidOperationException("Player is already participating in another queue or match.");
         }

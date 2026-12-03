@@ -1,5 +1,6 @@
 using GammonX.Server.Models;
 using GammonX.Server.Contracts;
+
 using GammonX.Diagnostics.Server;
 
 using System.Collections.Concurrent;
@@ -9,7 +10,7 @@ namespace GammonX.Server.Services
     /// <summary>
     /// Stores match snapshots and provides exclusive leases for changing them.
     /// </summary>
-    public sealed class MatchSessionRepository : IMatchSessionRepository
+    public sealed class LocalMatchSessionRepository : IMatchSessionRepository
     {
         /// <summary>
         /// Returns the given match session by its match id.
@@ -29,7 +30,7 @@ namespace GammonX.Server.Services
         /// <summary>
 		/// Creates a repository using the supplied match factory
 		/// .</summary>
-        public MatchSessionRepository(IMatchSessionFactory matchSessionFactory)
+        public LocalMatchSessionRepository(IMatchSessionFactory matchSessionFactory)
         {
             _matchSessionFactory = matchSessionFactory;
         }
@@ -148,7 +149,7 @@ namespace GammonX.Server.Services
         /// </summary>
         public sealed class MatchSessionLease : IMatchSessionLease
         {
-            private readonly MatchSessionRepository _repository;
+            private readonly LocalMatchSessionRepository _repository;
 
             private readonly Guid _matchId;
 
@@ -167,7 +168,7 @@ namespace GammonX.Server.Services
 
             private readonly ServerMetrics.DurationScope _holdMeasurement;
 
-            internal MatchSessionLease(MatchSessionRepository repository, Guid matchId, MatchLock matchLock)
+            internal MatchSessionLease(LocalMatchSessionRepository repository, Guid matchId, MatchLock matchLock)
             {
                 _repository = repository;
                 _matchId = matchId;

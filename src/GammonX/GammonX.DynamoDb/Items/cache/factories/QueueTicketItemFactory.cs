@@ -11,12 +11,15 @@ using MatchType = GammonX.Models.Enums.MatchType;
 namespace GammonX.DynamoDb.Items;
 
 /// <summary>Maps QueueTicket records to and from DynamoDB attributes.</summary>
-public sealed class QueueTicketItemFactory() : DistCacheItemFactory<QueueTicketItem>("TICKET#{0:N}", "TICKET", "TICKET")
+public sealed class QueueTicketItemFactory() : DistCacheItemFactory<QueueTicketItem>(
+    CacheKeyFactory.TicketPartitionFormat,
+    CacheKeyFactory.TicketSortKey,
+    CacheKeyFactory.TicketSortKey)
 {
     /// <inheritdoc />
-    public override string GSI1PKFormat => "QUEUE#{0}#{1}#{2}";
+    public override string GSI1PKFormat => CacheKeyFactory.QueueIndexPartitionFormat;
     /// <inheritdoc />
-    public override string GSI1SKFormat => "{0:D19}#{1:N}";
+    public override string GSI1SKFormat => CacheKeyFactory.TimeIndexSortFormat;
     /// <inheritdoc />
     public override string GSI1SKPrefix => string.Empty;
 

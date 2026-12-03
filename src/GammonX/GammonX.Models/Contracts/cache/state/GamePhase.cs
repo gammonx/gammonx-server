@@ -1,4 +1,4 @@
-﻿namespace GammonX.Server.Models
+namespace GammonX.Models.Contracts
 {
 	/// <summary>
 	/// 

@@ -51,7 +51,7 @@ namespace GammonX.DynamoDb.Repository
 			var request = new QueryRequest
 			{
 				TableName = TableName(factory.TableType),
-				KeyConditionExpression = "PK = :pk and begins_with(SK, :skPrefix)",
+				KeyConditionExpression = $"{KeyAttributes.PK} = :pk and begins_with({KeyAttributes.SK}, :skPrefix)",
 				ExpressionAttributeValues = new Dictionary<string, AttributeValue>
 				{
 					{ ":pk", new AttributeValue(pk) },
@@ -83,7 +83,7 @@ namespace GammonX.DynamoDb.Repository
 			{
 				TableName = TableName(factory.TableType),
 				IndexName = "GSI1",
-				KeyConditionExpression = "GSI1PK = :gsi1pk and begins_with(GSI1SK, :gsi1skPrefix)",
+				KeyConditionExpression = $"{KeyAttributes.GSI1PK} = :gsi1pk and begins_with({KeyAttributes.GSI1SK}, :gsi1skPrefix)",
 				ExpressionAttributeValues = new Dictionary<string, AttributeValue>
 				{
 					{ ":gsi1pk", new AttributeValue(gsi1PK) },
@@ -102,7 +102,7 @@ namespace GammonX.DynamoDb.Repository
 			{
 				TableName = TableName(factory.TableType),
 				IndexName = "GSI1",
-				KeyConditionExpression = "GSI1PK = :gsi1pk and begins_with(GSI1SK, :gsi1sk)",
+				KeyConditionExpression = $"{KeyAttributes.GSI1PK} = :gsi1pk and begins_with({KeyAttributes.GSI1SK}, :gsi1sk)",
 				ExpressionAttributeValues = new Dictionary<string, AttributeValue>
 				{
 					{ ":gsi1pk", new AttributeValue(gsi1PK) },
@@ -276,12 +276,12 @@ namespace GammonX.DynamoDb.Repository
 				IndexName = "GSI1",
 				Limit = limit,
 				ExclusiveStartKey = cursor,
-				KeyConditionExpression = "GSI1PK = :pk",
+				KeyConditionExpression = $"{KeyAttributes.GSI1PK} = :pk",
 				ExpressionAttributeValues = new() { [":pk"] = new(partition) }
 			};
 			if (upperBound != null)
 			{
-				request.KeyConditionExpression += " AND GSI1SK <= :end";
+				request.KeyConditionExpression += $" AND {KeyAttributes.GSI1SK} <= :end";
 				request.ExpressionAttributeValues[":end"] = new(upperBound);
 			}
 			return _client.QueryAsync(request, cancellationToken);
@@ -295,7 +295,7 @@ namespace GammonX.DynamoDb.Repository
 			{
 				TableName = TableName(factory.TableType),
 				ConsistentRead = consistentRead,
-				KeyConditionExpression = "PK = :pk and begins_with(SK, :skPrefix)",
+				KeyConditionExpression = $"{KeyAttributes.PK} = :pk and begins_with({KeyAttributes.SK}, :skPrefix)",
 				ExpressionAttributeValues = new Dictionary<string, AttributeValue>
 				{
 					{ ":pk", new AttributeValue(pk) },
@@ -333,8 +333,8 @@ namespace GammonX.DynamoDb.Repository
 		{
 			return new Dictionary<string, AttributeValue>
 			{
-				{ "PK", new AttributeValue(string.Format(factory.PKFormat, pkId)) },
-				{ "SK", new AttributeValue(sk) }
+				{ KeyAttributes.PK, new AttributeValue(string.Format(factory.PKFormat, pkId)) },
+				{ KeyAttributes.SK, new AttributeValue(sk) }
 			};
 		}
 

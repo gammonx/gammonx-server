@@ -1,12 +1,11 @@
-﻿using GammonX.Engine.Models;
 
-using GammonX.Server.Models;
+using GammonX.Models.Contracts;
 
 using GammonX.Models.Enums;
 
 using System.Runtime.Serialization;
 
-namespace GammonX.Server.Contracts
+namespace GammonX.Models.Contracts
 {
 	[DataContract]
 	public class GameRoundContract

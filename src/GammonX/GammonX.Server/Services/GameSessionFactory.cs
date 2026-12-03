@@ -1,4 +1,6 @@
-﻿using GammonX.Engine.Services;
+using GammonX.Models.Contracts;
+
+using GammonX.Engine.Services;
 
 using GammonX.Models.Enums;
 
@@ -25,6 +27,19 @@ namespace GammonX.Server.Services
 	public class GameSessionFactory : IGameSessionFactory
 	{
 		private readonly IDiceServiceFactory _diceServiceFactory;
+
+        internal GameSessionImpl Restore(Guid matchId, GameSessionState state)
+        {
+            var dice = _diceServiceFactory.Create(DiceServiceType.Crypto);
+            var board = BoardServiceFactory.Create(state.Modus);
+            return state.Modus switch
+            {
+                GameModus.Backgammon => new BackgammonGameSession(matchId, state, board, dice),
+                GameModus.Plakoto => new PlakotoGameSession(matchId, state, board, dice),
+                GameModus.Fevga or GameModus.Portes or GameModus.Tavla => new GameSessionImpl(matchId, state, board, dice),
+                _ => throw new InvalidDataException("Unknown game rules.")
+            };
+        }
 
 		public GameSessionFactory(IDiceServiceFactory diceServiceFactory)
 		{

@@ -9,13 +9,13 @@ namespace GammonX.DynamoDb.Items
 	public class MatchHistoryItemFactory : IItemFactory<MatchHistoryItem>
 	{
 		// <inheritdoc />
-		public string PKFormat => "MATCH#{0:D}";
+		public string PKFormat => StorageKeyFormats.MatchPartition;
 
 		// <inheritdoc />
-		public string SKFormat => "HISTORY";
+		public string SKFormat => StorageKeyFormats.History;
 
 		// <inheritdoc />
-		public string SKPrefix => "HISTORY";
+		public string SKPrefix => StorageKeyFormats.History;
 
 		// <inheritdoc />
 		public string GSI1PKFormat => throw new InvalidOperationException("No GSI for game history item type yet.");
@@ -47,8 +47,8 @@ namespace GammonX.DynamoDb.Items
             MATParser parser = HistoryParserFactory.Create<MATParser>(item.Format);
 			var itemDict = new Dictionary<string, AttributeValue>
 			{
-				{ "PK", new AttributeValue(item.PK) },
-				{ "SK", new AttributeValue(item.SK) },
+				{ KeyAttributes.PK, new AttributeValue(item.PK) },
+				{ KeyAttributes.SK, new AttributeValue(item.SK) },
 				{ "ItemType", new AttributeValue(item.ItemType) },
 				{ "MatchId", new AttributeValue(item.MatchId.ToString("D")) },
 				{ "Format", new AttributeValue(formatString) },

@@ -11,25 +11,25 @@ namespace GammonX.DynamoDb.Items
 		/// <summary>
 		/// Gets a primary key like 'MATCH#{matchId}'
 		/// </summary>
-		[DynamoDBHashKey("PK")]
+		[DynamoDBHashKey(KeyAttributes.PK)]
 		public string PK => ConstructPK();
 
         /// <summary>
 		/// Gets a sort key like 'DETAILS#{WON|LOST|NOTFINISHED#{PlayerId}'.
         /// </summary>
-        [DynamoDBRangeKey("SK")]
+        [DynamoDBRangeKey(KeyAttributes.SK)]
 		public string SK => ConstructSK();
 
 		/// <summary>
 		/// Gets the global search index primary key. (e.g. "PLAYER#{guid}")
 		/// </summary>
-		[DynamoDBGlobalSecondaryIndexHashKey("GSI1PK")]
+		[DynamoDBGlobalSecondaryIndexHashKey(KeyAttributes.GSI1PK)]
 		public string GSI1PK => ConstructGS1PK();
 
 		/// <summary>
 		/// Gets the global search index sort key. (e.g. "MATCH#Backgammon#SevenPointGame#Ranked#WON")
 		/// </summary>
-		[DynamoDBGlobalSecondaryIndexRangeKey("GSI1SK")]
+		[DynamoDBGlobalSecondaryIndexRangeKey(KeyAttributes.GSI1SK)]
 		public string GSI1SK => ConstructGS1SK();
 
 		/// <summary>
@@ -145,7 +145,7 @@ namespace GammonX.DynamoDb.Items
 				return value.Value ? "WON" : "LOST";
 			}
             // we append the player id to the sk in order to make it unique
-			return $"NOTFINISHED#{PlayerId:D}";
+			return string.Format(System.Globalization.CultureInfo.InvariantCulture, StorageKeyFormats.UnfinishedResult, PlayerId);
         }
 	}
 }

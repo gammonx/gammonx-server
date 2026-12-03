@@ -7,7 +7,10 @@ namespace GammonX.DynamoDb.Items;
 /// <summary>
 /// Maps MatchSessionHead records to and from DynamoDB attributes.
 /// </summary>
-public sealed class MatchSessionHeadItemFactory() : DistCacheItemFactory<MatchSessionHeadItem>("MATCH#{0:N}", "SESSION", "SESSION")
+public sealed class MatchSessionHeadItemFactory() : DistCacheItemFactory<MatchSessionHeadItem>(
+    CacheKeyFactory.MatchPartitionFormat,
+    CacheKeyFactory.SessionSortKey,
+    CacheKeyFactory.SessionSortKey)
 {
     /// <inheritdoc />
     protected override void Write(MatchSessionHeadItem item, Dictionary<string, AttributeValue> attributes)
