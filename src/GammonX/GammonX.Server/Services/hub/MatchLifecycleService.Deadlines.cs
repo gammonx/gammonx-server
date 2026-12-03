@@ -131,7 +131,8 @@ namespace GammonX.Server.Services
             CancellationToken cancellation = default)
         {
             using var callback = new ServerMetrics.CallbackScope();
-            await using var matchLock = await _matchRepository.AcquireStateAsync(matchId, cancellation);
+            using var operation = CancellationTokenSource.CreateLinkedTokenSource(_shutdown.Token);
+            await using var matchLock = await AcquireDeadlineMatchAsync(matchId, operation, cancellation);
             cancellation.ThrowIfCancellationRequested();
             return await ResolveDisconnectExpiryAsync(matchLock, playerId, matchId, connectionId, timer);
         }
@@ -183,18 +184,26 @@ namespace GammonX.Server.Services
             }
 
             // We see that the player surpassed their grace period and the other player wins
-            _cancellationTokenService.Cancel(tokenKey);
-            if (matchToResignClone?.StartedAt == null && await _lobbyCleanup.TryCleanupUnstartedAsync(matchId, matchLock, _shutdown.Token))
+            if (!_cancellationTokenService.TryCancel(tokenKey, timer))
             {
                 return false;
             }
-            _playerConnectionRepository.TryRemove(playerId);
 
+            if (matchToResignClone?.StartedAt == null &&
+                (await _lobbyCleanup.TryCleanupUnstartedAsync(matchId, matchLock, _shutdown.Token) || matchLock is IDistributedMatchSessionLease))
+            {
+                return false;
+            }
             if (matchToResignClone != null && !matchToResignClone.IsMatchOver())
             {
                 matchToResignClone.ResignMatch(playerId);
                 await matchLock.CommitAsync();
-                await matchLock.TryRemoveAsync();
+                if (matchLock is not IDistributedMatchSessionLease)
+                {
+                    _playerConnectionRepository.TryRemove(playerId);
+                    await matchLock.TryRemoveAsync();
+                }
+
                 await SendMatchState(matchLock, ServerEventTypes.MatchEndedEvent, matchToResignClone);
             }
             else
@@ -388,7 +397,8 @@ namespace GammonX.Server.Services
         {
             using var callback = new ServerMetrics.CallbackScope();
             var (matchId, playerId) = (deadline.Key.MatchId, deadline.Key.PlayerId);
-            await using var matchLock = await _matchRepository.AcquireStateAsync(matchId, cancellation);
+            using var operation = CancellationTokenSource.CreateLinkedTokenSource(_shutdown.Token);
+            await using var matchLock = await AcquireDeadlineMatchAsync(matchId, operation, cancellation);
             cancellation.ThrowIfCancellationRequested();
             if (_timeProvider.GetUtcNow() < deadline.ExpiresAt || !IsActiveDeadline(deadline))
             {
@@ -425,6 +435,13 @@ namespace GammonX.Server.Services
             await matchLock.CommitAsync();
             var serverEvent = match!.IsMatchOver() ? ServerEventTypes.MatchEndedEvent : ServerEventTypes.GameEndedEvent;
             await SendMatchState(matchLock, serverEvent, match);
+        }
+
+        private async Task<IMatchSessionLease> AcquireDeadlineMatchAsync(Guid matchId, CancellationTokenSource operation, CancellationToken deadlineCancellation)
+        {
+            // A superseded timer can interrupt the read. Consuming it after validation must leave the lease's write token usable.
+            using var registration = deadlineCancellation.UnsafeRegister(static state => ((CancellationTokenSource)state!).Cancel(), operation);
+            return await _matchRepository.AcquireStateAsync(matchId, operation.Token);
         }
 
         private async ValueTask<bool> IsTurnObligationCurrentAsync(TurnDeadline deadline, IMatchSessionModel? match)

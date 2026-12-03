@@ -29,7 +29,7 @@ namespace GammonX.Server.Tests.Repository
             // Act
             working.JoinSession(player);
             var before = await repository.GetPlayersMatchAsync(player.Id);
-            Assert.True(await lease.CommitAsync());
+            Assert.True(await lease.TryCommitAsync());
             var after = await repository.GetPlayersMatchAsync(player.Id);
 
             // Assert

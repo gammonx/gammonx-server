@@ -38,7 +38,8 @@ namespace GammonX.Lambda
 		{
 			services.AddSingleton(configuration);
 			services.AddSingleton(TimeProvider.System);
-			services.AddKeyedTransient<ICacheRepository, LobbyRepository>(typeof(LobbyCommands));
+			services.AddTransient<LobbyRepository>();
+			services.AddKeyedTransient<ICacheRepository>(typeof(LobbyCommands), (provider, _) => provider.GetRequiredService<LobbyRepository>());
             services.AddKeyedTransient<ICacheRepository, SessionRepository>(typeof(SessionCommands));
             services.AddKeyedTransient<IApiLambdaHandler, SessionHandler>(typeof(SessionHandler));
 			services.AddKeyedTransient<IApiLambdaHandler, LobbyHandler>(typeof(LobbyHandler));

@@ -28,17 +28,17 @@ namespace GammonX.Server.Services
         public async Task CleanupExpiredAsync(IMatchmakingService mode, DateTime utcNow, CancellationToken cancellationToken = default)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            
+
             using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             deadline.CancelAfter(CleanupTimeout);
-            
+
             try
             {
                 // A busy match must not prevent other expired lobbies from releasing their players.
                 var expired = await mode.FindExpiredLobbiesAsync(utcNow, deadline.Token);
                 await Task.WhenAll(expired.TakeWhile(_ => !deadline.IsCancellationRequested)
                     .Select(matchId => CleanupLobbyAsync(matchId, utcNow, deadline.Token)));
-                
+
                 cancellationToken.ThrowIfCancellationRequested();
             }
             catch (OperationCanceledException) when (deadline.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
@@ -50,16 +50,15 @@ namespace GammonX.Server.Services
         private async Task CleanupLobbyAsync(Guid matchId, DateTime utcNow, CancellationToken cancellationToken)
         {
             await using var lease = await matches.AcquireStateAsync(matchId, cancellationToken);
-            // Joining/start and expiry share this lease. Recheck after waiting for a start.
-            var current = await matchmaking.FindLobbyAsync(matchId, cancellationToken);
-            if (current == null || utcNow - current.CreatedAtUtc < MatchLobby.StartTimeout)
-            {
-                return;
-            }
-
             if (lease.HasStarted())
             {
-                await matchmaking.RemoveLobbyAsync(matchId, cancellationToken: cancellationToken);
+                if (lease is not IDistributedMatchSessionLease &&
+                    await matchmaking.FindLobbyAsync(matchId, cancellationToken) is { } startedLobby &&
+                    utcNow - startedLobby.CreatedAtUtc >= MatchLobby.StartTimeout)
+                {
+                    await matchmaking.RemoveLobbyAsync(matchId, cancellationToken: cancellationToken);
+                }
+
                 return;
             }
 
@@ -94,27 +93,43 @@ namespace GammonX.Server.Services
             // Include lobby participants who never joined the session. Bots are shared profiles.
             var playerIds = new[] { lobby?.Player1.Id, lobby?.Player2?.Id, match?.Player1.Id, match?.Player2.Id }
                 .Where(id => id.HasValue && id.Value != Guid.Empty).Select(id => id!.Value).Distinct().ToArray();
-            var players = playerIds.Select(connections.Get).Where(player => player != null && !player.IsBot).ToArray();
+            var players = playerIds
+                .Select(connections.Get).OfType<PlayerConnection>()
+                .Where(player => !player.IsBot)
+                .Select(player => (player.Id, player.ConnectionId))
+                .ToArray();
+
             var groupName = $"match_{matchId}";
 
-            if (lobby != null && !await matchmaking.RemoveLobbyAsync(matchId, release: true, expiredAtUtc, cancellationToken))
+            if (lease is IDistributedMatchSessionLease durable)
             {
-                return false;
+                if (!await durable.TryAbandonLobbyAsync(expiredAtUtc))
+                {
+                    return false;
+                }
             }
-            await lease.TryRemoveAsync();
+            else
+            {
+                if (lobby != null && !await matchmaking.RemoveLobbyAsync(matchId, release: true, expiredAtUtc, cancellationToken))
+                {
+                    return false;
+                }
+
+                await lease.TryRemoveAsync();
+            }
             timers.CancelForMatch(matchId, CancellationTokenCategory.Turn);
             timers.CancelForMatch(matchId, CancellationTokenCategory.Disconnect);
 
             foreach (var player in players)
             {
-                if (await matches.GetPlayersMatchAsync(player!.Id) == null &&
+                if (await matches.GetPlayersMatchAsync(player.Id) == null &&
                     !await matchmaking.HasPendingParticipationAsync(player.Id, cancellationToken))
                 {
-                    connections.TryRemove(player.Id);
+                    connections.TryRemove(player.Id, player.ConnectionId);
                 }
             }
 
-            if (lobby == null)
+            if (lobby == null && lease is not IDistributedMatchSessionLease)
             {
                 foreach (var playerId in playerIds)
                 {
@@ -139,7 +154,7 @@ namespace GammonX.Server.Services
 
             foreach (var player in players)
             {
-                if (!string.IsNullOrEmpty(player!.ConnectionId))
+                if (!string.IsNullOrEmpty(player.ConnectionId))
                 {
                     try
                     {

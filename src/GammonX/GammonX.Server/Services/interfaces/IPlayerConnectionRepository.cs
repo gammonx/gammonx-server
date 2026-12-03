@@ -35,4 +35,12 @@ public interface IPlayerConnectionRepository
     /// <param name="playerId">The player id to remove.</param>
     /// <returns>true if the connection was removed; otherwise, false.</returns>
     bool TryRemove(Guid playerId);
+
+    /// <summary>
+    /// Removes the player's record if its current socket matches the expected value.
+    /// </summary>
+    /// <param name="playerId">The player id to remove.</param>
+    /// <param name="connectionId">The expected socket id, or null for a record with no socket.</param>
+    /// <returns>True if the socket still owned the record and it was removed.</returns>
+    bool TryRemove(Guid playerId, string? connectionId);
 }

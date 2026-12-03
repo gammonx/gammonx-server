@@ -3,7 +3,7 @@ using GammonX.Server.Models;
 namespace GammonX.Server.Services;
 
 /// <summary>
-/// Provides isolated match snapshots and serializes changes to each match.
+/// Provides isolated match snapshots and protects each committed change from competing writes.
 /// </summary>
 public interface IMatchSessionRepository
 {
@@ -27,7 +27,7 @@ public interface IMatchSessionRepository
     ValueTask<IMatchSessionModel?> GetPlayersMatchAsync(Guid playerId);
 
     /// <summary>
-    /// Acquires exclusive access to one match until the lease is disposed.
+    /// Acquires a working snapshot with concurrency checks when it is committed or removed.
     /// </summary>
     /// <param name="matchId">The match id to acquire.</param>
     /// <param name="cancellationToken">Cancellation token.</param>

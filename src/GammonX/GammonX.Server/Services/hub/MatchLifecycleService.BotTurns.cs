@@ -23,9 +23,8 @@ namespace GammonX.Server.Services
         {
             // active players changes here
             doubleCubeSession.OfferDouble(offeringPlayerId);
-            CancelTimersFor(matchSession.Id, offeringPlayerId, CancellationTokenCategory.Turn);
-
             await matchLock.CommitAsync();
+            CancelTimersFor(matchSession.Id, offeringPlayerId, CancellationTokenCategory.Turn);
             var offeredPlayerId = matchLock.GetOtherPlayerId(offeringPlayerId);
 
             if (matchLock.IsBotPlayer(offeredPlayerId))
@@ -58,10 +57,10 @@ namespace GammonX.Server.Services
             CancellationToken cancellationToken = default)
         {
             doubleCubeSession.AcceptDouble(offeredPlayerId);
-            CancelTimersFor(matchSession.Id, offeredPlayerId, CancellationTokenCategory.Turn);
 
             var offeringPlayerId = matchLock.GetOtherPlayerId(offeredPlayerId);
             await matchLock.CommitAsync();
+            CancelTimersFor(matchSession.Id, offeredPlayerId, CancellationTokenCategory.Turn);
 
             if (matchLock.IsBotPlayer(offeringPlayerId))
             {
@@ -83,9 +82,8 @@ namespace GammonX.Server.Services
         {
             // declining a double offer automatically loses the current game round
             doubleCubeSession.DeclineDouble(offeredPlayerId);
-            CancelTimersFor(matchSession.Id, offeredPlayerId, CancellationTokenCategory.Turn);
-
             await matchLock.CommitAsync();
+            CancelTimersFor(matchSession.Id, offeredPlayerId, CancellationTokenCategory.Turn);
             // check if this was the last game round of the match
             if (matchSession.IsMatchOver())
             {
@@ -392,14 +390,9 @@ namespace GammonX.Server.Services
 
                 var groupName = ConstructGroupName(turn.MatchId);
 
-                try
-                {
-                    await SendErrorEventToGroupAsync("BOT_RECOVERY_FAILED", "The match was closed because the bot turn could not be completed.", groupName, cancellationToken: cancellationToken);
-                }
-                finally
-                {
-                    await CleanUpMatchAsync(matchLock, committed, groupName, cancellationToken);
-                }
+                await CleanUpMatchAsync(matchLock, committed, groupName, cancellationToken, onRetirement: () =>
+                    SendErrorEventToGroupAsync("BOT_RECOVERY_FAILED", "The match was closed because the bot turn could not be completed.",
+                        groupName, cancellationToken: cancellationToken));
             }
         }
 

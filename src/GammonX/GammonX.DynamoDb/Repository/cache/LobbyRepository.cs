@@ -78,7 +78,7 @@ public sealed partial class LobbyRepository(
                 LobbyCommands.Lobby => await LobbyAsync(lobbyCommand.Id, token),
                 LobbyCommands.Retire => await RetireAsync(lobbyCommand, writes, token),
                 LobbyCommands.Participation => await ParticipationAsync(lobbyCommand.Id, now, token),
-                LobbyCommands.Release => await ReleaseAsync(lobbyCommand, writes, token),
+                LobbyCommands.Release => await ReleaseUnmanagedAsync(lobbyCommand, writes, token),
                 LobbyCommands.Candidates or LobbyCommands.Lobbies => await PageAsync(operation, lobbyCommand, token),
                 _ => new DistLobbyResult(CacheOperationOutcome.Invalid)
             };
@@ -327,6 +327,12 @@ public sealed partial class LobbyRepository(
         {
             return new(CacheOperationOutcome.Conflict);
         }
+
+        if (!await CanChangeWithoutSessionAsync(lobby.MatchId, writes, token))
+        {
+            return new(CacheOperationOutcome.Conflict);
+        }
+
         writes.Add(Delete(lobby, $"attribute_exists({KeyAttributes.PK})"));
         if (command.Release)
         {
@@ -339,7 +345,32 @@ public sealed partial class LobbyRepository(
         return new(CacheOperationOutcome.Ok);
     }
 
-    private async Task<DistLobbyResult> ReleaseAsync(DistLobbyCommand command, List<TransactWriteItem> writes, CancellationToken token)
+    private async Task<DistLobbyResult> ReleaseUnmanagedAsync(DistLobbyCommand command, List<TransactWriteItem> writes, CancellationToken token)
+    {
+        var result = await ReleaseAsync(command, writes, token);
+        if (result.Outcome == CacheOperationOutcome.Ok && command.OtherId is Guid matchId &&
+            !await CanChangeWithoutSessionAsync(matchId, writes, token))
+        {
+            writes.Clear();
+            return new(CacheOperationOutcome.Conflict);
+        }
+
+        return result;
+    }
+
+    private async Task<bool> CanChangeWithoutSessionAsync(Guid matchId, List<TransactWriteItem> writes, CancellationToken token)
+    {
+        if (await ReadAsync<MatchSessionHeadItem>(matchId, token) != null)
+        {
+            return false;
+        }
+
+        var head = new MatchSessionHeadItem(matchId, 0);
+        writes.Add(Check(head, Absent));
+        return true;
+    }
+
+    internal async Task<DistLobbyResult> ReleaseAsync(DistLobbyCommand command, List<TransactWriteItem> writes, CancellationToken token)
     {
         var reservation = await ReadAsync<PlayerParticipationItem>(command.Id, token);
         if (reservation == null || command.OtherId != (reservation.MatchId ?? reservation.TicketId))

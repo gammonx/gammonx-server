@@ -33,6 +33,9 @@ namespace GammonX.Server.Tests.Integration
 			{
 				builder.ConfigureServices(services =>
 				{
+					var rankedWorker = services.Single(service => service.ImplementationType == typeof(RankedMatchmakingWorker));
+					services.Remove(rankedWorker);
+
 					var descriptor = services.SingleOrDefault(d => d.ServiceType == typeof(IGameSessionFactory));
 					if (descriptor != null)
 					{
@@ -87,6 +90,13 @@ namespace GammonX.Server.Tests.Integration
 
 			Assert.NotNull(joinPayload1.QueueId);
 			Assert.NotNull(joinPayload2.QueueId);
+			if (modus == MatchModus.Ranked)
+			{
+				// Queue both humans before pairing so a worker cannot assign the first arrival a bot.
+				var matchmaking = _factory.Services.GetRequiredKeyedService<IMatchmakingService>(modus);
+				await matchmaking.MatchQueuedPlayersAsync(TestContext.Current.CancellationToken);
+			}
+
 			RequestTicketPayload? result1 = null;
 			RequestTicketPayload? result2 = null;
 			do

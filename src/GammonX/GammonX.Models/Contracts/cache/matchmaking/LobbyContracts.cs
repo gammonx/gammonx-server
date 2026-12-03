@@ -23,7 +23,7 @@ public sealed record DistLobbyQueue(
 /// <param name="RequestId">Unique identity retained across retries of a mutation.</param>
 /// <param name="Queue">Queue to join or discover.</param>
 /// <param name="Mode">Mode filter for participant status or cancellation.</param>
-/// <param name="OtherId">Second player ticket ID for pairing, or match fence for release.</param>
+/// <param name="OtherId">Second ticket ID for pairing, or the pending ticket or assigned match ID for release.</param>
 /// <param name="BotLevel">Difficulty for a ranked bot pairing.</param>
 /// <param name="Rating">Historical player rating for a ranked join.</param>
 /// <param name="Renew">Whether status should renew a live ticket.</param>
@@ -82,6 +82,7 @@ public sealed record DistLobby(
 /// <summary>
 /// Wire result of a lobby command or page query.
 /// </summary>
+/// <param name="Outcome">Outcome of the lobby command or query.</param>
 /// <param name="Ticket">Current or originally committed ticket.</param>
 /// <param name="Lobby">Published lobby for a lookup.</param>
 /// <param name="Tickets">One ordered page of candidates.</param>

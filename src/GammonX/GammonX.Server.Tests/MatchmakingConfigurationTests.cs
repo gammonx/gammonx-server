@@ -23,6 +23,8 @@ public sealed class MatchmakingConfigurationTests
         var services = new ServiceCollection();
         services.AddLogging();
         services.AddSingleton<GameSessionFactory>();
+        services.AddSingleton<IGameSessionFactory>(provider => provider.GetRequiredService<GameSessionFactory>());
+        services.AddSingleton<IMatchSessionFactory, MatchSessionFactory>();
         services.AddSingleton<IDiceServiceFactory, DiceServiceFactory>();
         services.AddSingleton(TimeProvider.System);
         services.AddSingleton<IPlayerConnectionRepository, LocalPlayerConnectionRepository>();
@@ -38,11 +40,11 @@ public sealed class MatchmakingConfigurationTests
             Assert.Equal(distributed, provider.GetRequiredKeyedService<IMatchmakingService>(mode) is DistMatchmakingService);
         }
         Assert.Equal(distributed, provider.GetRequiredService<IMatchmakingService>() is DistMatchmakingService);
+        Assert.Equal(distributed, provider.GetRequiredService<IMatchSessionRepository>() is DistMatchSessionRepository);
         if (distributed)
         {
             Assert.IsType<LobbyClient>(provider.GetRequiredKeyedService<IDistCacheClient>(typeof(LobbyCommands)));
             Assert.IsType<MatchSessionClient>(provider.GetRequiredKeyedService<IDistCacheClient>(typeof(SessionCommands)));
-            Assert.IsType<DistMatchSessionRepository>(provider.GetRequiredKeyedService<IMatchSessionRepository>("DISTRIBUTED"));
         }
     }
 

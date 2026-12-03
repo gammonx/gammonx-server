@@ -23,17 +23,38 @@ public sealed record GameHistoryChunk(BoardEvent[] Events, string? Next)
 }
 
 /// <summary>Request to the match session repository.</summary>
-/// <param name="Id">Match or participant identifier.</param>
-/// <param name="Revision">Revision to publish or remove.</param>
+/// <param name="Id">Match, participant or publication identifier, or the cursor when listing publications.</param>
+/// <param name="Revision">Expected head revision for a mutation, or an immutable revision to read. Zero represents an absent head for mutations and the current head for reads.</param>
 /// <param name="State">Match and game state payloads, with external history references.</param>
 /// <param name="Hash">Address of the requested history fragment.</param>
 /// <param name="History">History fragment to stage.</param>
+/// <param name="RequestId">Stable identity of a session mutation or the receipt to read.</param>
+/// <param name="UnstartedOnly">Whether removal must target a lobby that has yet to start.</param>
+/// <param name="ExpiredAtUtc">Optional inclusive expiry cutoff for pre-start abandonment.</param>
 public sealed record DistSessionCommand(
     Guid Id = default,
     long Revision = 0,
     [property: JsonConverter(typeof(SessionPayloadConverter<SessionState>))] SessionState? State = null,
     string? Hash = null,
-    [property: JsonConverter(typeof(SessionPayloadConverter<GameHistoryChunk>))] GameHistoryChunk? History = null);
+    [property: JsonConverter(typeof(SessionPayloadConverter<GameHistoryChunk>))] GameHistoryChunk? History = null,
+    Guid RequestId = default,
+    bool UnstartedOnly = false,
+    DateTime? ExpiredAtUtc = null);
+
+/// <summary>
+/// Records pending publication work when a game round or the entire match ends.
+/// </summary>
+/// <remarks>
+/// The result is stored in the same transaction as the session revision that produced it.
+/// A worker reads that immutable revision to build the historical records and acknowledges the result after sending all required records.
+/// If publication is interrupted, a later attempt can rebuild the same records from the revision and reuse their game and match identifiers.
+/// </remarks>
+/// <param name="Id">Stable result identifier used for acknowledgment. It is the request ID of the commit that produced the result.</param>
+/// <param name="MatchId">Identifier of the match whose session contains the result.</param>
+/// <param name="Revision">Immutable session revision containing the completed state.</param>
+/// <param name="GameRound">One-based round number of a newly completed game, or zero when only the match needs publishing.</param>
+/// <param name="MatchEnded">Whether the worker also publishes the completed match, player statistics and applicable rating updates.</param>
+public sealed record TerminalSessionResult(Guid Id, Guid MatchId, long Revision, int GameRound, bool MatchEnded);
 
 /// <summary>Result of a match session cache operation.</summary>
 /// <param name="Outcome">Result of the cache operation.</param>
@@ -42,11 +63,15 @@ public sealed record DistSessionCommand(
 /// <param name="History">Requested game history fragment.</param>
 /// <param name="MatchId">Participant lookup result.</param>
 /// <param name="Count">Number of active sessions.</param>
+/// <param name="Publications">Completed game or match results awaiting publication.</param>
+/// <param name="Next">Cursor for the next page of results.</param>
 public sealed record DistSessionResult(
     CacheOperationOutcome Outcome,
     long Revision = 0,
     [property: JsonConverter(typeof(SessionPayloadConverter<SessionState>))] SessionState? State = null,
     [property: JsonConverter(typeof(SessionPayloadConverter<GameHistoryChunk>))] GameHistoryChunk? History = null,
     Guid? MatchId = null,
-    int Count = 0)
+    int Count = 0,
+    TerminalSessionResult[]? Publications = null,
+    Guid? Next = null)
     : DistResultBase(Outcome);

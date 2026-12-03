@@ -9,15 +9,20 @@ using GammonX.Engine.Services;
 using GammonX.Models.Contracts;
 using GammonX.Models.Enums;
 
+using GammonX.Server;
 using GammonX.Server.Bot;
 using GammonX.Server.Extensions;
 using GammonX.Server.Models;
+using GammonX.Server.Queue;
 using GammonX.Server.Services;
 
+using Microsoft.AspNetCore.SignalR.Client;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 
 using GammonX.DynamoDb.Items;
+
+using Moq;
 
 using Xunit;
 
@@ -48,11 +53,12 @@ public sealed class SessionTests
         var dice = Moq.Mock.Of<IDiceService>(service => service.Roll(2, 6) == new[] { 1, 2 });
         var games = new GameSessionFactory(Moq.Mock.Of<IDiceServiceFactory>(factory => factory.Create(DiceServiceType.Crypto) == dice));
         var memory = new LocalMatchSessionRepository(new MatchSessionFactory(games));
-        var id = Guid.NewGuid();
-        await using var lease = await memory.AcquireStateAsync(id, token);
-        var match = (MatchSession)lease.Create(new(variant, MatchModus.Normal, MatchType.SevenPointGame));
         var human = new PlayerConnection(Guid.NewGuid(), "private-handle");
-        var bot = new PlayerConnection(Guid.NewGuid(), WellKnownBotPlayers.ConnectionId);
+        var bot = new PlayerConnection(WellKnownBotPlayers.GetBotPlayerId(BotLevel.Easy), WellKnownBotPlayers.ConnectionId);
+        var queue = new DistLobbyQueue(variant, MatchModus.Bot, MatchType.SevenPointGame, BotLevel.Easy);
+        var id = await CreateLobbyAsync(fixture, queue, human.Id, bot.Id, token);
+        await using var lease = await memory.AcquireStateAsync(id, token);
+        var match = (MatchSession)lease.Create(new(queue.Variant, queue.Mode, queue.Type, queue.BotLevel));
         match.JoinSession(black ? bot : human);
         match.JoinSession(black ? human : bot);
         var actor = human.Id;
@@ -88,7 +94,7 @@ public sealed class SessionTests
 
         // Act
         var writer = Repository(services);
-        Assert.True(await writer.PublishAsync(local, 1, token));
+        Assert.Equal(CacheOperationOutcome.Ok, (await writer.PublishAsync(local, 0, Guid.NewGuid(), token)).Outcome);
         using var freshServices = Clients(fixture);
         var loaded = (MatchSession)(await Repository(freshServices).GetAsync(id))!;
         Assert.Equal(JsonSerializer.Serialize(local.Capture()), JsonSerializer.Serialize(loaded.Capture()));
@@ -125,16 +131,18 @@ public sealed class SessionTests
         await fixture.StartAsync(token);
         using var services = Clients(fixture);
         var games = new GameSessionFactory(new DiceServiceFactory());
-        var match = new BackgammonMatchSession(Guid.NewGuid(),
-            new(MatchVariant.Backgammon, MatchModus.Normal, MatchType.SevenPointGame), games);
-        match.JoinSession(new PlayerConnection(Guid.NewGuid(), "one"));
-        match.JoinSession(new PlayerConnection(Guid.NewGuid(), "two"));
+        var first = new PlayerConnection(Guid.NewGuid(), "one");
+        var second = new PlayerConnection(Guid.NewGuid(), "two");
+        var id = await CreateLobbyAsync(fixture, Normal, first.Id, second.Id, token);
+        var match = new BackgammonMatchSession(id, new(Normal.Variant, Normal.Mode, Normal.Type), games);
+        match.JoinSession(first);
+        match.JoinSession(second);
         match.Player1.AcceptNextGame();
         match.Player2.AcceptNextGame();
         match.StartMatch(match.Player1.Id);
         match.OfferDouble(match.Player1.Id);
         var writer = Repository(services);
-        Assert.True(await writer.PublishAsync(match, 1, token));
+        Assert.Equal(CacheOperationOutcome.Ok, (await writer.PublishAsync(match, 0, Guid.NewGuid(), token)).Outcome);
 
         // Act
         using var freshServices = Clients(fixture);
@@ -144,11 +152,11 @@ public sealed class SessionTests
 
         // Assert
         Assert.Equal(JsonSerializer.Serialize(match.Capture()), JsonSerializer.Serialize(restored.Capture()));
-        Assert.False(await writer.PublishAsync(restored, 1, token));
+        Assert.Equal(CacheOperationOutcome.Conflict, (await writer.PublishAsync(restored, 0, Guid.NewGuid(), token)).Outcome);
         restored.ResignGame(restored.Player2.Id);
         restored.Player1.AcceptNextGame();
         restored.Player2.AcceptNextGame();
-        Assert.True(await writer.PublishAsync(restored, 2, token));
+        Assert.Equal(CacheOperationOutcome.Ok, (await writer.PublishAsync(restored, 1, Guid.NewGuid(), token)).Outcome);
         var next = (await Repository(services).GetAsync(match.Id))!;
         var previousId = next.GetGameSession(1)!.Id;
         next.StartNextGame(next.Player1.Id);
@@ -163,18 +171,20 @@ public sealed class SessionTests
         var token = TestContext.Current.CancellationToken;
         await using var fixture = new DistMatchmakingStub();
         await fixture.StartAsync(token);
-        var id = Guid.NewGuid();
+        var first = new PlayerConnection(Guid.NewGuid(), "one");
+        var second = new PlayerConnection(Guid.NewGuid(), "two");
+        var id = await CreateLobbyAsync(fixture, Normal, first.Id, second.Id, token);
         using var services = Clients(fixture);
         var client = services.GetRequiredKeyedService<IDistCacheClient>(typeof(SessionCommands));
-        IMatchSessionRepository repository = Repository(services);
+        var repository = Repository(services);
         await using var lease = await repository.AcquireStateAsync(id, token);
         var match = await lease.GetOrCreateAsync(new(MatchVariant.Backgammon, MatchModus.Normal, MatchType.SevenPointGame));
-        match.JoinSession(new PlayerConnection(Guid.NewGuid(), "one"));
-        match.JoinSession(new PlayerConnection(Guid.NewGuid(), "two"));
+        match.JoinSession(first);
+        match.JoinSession(second);
         match.Player1.AcceptNextGame();
         match.Player2.AcceptNextGame();
         match.StartMatch(match.Player1.Id);
-        Assert.True(await lease.CommitAsync());
+        Assert.True(await lease.TryCommitAsync());
         var original = await client.SendAsync<DistSessionCommand, DistSessionResult>(SessionCommands.Read, new(id), null, token);
         var missing = new string('A', 64);
         var chunk = new GameHistoryChunk([new(HistoryEventType.Roll, true, [1, 2])], missing);
@@ -182,22 +192,25 @@ public sealed class SessionTests
 
         // Act
         var stage = await client.SendAsync<DistSessionCommand, DistSessionResult>(SessionCommands.WriteHistory, new(id, Hash: chunk.Address(), History: chunk), null, token);
-        var publish = await client.SendAsync<DistSessionCommand, DistSessionResult>(SessionCommands.Commit, new(id, 2, original.State), null, token);
+        var publish = await client.SendAsync<DistSessionCommand, DistSessionResult>(SessionCommands.Commit,
+            new(id, 1, original.State, RequestId: Guid.NewGuid()), null, token);
 
         // Assert
         Assert.Equal(CacheOperationOutcome.Missing, stage.Outcome);
         Assert.Equal(CacheOperationOutcome.Missing, publish.Outcome);
         Assert.Equal(1, (await client.SendAsync<DistSessionCommand, DistSessionResult>(SessionCommands.Read, new(id), null, token)).Revision);
+        await repository.RefreshCountAsync(token);
         Assert.Equal(1, repository.Count);
         Assert.Equal(id, (await repository.GetPlayersMatchAsync(match.Player1.Id))!.Id);
         Assert.True(await lease.TryRemoveAsync());
         Assert.Null(await repository.GetAsync(id));
         Assert.Null(await repository.GetPlayersMatchAsync(match.Player1.Id));
+        await repository.RefreshCountAsync(token);
         Assert.Equal(0, repository.Count);
     }
 
     [Fact]
-    public async Task RemovalFencesStaleCommitsAndCanBeReplayedWithoutRemovingANewerSession()
+    public async Task RemovalRacesAStaleCommitAndItsReceiptSurvivesNewParticipation()
     {
         // Arrange
         var token = TestContext.Current.CancellationToken;
@@ -208,33 +221,297 @@ public sealed class SessionTests
         var writer = Repository(services);
         using var freshServices = Clients(fixture);
         var reader = Repository(freshServices);
-        var id = Guid.NewGuid();
-        var key = new QueueKey(MatchVariant.Backgammon, MatchModus.Normal, MatchType.SevenPointGame);
         var player = new PlayerConnection(Guid.NewGuid(), "first");
+        var id = await CreateLobbyAsync(fixture, Normal, player.Id, Guid.NewGuid(), token);
+        var key = new QueueKey(Normal.Variant, Normal.Mode, Normal.Type);
         await using var owner = await writer.AcquireStateAsync(id, token);
         (await owner.GetOrCreateAsync(key)).JoinSession(player);
-        Assert.True(await owner.CommitAsync());
+        Assert.True(await owner.TryCommitAsync());
         await using var stale = await reader.AcquireStateAsync(id, token);
 
         // Act
-        Assert.True(await owner.TryRemoveAsync());
-        var replay = await client.SendAsync<DistSessionCommand, DistSessionResult>(SessionCommands.Remove, new(id, 1), null, token);
+        var remove = new DistSessionCommand(id, 1, RequestId: Guid.NewGuid());
+        var removalTask = client.SendAsync<DistSessionCommand, DistSessionResult>(SessionCommands.Remove, remove, null, token);
+        var competingCommit = stale.TryCommitAsync().AsTask();
+        var removal = await removalTask;
+        Assert.NotEqual(removal.Outcome == CacheOperationOutcome.Ok, await competingCommit);
+        if (removal.Outcome == CacheOperationOutcome.Conflict)
+        {
+            remove = remove with { Revision = 2, RequestId = Guid.NewGuid() };
+            removal = await client.SendAsync<DistSessionCommand, DistSessionResult>(SessionCommands.Remove, remove, null, token);
+        }
+
+        var newLobby = await CreateLobbyAsync(fixture, Normal, player.Id, Guid.NewGuid(), token);
+        var replay = await client.SendAsync<DistSessionCommand, DistSessionResult>(SessionCommands.Remove, remove, null, token);
 
         // Assert
+        Assert.Equal(CacheOperationOutcome.Ok, removal.Outcome);
         Assert.Equal(CacheOperationOutcome.Ok, replay.Outcome);
-        Assert.False(await stale.CommitAsync());
+        Assert.False(await stale.TryCommitAsync());
         Assert.Null(await reader.GetAsync(id));
         Assert.Null(await reader.GetPlayersMatchAsync(player.Id));
+        await reader.RefreshCountAsync(token);
         Assert.Equal(0, reader.Count);
 
         await using var fresh = await reader.AcquireStateAsync(id, token);
         (await fresh.GetOrCreateAsync(key)).JoinSession(player);
-        Assert.True(await fresh.CommitAsync());
-        var late = await client.SendAsync<DistSessionCommand, DistSessionResult>(SessionCommands.Remove, new(id, 1), null, token);
+        Assert.False(await fresh.TryCommitAsync());
+        var late = await client.SendAsync<DistSessionCommand, DistSessionResult>(SessionCommands.Remove,
+            remove with { RequestId = Guid.NewGuid() }, null, token);
         Assert.Equal(CacheOperationOutcome.Conflict, late.Outcome);
-        Assert.False(await stale.CommitAsync());
-        Assert.Equal(id, (await reader.GetPlayersMatchAsync(player.Id))!.Id);
-        Assert.Equal(1, reader.Count);
+        Assert.False(await stale.TryCommitAsync());
+        Assert.Equal(CacheOperationOutcome.Ok, (await fixture.CommandAsync(LobbyCommands.Lobby, new(newLobby), null, token)).Outcome);
+    }
+
+    [Fact]
+    public async Task ExpiryRacingStartRemovesTheLobbyAndItsUnstartedSessionTogether()
+    {
+        // Arrange
+        var token = TestContext.Current.CancellationToken;
+        await using var fixture = new DistMatchmakingStub();
+        await fixture.StartAsync(token);
+        using var firstServer = Clients(fixture);
+        using var secondServer = Clients(fixture);
+        var (id, player, opponent) = await SaveJoinedMatchAsync(fixture, Repository(firstServer), Normal, token);
+        await using var starter = await Repository(firstServer).AcquireStateAsync(id, token);
+        await using var cleanup = await Repository(secondServer).AcquireStateAsync(id, token);
+        var match = starter.Get()!;
+        match.Player1.AcceptNextGame();
+        match.Player2.AcceptNextGame();
+        match.StartMatch(player);
+        fixture.Clock.Advance(TimeSpan.FromMinutes(5));
+
+        // Act
+        var start = starter.TryCommitAsync().AsTask();
+        var expire = Assert.IsAssignableFrom<IDistributedMatchSessionLease>(cleanup).TryAbandonLobbyAsync(fixture.Clock.GetUtcNow().UtcDateTime).AsTask();
+        await Task.WhenAll(start, expire);
+
+        // Assert
+        Assert.False(await start);
+        Assert.True(await expire);
+        Assert.Null(await Repository(firstServer).GetPlayersMatchAsync(player));
+        Assert.Null(await Repository(secondServer).GetPlayersMatchAsync(opponent));
+        Assert.Equal(CacheOperationOutcome.Missing, (await fixture.CommandAsync(LobbyCommands.Lobby, new(id), null, token)).Outcome);
+        Assert.NotEqual(id, await CreateLobbyAsync(fixture, Normal, player, opponent, token));
+    }
+
+    [Fact]
+    public async Task StartSurvivesLostResponsesAndOnlyOneOfTwoCompetingMovesCommits()
+    {
+        // Arrange
+        var token = TestContext.Current.CancellationToken;
+        await using var fixture = new DistMatchmakingStub();
+        await fixture.StartAsync(token);
+        using var firstServer = Clients(fixture);
+        using var secondServer = Clients(fixture);
+        var writer = Repository(firstServer);
+        var reader = Repository(secondServer);
+        var (id, player, opponent) = await SaveJoinedMatchAsync(fixture, writer, Normal, token);
+        await using var staleCleanup = await reader.AcquireStateAsync(id, token);
+        var match = Assert.IsAssignableFrom<MatchSession>(await writer.GetAsync(id));
+        match.Player1.AcceptNextGame();
+        match.Player2.AcceptNextGame();
+        match.StartMatch(player);
+        match.RollDices(player);
+        var request = Guid.NewGuid();
+        fixture.DropCommitResponses(request);
+
+        // Act
+        var committed = await writer.PublishAsync(match, 1, request, token);
+        fixture.DropCommitResponses(Guid.Empty);
+
+        // Assert
+        Assert.Equal(CacheOperationOutcome.Ok, committed.Outcome);
+        Assert.Equal(2, committed.Revision);
+        Assert.Equal(CacheOperationOutcome.Missing, (await fixture.CommandAsync(LobbyCommands.Lobby, new(id), null, token)).Outcome);
+        Assert.False(await Assert.IsAssignableFrom<IDistributedMatchSessionLease>(staleCleanup).TryAbandonLobbyAsync(null));
+        Assert.Equal(id, (await reader.GetPlayersMatchAsync(player))!.Id);
+        Assert.Equal(id, (await reader.GetPlayersMatchAsync(opponent))!.Id);
+        Assert.Equal(CacheOperationOutcome.Conflict, (await fixture.CommandAsync(LobbyCommands.Release,
+            new(player, Guid.NewGuid(), OtherId: id), null, token)).Outcome);
+
+        await using var left = await writer.AcquireStateAsync(id, token);
+        await using var right = await reader.AcquireStateAsync(id, token);
+        var firstMove = left.Get()!.GetGameState(player).MoveSequences.First().Moves.First();
+        left.Get()!.MoveCheckers(player, firstMove.From, firstMove.To);
+        right.Get()!.MoveCheckers(player, firstMove.From, firstMove.To);
+        var results = await Task.WhenAll(left.TryCommitAsync().AsTask(), right.TryCommitAsync().AsTask());
+        Assert.Single(results, result => result);
+
+        var current = Assert.IsAssignableFrom<MatchSession>(await reader.GetAsync(id));
+        var state = current.Capture();
+        Assert.Single(state.Games[0].Events, entry => entry.Type == HistoryEventType.Move);
+        Assert.Equal(CacheOperationOutcome.Conflict, (await writer.PublishAsync(current, 1, request, token)).Outcome);
+        Assert.Equal(committed, await writer.PublishAsync(match, 1, request, token));
+    }
+
+    [Fact]
+    public async Task FreshWorkerReplaysTheSameTerminalResultAfterAnInterruptedPublication()
+    {
+        // Arrange
+        var token = TestContext.Current.CancellationToken;
+        await using var fixture = new DistMatchmakingStub();
+        await fixture.StartAsync(token);
+        Guid id;
+        Guid gameId;
+        Guid player;
+        Guid opponent;
+        using (var originalServer = Clients(fixture))
+        {
+            var writer = Repository(originalServer);
+            (id, player, opponent) = await SaveJoinedMatchAsync(fixture, writer, Normal, token);
+            await using var lease = await writer.AcquireStateAsync(id, token);
+            var match = lease.Get()!;
+            match.Player1.AcceptNextGame();
+            match.Player2.AcceptNextGame();
+            gameId = match.StartMatch(player).Id;
+            Assert.True(await lease.TryCommitAsync());
+            match.ResignMatch(opponent);
+            Assert.True(await lease.TryCommitAsync());
+        }
+
+        var queue = new Mock<IWorkQueueService>();
+        queue.SetupSequence(work => work.EnqueueStatProcessingAsync(It.IsAny<MatchRecordContracts>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new IOException("Simulated queue failure"))
+            .Returns(Task.CompletedTask);
+
+        // Act
+        using var recoveredServer = Clients(fixture);
+        var reader = Repository(recoveredServer);
+        var pending = Assert.Single((await reader.ListPublicationsAsync(Guid.Empty, token)).Publications!);
+        var worker = new DistSessionPublicationWorker(reader, queue.Object);
+        await worker.PublishPendingAsync(token);
+        Assert.Equal(pending, Assert.Single((await reader.ListPublicationsAsync(Guid.Empty, token)).Publications!));
+        await worker.PublishPendingAsync(token);
+        await worker.PublishPendingAsync(token);
+
+        // Assert
+        Assert.Equal(id, pending.MatchId);
+        Assert.True(pending.MatchEnded);
+        Assert.Null(await reader.GetPlayersMatchAsync(player));
+        Assert.Null(await reader.GetPlayersMatchAsync(opponent));
+        Assert.Null(await reader.GetAsync(id));
+        Assert.NotEqual(id, await CreateLobbyAsync(fixture, Normal, player, opponent, token));
+        Assert.Empty((await reader.ListPublicationsAsync(Guid.Empty, token)).Publications!);
+        queue.Verify(work => work.EnqueueGameResultAsync(It.Is<GameRecordContracts>(records =>
+            records.Player1.Id == gameId && records.Player2.Id == gameId), It.IsAny<CancellationToken>()), Times.Exactly(2));
+        queue.Verify(work => work.EnqueueMatchResultAsync(It.Is<MatchRecordContracts>(records =>
+            records.Player1.Id == id && records.Player2.Id == id), It.IsAny<CancellationToken>()), Times.Exactly(2));
+        queue.Verify(work => work.EnqueueStatProcessingAsync(It.IsAny<MatchRecordContracts>(), It.IsAny<CancellationToken>()), Times.Exactly(2));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ConsumingExpiredTimerDoesNotCancelItsDistributedWrite(bool disconnected)
+    {
+        // Arrange
+        var token = TestContext.Current.CancellationToken;
+        await using var fixture = new DistMatchmakingStub();
+        await fixture.StartAsync(token);
+        using var services = Clients(fixture);
+        var repository = Repository(services);
+        var (id, player, opponent) = await SaveJoinedMatchAsync(fixture, repository, Normal, token);
+        var connections = services.GetRequiredService<IPlayerConnectionRepository>();
+        const string playerConnection = "one";
+        connections.AddOrUpdate(player, playerConnection);
+        connections.AddOrUpdate(opponent, "two");
+        await using (var lease = await repository.AcquireStateAsync(id, token))
+        {
+            var match = lease.Get()!;
+            match.Player1.AcceptNextGame();
+            match.Player2.AcceptNextGame();
+            match.StartMatch(player);
+            Assert.True(await lease.TryCommitAsync());
+        }
+
+        var timers = new LocalCancelTokenService();
+        var registrations = new InMemoryTurnDeadlineRegistration(timers);
+        var matchmaking = Mock.Of<IMatchmakingService>();
+        var events = Mock.Of<IMatchEventDelivery>();
+        var work = Mock.Of<IWorkQueueService>();
+        var cleanup = new LobbyCleanupService(matchmaking, repository, connections, timers, events);
+        using var botRecovery = new BotTurnRecoveryService(timers, fixture.Clock);
+        using var lifecycle = new MatchLifecycleService(timers, registrations, matchmaking, repository, cleanup, connections, work, events, fixture.Clock, botRecovery);
+
+        // Act and assert
+        if (disconnected)
+        {
+            using var generation = new CancellationTokenSource();
+            var key = MatchLifecycleService.ConstructTokenKey(player, id, CancellationTokenCategory.Disconnect);
+            timers.Store(key, generation);
+            await lifecycle.HandlePermanentDisconnectAsync(player, id, playerConnection, generation, generation.Token);
+
+            Assert.True(generation.IsCancellationRequested);
+            Assert.Null(await repository.GetAsync(id));
+        }
+        else
+        {
+            var current = await repository.GetAsync(id);
+            var deadline = await lifecycle.RegisterTurnDeadlineAsync(current!, player);
+            Assert.NotNull(deadline);
+            using var generation = deadline.Token;
+            fixture.Clock.Advance(TimeSpan.FromMinutes(2));
+            await lifecycle.HandleTurnTimeoutAsync(deadline, generation.Token);
+
+            Assert.True(generation.IsCancellationRequested);
+            var updated = await repository.GetAsync(id);
+            Assert.Equal(GamePhase.GameOver, updated?.GetGameSession(1)?.Phase);
+        }
+
+        await lifecycle.StopAsync(token);
+    }
+
+    [Fact]
+    public async Task HubReloadsAndCompletesAMatchAfterTheServerRestarts()
+    {
+        // Arrange
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(45));
+        var token = timeout.Token;
+        await using var fixture = new DistMatchmakingStub();
+        await fixture.StartAsync(token);
+        using var services = Clients(fixture);
+        var repository = Repository(services);
+        var player = Guid.NewGuid();
+        var opponent = Guid.NewGuid();
+        var id = await CreateLobbyAsync(fixture, Normal, player, opponent, token);
+        using var original = await fixture.StartGameServerAsync(token);
+        await using var first = fixture.BuildHubConnection(original, player, id);
+        await using var second = fixture.BuildHubConnection(original, opponent, id);
+        await first.StartAsync(token);
+        await second.StartAsync(token);
+        await first.InvokeAsync(ServerCommands.JoinMatchCommand, id.ToString("D"), player.ToString("D"), token);
+        await second.InvokeAsync(ServerCommands.JoinMatchCommand, id.ToString("D"), opponent.ToString("D"), token);
+        for (var round = 0; round < 15 && (await repository.GetAsync(id))?.StartedAt == null; round++)
+        {
+            await first.InvokeAsync(ServerCommands.StartMatchCommand, id.ToString("D"), token);
+            if ((await repository.GetAsync(id))?.StartedAt == null)
+            {
+                await second.InvokeAsync(ServerCommands.StartMatchCommand, id.ToString("D"), token);
+            }
+        }
+
+        var started = await repository.GetAsync(id);
+        Assert.NotNull(started?.StartedAt);
+        var startedGame = started.GetGameSession(1)!.Id;
+        await fixture.StopGameServerAsync(original);
+
+        // Act
+        using var restarted = await fixture.StartGameServerAsync(token);
+        await using var reconnect = fixture.BuildHubConnection(restarted, player, id);
+        var restored = new TaskCompletionSource<Guid>(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var subscription = reconnect.On<JsonElement>(ServerEventTypes.GameStateEvent, result =>
+            restored.TrySetResult(result.GetProperty("payload").GetProperty("id").GetGuid()));
+        await reconnect.StartAsync(token);
+        await reconnect.InvokeAsync(ServerCommands.GameStateCommand, id.ToString("D"), token);
+        Assert.Equal(startedGame, await restored.Task.WaitAsync(token));
+        await reconnect.InvokeAsync(ServerCommands.ResignMatchCommand, id.ToString("D"), token);
+
+        // Assert
+        Assert.Null(await repository.GetAsync(id));
+        Assert.Null(await repository.GetPlayersMatchAsync(opponent));
+        Assert.NotEqual(id, await CreateLobbyAsync(fixture, Normal, player, opponent, token));
     }
 
     [Fact]
@@ -245,15 +522,17 @@ public sealed class SessionTests
         await using var fixture = new DistMatchmakingStub();
         await fixture.StartAsync(token);
         using var services = Clients(fixture);
-        var id = Guid.NewGuid();
+        var player = new PlayerConnection(Guid.NewGuid(), "first");
+        var id = await CreateLobbyAsync(fixture, Normal, player.Id, Guid.NewGuid(), token);
         await using var lease = await Repository(services).AcquireStateAsync(id, token);
         var match = (MatchSession)await lease.GetOrCreateAsync(new(MatchVariant.Backgammon, MatchModus.Normal, MatchType.SevenPointGame));
+        match.JoinSession(player);
         var state = match.Capture();
         var expected = Convert.ToBase64String(JsonSerializer.SerializeToUtf8Bytes(state, JsonSerializerOptions.Web));
-        var command = new DistSessionCommand(id, 1, state);
+        var command = new DistSessionCommand(id, 0, state, RequestId: Guid.NewGuid());
 
         // Act
-        Assert.True(await lease.CommitAsync());
+        Assert.True(await lease.TryCommitAsync());
         var stored = await fixture.ReadAsync<MatchSessionRevisionItem>(id, new MatchSessionRevisionItem(id, 1, expected).SK, token);
         using var response = await fixture.Gateway.PostAsJsonAsync("/session/read", new DistSessionCommand(id), token);
         response.EnsureSuccessStatusCode();
@@ -319,6 +598,41 @@ public sealed class SessionTests
 
     private static DistMatchSessionRepository Repository(ServiceProvider services)
     {
-        return Assert.IsType<DistMatchSessionRepository>(services.GetRequiredKeyedService<IMatchSessionRepository>("DISTRIBUTED"));
+        return Assert.IsType<DistMatchSessionRepository>(services.GetRequiredService<IMatchSessionRepository>());
+    }
+
+    private static readonly DistLobbyQueue Normal = new(MatchVariant.Backgammon, MatchModus.Normal, MatchType.SevenPointGame, BotLevel.Unknown);
+
+    private static async Task<(Guid MatchId, Guid Player, Guid Opponent)> SaveJoinedMatchAsync(
+        DistMatchmakingStub fixture, IMatchSessionRepository repository, DistLobbyQueue queue, CancellationToken token)
+    {
+        var player = new PlayerConnection(Guid.NewGuid(), "one");
+        var opponent = new PlayerConnection(Guid.NewGuid(), "two");
+        var id = await CreateLobbyAsync(fixture, queue, player.Id, opponent.Id, token);
+        await using var lease = await repository.AcquireStateAsync(id, token);
+        var match = await lease.GetOrCreateAsync(new(queue.Variant, queue.Mode, queue.Type, queue.BotLevel));
+        match.JoinSession(player);
+        match.JoinSession(opponent);
+        Assert.True(await lease.TryCommitAsync());
+        return (id, player.Id, opponent.Id);
+    }
+
+    private static async Task<Guid> CreateLobbyAsync(DistMatchmakingStub fixture, DistLobbyQueue queue, Guid first, Guid second, CancellationToken token)
+    {
+        var firstJoin = await fixture.CommandAsync(LobbyCommands.Join, new(RequestId: Guid.NewGuid(), Queue: queue), first, token);
+        Assert.Equal(CacheOperationOutcome.Ok, firstJoin.Outcome);
+        if (queue.Mode == MatchModus.Bot)
+        {
+            var matchId = firstJoin.Ticket!.MatchId!.Value;
+            var lobby = await fixture.CommandAsync(LobbyCommands.Lobby, new(matchId), null, token);
+            Assert.Equal(second, lobby.Lobby!.Second);
+            return matchId;
+        }
+
+        var secondJoin = await fixture.CommandAsync(LobbyCommands.Join, new(RequestId: Guid.NewGuid(), Queue: queue), second, token);
+        Assert.Equal(CacheOperationOutcome.Ok, secondJoin.Outcome);
+        var paired = await fixture.CommandAsync(LobbyCommands.Pair, new(firstJoin.Ticket!.Id, Guid.NewGuid(), OtherId: secondJoin.Ticket!.Id), null, token);
+        Assert.Equal(CacheOperationOutcome.Ok, paired.Outcome);
+        return paired.Lobby!.Id;
     }
 }

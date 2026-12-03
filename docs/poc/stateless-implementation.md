@@ -51,8 +51,8 @@ The transitions must meet both requirements below.
 
 ### 5. Implement concurrent session updates and lifecycle cleanup
 
-- [ ] Register a distributed match session repository that calls the session client for create, read, commit and remove. Implement those operations in Lambda. Condition commits on the expected revision and lifecycle state. Return a conflict for stale commands and re-read through the API after an ambiguous write. Identify each logical mutation across retries, especially dice rolls, bot moves and terminal outcomes.
-- [ ] Migrate hub commands, bot callbacks, reconnect reads and lobby cleanup to the repository interface. At match start, update the session and lobby state together. Preserve player reservations through play. On termination, retire the session, release only its reservations and durably record pending result publication with a stable ID. Retry publication idempotently. Emit client events after commit through the existing delivery interface.
+- [x] Register a distributed match session repository that calls the session client for create, read, commit and remove. Implement those operations in Lambda. Condition commits on the expected revision and lifecycle state. Return a conflict for stale commands and re-read through the API after an ambiguous write. Identify each logical mutation across retries, especially dice rolls, bot moves and terminal outcomes.
+- [x] Migrate hub commands, bot callbacks, reconnect reads and lobby cleanup to the repository interface. At match start, update the session and lobby state together. Preserve player reservations through play. On termination, retire the session, release only its reservations and durably record pending result publication with a stable ID. Retry publication idempotently. Emit client events after commit through the existing delivery interface.
 - **Completion check.** Two repository instances race start against lobby expiry, moves against each other and removal against a stale commit. Restart between commit and publication. Verify one resulting state, one logical result and successful participant lookup after lobby removal. Cover `LobbyCleanupTests` and the existing hub integration tests.
 
 ### 6. Persist turn deadlines alongside state changes
@@ -76,7 +76,17 @@ The transitions must meet both requirements below.
 
 ### Agent handover
 
-**Resume at step 5.** The distributed session repository is registered under the `DISTRIBUTED` key. Hub commands still use the local repository. Distributed matchmaking uses the separate lobby client.
+**Resume at step 6.** `GAME_SERVICE__CACHE_TYPE` selects the session and matchmaking providers together. The game server uses the session HTTP client for distributed hub commands, reconnects, lobby cleanup and result recovery. Turn deadline registration continues to use process memory.
+
+#### Step 5 session lifecycle
+
+Session mutations carry the expected head revision and a unique request ID. Revision zero creates the first snapshot. Lambda binds the request ID to the command and its arguments in a transaction receipt. The client retries with the same snapshot and request ID, then checks the receipt if the response remains ambiguous. A stale hub command receives `MATCH_STATE_CONFLICT` and can refresh the match or game state.
+
+The start transaction retires the lobby while retaining its human reservations. Expiry and pre-start abandonment remove the lobby, any session and its reservations together. Terminal commits fence later writes, clear participant lookups and release reservations assigned to that match. A participant can reconnect through the committed session after the lobby is retired.
+
+Each result publication has a stable ID and references its immutable session revision. The distributed worker pages pending publications at startup and every five seconds. It acknowledges a publication after its work queue sends succeed. Delivery can repeat after an interruption, with the same game, match, stats and rating identities used by the existing historical consumers.
+
+[SessionTests](../../src/GammonX/GammonX.Lambda.Tests/SessionTests.cs) exercise competing repositories against the Lambda dispatcher and DynamoDB Local. They race start with lobby expiry, race competing moves and removal, drop commit responses, retry partial publication from a fresh repository and reconnect through SignalR after stopping a game server process.
 
 #### Step 4 snapshot format
 
@@ -84,7 +94,7 @@ The session state extends the shared match and game payloads with the state requ
 
 The session client sends JSON envelopes with base64-encoded state and history to `/session/{operation}`. It stages each game's chronological history through `write-history` in chunks of up to 1,024 events, starting with the tail. Each SHA-256 address covers the events and the next chunk's address. Both the serialized match document and each history chunk are limited to 256 KiB before base64 encoding. DynamoDB stores the encoded strings. Existing raw JSON session records cannot be loaded. A `commit` verifies the referenced histories and atomically publishes the revision, participant lookups and active-session count. A reader calls `read` once and follows that revision's immutable references with `read-history`. The `player` and `count` operations expose the committed indexes.
 
-A successful `remove` stores the negated last live revision in the head and advances the logical revision by one. Replaying the removal against that tombstone returns success. A lease that observed removal may create the next revision. Commits from a lease acquired before removal and late removals targeting an earlier session return a conflict.
+Session removal stores the negated retirement revision in the head. The head permanently fences the retired match ID. A replay with the original request ID reads the original transaction receipt.
 
 #### Step 3 API and configuration
 

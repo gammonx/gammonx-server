@@ -23,6 +23,23 @@ namespace GammonX.Server.Tests
         private readonly Mock<IClientProxy> _client = new();
         private readonly Mock<IGroupManager> _groups = new();
 
+        [Fact]
+        public void RemovingADisconnectedSocketPreservesItsReplacement()
+        {
+            // Arrange
+            var playerId = Guid.NewGuid();
+            _connections.AddOrUpdate(playerId, "old-socket");
+            _connections.AddOrUpdate(playerId, "current-socket");
+
+            // Act
+            var removed = _connections.TryRemove(playerId, "old-socket");
+
+            // Assert
+            Assert.False(removed);
+            Assert.Equal("current-socket", _connections.Get(playerId)?.ConnectionId);
+            Assert.True(_connections.TryRemove(playerId, "current-socket"));
+        }
+
         private async Task<(LocalMatchmakingServiceBase Mode, MatchLobby Lobby, LobbyCleanupService Cleanup, List<Guid> QueueIds)> CreateLobby(MatchModus modus)
         {
             var repository = new Mock<IRepositoryClient>();

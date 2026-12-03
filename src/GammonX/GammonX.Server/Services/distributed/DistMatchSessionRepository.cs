@@ -11,11 +11,13 @@ namespace GammonX.Server.Services;
 internal sealed class DistMatchSessionRepository(
     [FromKeyedServices(typeof(SessionCommands))] IDistCacheClient client,
     GameSessionFactory games,
-    IPlayerConnectionRepository connections) 
+    IPlayerConnectionRepository connections)
     : IMatchSessionRepository
 {
+    private int _count;
+
     /// <inheritdoc />
-    public int Count => client.SendAsync<DistSessionCommand, DistSessionResult>(SessionCommands.Count, new(), null, CancellationToken.None).GetAwaiter().GetResult().Count;
+    public int Count => Volatile.Read(ref _count);
 
     /// <inheritdoc />
     public async ValueTask<IMatchSessionModel?> GetAsync(Guid matchId)
@@ -46,8 +48,35 @@ internal sealed class DistMatchSessionRepository(
         return new DistLease(this, matchId, match, revision, cancellationToken);
     }
 
-    internal async Task<bool> PublishAsync(MatchSession match, long revision, CancellationToken token)
+    internal async Task RefreshCountAsync(CancellationToken token)
     {
+        var result = await SendAsync(SessionCommands.Count, new(), token);
+        Volatile.Write(ref _count, result.Count);
+    }
+
+    internal Task<DistSessionResult> ListPublicationsAsync(Guid cursor, CancellationToken token)
+    {
+        return SendAsync(SessionCommands.Results, new(cursor), token);
+    }
+
+    internal async Task<MatchSession> LoadPublicationAsync(TerminalSessionResult publication, CancellationToken token)
+    {
+        var (match, _) = await LoadAsync(publication.MatchId, token, publication.Revision);
+        return match ?? throw new InvalidDataException("Missing source revision for pending result.");
+    }
+
+    internal async Task AcknowledgePublicationAsync(Guid id, CancellationToken token)
+    {
+        await SendAsync(SessionCommands.AcknowledgeResult, new(id), token);
+    }
+
+    internal async Task<DistSessionResult> PublishAsync(MatchSession match, long revision, Guid requestId, CancellationToken token)
+    {
+        if (match.StartedAt != null)
+        {
+            match.IsMatchOver();
+        }
+
         var state = match.Capture();
         foreach (var game in state.Games)
         {
@@ -64,18 +93,18 @@ internal sealed class DistMatchSessionRepository(
             }
             game.Events = [];
         }
-        var result = await client.SendAsync<DistSessionCommand, DistSessionResult>(SessionCommands.Commit, new(match.Id, revision, state), null, token);
-        return result.Outcome switch
+        var result = await MutateAsync(SessionCommands.Commit, new(match.Id, revision, state, RequestId: requestId), token);
+        if (result.Outcome == CacheOperationOutcome.Missing)
         {
-            CacheOperationOutcome.Ok => true,
-            CacheOperationOutcome.Conflict => false,
-            _ => throw new InvalidDataException("Game history missing at commit.")
-        };
+            throw new InvalidDataException("Game history missing at commit.");
+        }
+
+        return result;
     }
 
-    private async Task<(MatchSession? Match, long Revision)> LoadAsync(Guid id, CancellationToken token)
+    private async Task<(MatchSession? Match, long Revision)> LoadAsync(Guid id, CancellationToken token, long revision = 0)
     {
-        var result = await client.SendAsync<DistSessionCommand, DistSessionResult>(SessionCommands.Read, new(id), null, token);
+        var result = await SendAsync(SessionCommands.Read, new(id, revision), token);
         if (result.Outcome == CacheOperationOutcome.Missing)
         {
             return (null, result.Revision);
@@ -110,14 +139,15 @@ internal sealed class DistMatchSessionRepository(
 
     /// <inheritdoc />
     private sealed class DistLease(
-        DistMatchSessionRepository owner, 
-        Guid id, 
+        DistMatchSessionRepository owner,
+        Guid id,
         MatchSession? match,
-        long revision, 
-        CancellationToken token) 
-        : IMatchSessionLease
+        long revision,
+        CancellationToken token)
+        : IDistributedMatchSessionLease
     {
         private bool _disposed;
+        private bool _retired;
 
         /// <inheritdoc />
         public IMatchSessionModel? Get()
@@ -135,51 +165,83 @@ internal sealed class DistMatchSessionRepository(
         }
 
         /// <inheritdoc />
-        public async ValueTask<bool> CommitAsync()
+        public async ValueTask<bool> TryCommitAsync()
         {
-            if (Get() == null || !await owner.PublishAsync(match!, revision + 1, token))
+            if (Get() == null || _retired)
             {
                 return false;
             }
-            revision++;
+
+            var result = await owner.PublishAsync(match!, revision, Guid.NewGuid(), token);
+            if (result.Outcome != CacheOperationOutcome.Ok)
+            {
+                return false;
+            }
+
+            revision = result.Revision;
+            _retired = match!.EndedAt.HasValue;
             return true;
+        }
+
+        /// <inheritdoc />
+        public async ValueTask CommitAsync()
+        {
+            if (!await TryCommitAsync())
+            {
+                throw new InvalidOperationException("Failed to commit the match session.");
+            }
         }
 
         /// <inheritdoc />
         public async ValueTask<bool> TryRemoveAsync()
         {
-            if (Get() == null)
+            return await RemoveAsync(false, null);
+        }
+
+        /// <inheritdoc />
+        public async ValueTask<bool> TryAbandonLobbyAsync(DateTime? expiredAtUtc)
+        {
+            return await RemoveAsync(true, expiredAtUtc);
+        }
+
+        private async ValueTask<bool> RemoveAsync(bool unstartedOnly, DateTime? expiredAtUtc)
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            if (_retired || (!unstartedOnly && match == null))
             {
                 return false;
             }
-            var result = await owner.RemoveAsync(id, revision, token);
+
+            var result = await owner.MutateAsync(SessionCommands.Remove,
+                new(id, revision, RequestId: Guid.NewGuid(), UnstartedOnly: unstartedOnly, ExpiredAtUtc: expiredAtUtc), token);
             if (result.Outcome != CacheOperationOutcome.Ok)
             {
                 return false;
             }
             match = null;
             revision = result.Revision;
+            _retired = true;
             return true;
         }
 
         /// <inheritdoc />
         public bool HasStarted() => Get()?.StartedAt != null;
-        
+
         /// <inheritdoc />
         public bool IsBotPlayer(Guid playerId) => Seat(playerId).IsBot;
-        
+
         /// <inheritdoc />
         public string GetPlayerConnectionId(Guid playerId) => Seat(playerId).ConnectionId;
-        
+
         /// <inheritdoc />
         public bool IsWhite(Guid callingPlayerId) => Seat(callingPlayerId) == match!.Player1;
-        
+
         /// <inheritdoc />
         public Guid GetOtherPlayerId(Guid callingPlayerId) => IsWhite(callingPlayerId) ? match!.Player2.Id : match!.Player1.Id;
-        
+
         /// <inheritdoc />
         public EventGameStatePayload? ReadGameState(Guid callingPlayerId) => Get()?.GetGameState(callingPlayerId);
-        
+
         /// <inheritdoc />
         public EventMatchStatePayload? ReadMatchState(Guid callingPlayerId) => Get()?.ToPayload(callingPlayerId);
 
@@ -229,8 +291,29 @@ internal sealed class DistMatchSessionRepository(
         return new MatchSessionFactory(games).Create(id, key);
     }
 
-    private Task<DistSessionResult> RemoveAsync(Guid id, long revision, CancellationToken token)
+    private async Task<DistSessionResult> MutateAsync(string operation, DistSessionCommand command, CancellationToken token)
     {
-        return client.SendAsync<DistSessionCommand, DistSessionResult>(SessionCommands.Remove, new(id, revision), null, token);
+        token.ThrowIfCancellationRequested();
+        try
+        {
+            return await SendAsync(operation, command, token);
+        }
+        catch (Exception ex) when (CacheHttpClient.Ambiguous(ex))
+        {
+            // The caller may have disconnected after DynamoDB committed. Check the receipt with a separate deadline.
+            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            var receipt = await SendAsync(SessionCommands.ReadMutation, new(command.Id, RequestId: command.RequestId), deadline.Token);
+            if (receipt.Outcome == CacheOperationOutcome.Ok)
+            {
+                return receipt;
+            }
+
+            throw;
+        }
+    }
+
+    private Task<DistSessionResult> SendAsync(string operation, DistSessionCommand command, CancellationToken token)
+    {
+        return client.SendAsync<DistSessionCommand, DistSessionResult>(operation, command, null, token);
     }
 }

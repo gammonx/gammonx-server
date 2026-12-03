@@ -1,4 +1,5 @@
 using GammonX.Server.Contracts;
+
 using GammonX.Server.Models;
 
 namespace GammonX.Server.Services;
@@ -21,10 +22,17 @@ public interface IMatchSessionLease : IAsyncDisposable
     ValueTask<IMatchSessionModel> GetOrCreateAsync(QueueKey queueKey);
 
     /// <summary>
-    /// Publishes the working snapshot if the session exists.
+    /// Publishes the working snapshot if the lease still represents the current session revision.
     /// </summary>
     /// <returns>A task representing the asynchronous operation, with a boolean indicating success.</returns>
-    ValueTask<bool> CommitAsync();
+    ValueTask<bool> TryCommitAsync();
+
+    /// <summary>
+    /// Publishes the working snapshot if the lease still represents the current session revision.
+    /// </summary>
+    /// <remarks>Throws an exception if the session has been modified by another client.</remarks>
+    /// <returns>A task representing the asynchronous operation.</returns>
+    ValueTask CommitAsync();
 
     /// <summary>
     /// Removes the session and discards any working snapshot.

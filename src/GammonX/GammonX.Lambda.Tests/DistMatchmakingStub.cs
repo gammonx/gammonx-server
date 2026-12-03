@@ -26,6 +26,7 @@ using GammonX.Server.Controllers;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.SignalR.Client;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -42,9 +43,10 @@ internal sealed class DistMatchmakingStub : IAsyncDisposable
     private readonly string _table = $"test-matchmaking-{Guid.NewGuid():N}";
     private readonly string _signingKey = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
     private readonly WebApplication _gateway;
-    private readonly List<Process> _servers = [];
+    private readonly Dictionary<Uri, Process> _servers = new();
     private readonly ILambdaContext _context;
     private int _dropJoin;
+    private string? _dropCommit;
 
     internal ConcurrentDictionary<Guid, double> Ratings { get; } = new();
     internal ConcurrentDictionary<Guid, int> RatingReads { get; } = new();
@@ -100,6 +102,11 @@ internal sealed class DistMatchmakingStub : IAsyncDisposable
         Interlocked.Exchange(ref _dropJoin, 1);
     }
 
+    internal void DropCommitResponses(Guid requestId)
+    {
+        Volatile.Write(ref _dropCommit, requestId == Guid.Empty ? null : requestId.ToString("D"));
+    }
+
     internal async Task<DistLobbyResult> CommandAsync(string operation, DistLobbyCommand command, Guid? actor, CancellationToken token)
     {
         using var request = new HttpRequestMessage(HttpMethod.Post, "/lobby/" + operation) { Content = JsonContent.Create(command) };
@@ -135,10 +142,11 @@ internal sealed class DistMatchmakingStub : IAsyncDisposable
         launch.Environment["REPOSITORY__BASEURL"] = Gateway.BaseAddress!.AbsoluteUri;
         launch.Environment["JWT_SECRET"] = _signingKey;
         var process = Process.Start(launch)!;
-        _servers.Add(process);
+        var serverAddress = new Uri(address);
+        _servers.Add(serverAddress, process);
         process.BeginOutputReadLine();
         process.BeginErrorReadLine();
-        var client = new HttpClient { BaseAddress = new Uri(address) };
+        var client = new HttpClient { BaseAddress = serverAddress };
         using var startup = CancellationTokenSource.CreateLinkedTokenSource(token);
         startup.CancelAfter(TimeSpan.FromSeconds(30));
         try
@@ -167,23 +175,30 @@ internal sealed class DistMatchmakingStub : IAsyncDisposable
 
     internal async Task<HttpResponseMessage> PlayerRequestAsync(HttpClient server, Guid actor, string route, object body, CancellationToken token)
     {
-        var jwt = new JwtSecurityToken(claims: [new Claim("playerId", actor.ToString("D"))], expires: DateTime.UtcNow.AddMinutes(5),
-            signingCredentials: new SigningCredentials(new SymmetricSecurityKey(Encoding.UTF8.GetBytes(_signingKey)), SecurityAlgorithms.HmacSha256));
         using var request = new HttpRequestMessage(HttpMethod.Post, "/api/matches/" + route) { Content = JsonContent.Create(body) };
-        request.Headers.Authorization = new("Bearer", new JwtSecurityTokenHandler().WriteToken(jwt));
+        request.Headers.Authorization = new("Bearer", PlayerToken(actor));
         return await server.SendAsync(request, token);
+    }
+
+    internal HubConnection BuildHubConnection(HttpClient server, Guid player, Guid match)
+    {
+        var address = new Uri(server.BaseAddress!, $"/matchhub?matchId={match:D}");
+        return new HubConnectionBuilder().WithUrl(address, options => options.AccessTokenProvider = () => Task.FromResult<string?>(PlayerToken(player))).Build();
+    }
+
+    internal async Task StopGameServerAsync(HttpClient server)
+    {
+        if (_servers.Remove(server.BaseAddress!, out var process))
+        {
+            await StopAsync(process);
+        }
     }
 
     public async ValueTask DisposeAsync()
     {
-        foreach (var server in _servers)
+        foreach (var server in _servers.Values)
         {
-            if (!server.HasExited)
-            {
-                server.Kill(entireProcessTree: true);
-                await server.WaitForExitAsync();
-            }
-            server.Dispose();
+            await StopAsync(server);
         }
         Gateway.Dispose();
         await _gateway.StopAsync();
@@ -196,6 +211,24 @@ internal sealed class DistMatchmakingStub : IAsyncDisposable
             // Startup can fail before creating this fixture's table.
         }
         await _gateway.DisposeAsync();
+    }
+
+    private string PlayerToken(Guid actor)
+    {
+        var jwt = new JwtSecurityToken(claims: [new Claim("playerId", actor.ToString("D"))], expires: DateTime.UtcNow.AddMinutes(5),
+            signingCredentials: new SigningCredentials(new SymmetricSecurityKey(Encoding.UTF8.GetBytes(_signingKey)), SecurityAlgorithms.HmacSha256));
+        return new JwtSecurityTokenHandler().WriteToken(jwt);
+    }
+
+    private static async Task StopAsync(Process server)
+    {
+        if (!server.HasExited)
+        {
+            server.Kill(entireProcessTree: true);
+            await server.WaitForExitAsync();
+        }
+
+        server.Dispose();
     }
 
     private async Task DispatchAsync(HttpContext http)
@@ -213,6 +246,13 @@ internal sealed class DistMatchmakingStub : IAsyncDisposable
             Body = await reader.ReadToEndAsync(http.RequestAborted)
         };
         var result = await Program.HandleGatewayRequestAsync(_context, _gateway.Services, request);
+        if (Volatile.Read(ref _dropCommit) is { } dropCommit && request.Path == $"/session/{SessionCommands.Commit}" && result.StatusCode == 200 &&
+            JsonSerializer.Deserialize<DistSessionCommand>(request.Body, JsonSerializerOptions.Web)!.RequestId.ToString("D") == dropCommit)
+        {
+            http.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
+            return;
+        }
+
         if (request.Path == $"/lobby/{LobbyCommands.Join}" && result.StatusCode == 200 && Interlocked.Exchange(ref _dropJoin, 0) == 1)
         {
             DroppedRequest = JsonSerializer.Deserialize<DistLobbyCommand>(request.Body, JsonSerializerOptions.Web)!.RequestId;

@@ -1,31 +1,84 @@
 namespace GammonX.Models.Contracts;
 
 /// <summary>
-/// Operations under the session cache API.
+/// Wire identifiers for the distributed match session API. POST commands to <c>/session/{operation}</c>
+/// with a <see cref="DistSessionCommand" /> to receive a <see cref="DistSessionResult" />.
 /// </summary>
+/// <remarks>
+/// Session mutations compare the expected revision with the current head. Each successful mutation records a receipt for its request ID.
+/// Reuse the request ID and the original arguments when retrying a mutation.
+/// </remarks>
+/// <example>
+/// <para>
+/// To save a move, call <see cref="Read" /> to load the current state. If it returns revision 4, stage any new history fragments with
+/// <see cref="WriteHistory" /> and send the updated state to <see cref="Commit" /> with expected revision 4 and a new request ID.
+/// A successful commit advances the session to revision 5.
+/// If the response is lost, retry the same commit or use <see cref="ReadMutation" /> with the match ID and request ID to check its receipt.
+/// </para>
+/// <para>
+/// If that move ends a game or match, a publisher finds its result through <see cref="Results" /> and calls <see cref="Read" /> with the result's
+/// exact revision. It calls <see cref="AcknowledgeResult" /> after sending the required history, statistics and rating work.
+/// </para>
+/// </example>
 public static class SessionCommands
 {
-    /// <summary>Read operation.</summary>
+    /// <summary>
+    /// Reads the current live session when <see cref="DistSessionCommand.Revision" /> is zero, or the named immutable revision otherwise.
+    /// Use <see cref="ReadHistory" /> to resolve history references from the returned state.
+    /// </summary>
     public const string Read = "read";
 
-    /// <summary>Commit operation.</summary>
+    /// <summary>
+    /// Writes a new session revision when the expected revision and lifecycle state match. Use revision zero to create a session from its lobby.
+    /// Starting play retires the lobby and retains the players' reservations. Ending the match retires the session and releases those reservations.
+    /// A commit that finishes a game or match also records a <see cref="TerminalSessionResult" />.
+    /// </summary>
     public const string Commit = "commit";
 
-    /// <summary>Remove operation.</summary>
+    /// <summary>
+    /// Abandons a session or lobby at the expected revision and releases its reservations. Set <see cref="DistSessionCommand.UnstartedOnly" />
+    /// to require a waiting lobby and <see cref="DistSessionCommand.ExpiredAtUtc" /> to require that its start deadline has passed.
+    /// </summary>
     public const string Remove = "remove";
 
-    /// <summary>Player operation.</summary>
+    /// <summary>
+    /// Looks up the committed revision for a mutation by match ID and <see cref="DistSessionCommand.RequestId" />.
+    /// </summary>
+    public const string ReadMutation = "read-mutation";
+
+    /// <summary>
+    /// Lists pending <see cref="TerminalSessionResult" /> records. Set <see cref="DistSessionCommand.Id" /> to <see cref="System.Guid.Empty" />
+    /// on the first request and copy <see cref="DistSessionResult.Next" /> into the same field to continue paging.
+    /// </summary>
+    public const string Results = "results";
+
+    /// <summary>
+    /// Removes a pending result by <see cref="TerminalSessionResult.Id" /> after all required work has been sent.
+    /// </summary>
+    public const string AcknowledgeResult = "acknowledge-result";
+
+    /// <summary>
+    /// Returns the live match ID for a human participant, including after the lobby has been retired. Use <see cref="Read" /> to load the state.
+    /// </summary>
     public const string Player = "player";
 
-    /// <summary>Count operation.</summary>
+    /// <summary>
+    /// Returns the number of live session records, including sessions waiting to start.
+    /// </summary>
     public const string Count = "count";
 
-    /// <summary>WriteHistory operation.</summary>
+    /// <summary>
+    /// Stages an immutable <see cref="GameHistoryChunk" /> under its content hash. Stage a fragment's successor first so
+    /// that <see cref="Commit" /> can reference a complete chain.
+    /// </summary>
     public const string WriteHistory = "write-history";
 
-    /// <summary>ReadHistory operation.</summary>
+    /// <summary>
+    /// Loads a game history fragment by match ID and hash. Follow <see cref="GameHistoryChunk.Next" /> to continue in play order.
+    /// </summary>
     public const string ReadHistory = "read-history";
 
-    /// <summary>Gets the registered session operations.</summary>
-    public static IReadOnlyList<string> All { get; } = Array.AsReadOnly([Read, Commit, Remove, Player, Count, WriteHistory, ReadHistory]);
+    /// <summary>Gets the command identifiers registered by the session API.</summary>
+    public static IReadOnlyList<string> All { get; } = Array.AsReadOnly([
+        Read, Commit, Remove, ReadMutation, Results, AcknowledgeResult, Player, Count, WriteHistory, ReadHistory]);
 }

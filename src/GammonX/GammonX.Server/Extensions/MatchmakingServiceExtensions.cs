@@ -20,6 +20,7 @@ internal static class MatchmakingServiceExtensions
             AddLocalService<LocalUnknownMatchmakingService>(services, MatchModus.Unknown);
             services.AddSingleton<IMatchmakingService, LocalCompositeMatchmakingService>();
             services.AddSingleton<LocalMatchParticipation>();
+            services.AddSingleton<IMatchSessionRepository, LocalMatchSessionRepository>();
             return;
         }
 
@@ -45,7 +46,9 @@ internal static class MatchmakingServiceExtensions
         services.AddSingleton<DistLobbyCount>();
         services.AddKeyedSingleton<IDistCacheClient, LobbyClient>(typeof(LobbyCommands));
         services.AddKeyedSingleton<IDistCacheClient, MatchSessionClient>(typeof(SessionCommands));
-        services.AddKeyedSingleton<IMatchSessionRepository, DistMatchSessionRepository>("DISTRIBUTED");
+        services.AddSingleton<DistMatchSessionRepository>();
+        services.AddSingleton<IMatchSessionRepository>(provider => provider.GetRequiredService<DistMatchSessionRepository>());
+        services.AddHostedService<DistSessionPublicationWorker>();
         
         foreach (var mode in new[] { MatchModus.Normal, MatchModus.Ranked, MatchModus.Bot })
         {

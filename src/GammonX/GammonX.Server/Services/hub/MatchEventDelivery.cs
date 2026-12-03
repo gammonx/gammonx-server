@@ -19,7 +19,7 @@ internal sealed class MatchEventDelivery(IHubContext<MatchLobbyHub> hubContext) 
         EventResponseContract<T> response,
         CancellationToken cancellation = default) where T : EventPayloadBase
     {
-        if (string.Equals(connectionId, WellKnownBotPlayers.ConnectionId, StringComparison.Ordinal))
+        if (string.IsNullOrEmpty(connectionId) || string.Equals(connectionId, WellKnownBotPlayers.ConnectionId, StringComparison.Ordinal))
         {
             return;
         }

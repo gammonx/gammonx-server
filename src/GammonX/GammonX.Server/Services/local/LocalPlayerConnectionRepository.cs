@@ -1,4 +1,4 @@
-﻿using GammonX.Server.Models;
+using GammonX.Server.Models;
 
 using System.Collections.Concurrent;
 
@@ -52,21 +52,46 @@ namespace GammonX.Server.Services
         /// <inheritdoc />
         public Lazy<PlayerConnection> AddOrUpdate(Guid playerId, string connectionId)
         {
-            return _connections.AddOrUpdate(
-                playerId,
-                _ => new Lazy<PlayerConnection>(() => new PlayerConnection(playerId, connectionId)),
-                (_, existing) =>
+            var candidate = new Lazy<PlayerConnection>(() => new PlayerConnection(playerId, connectionId));
+
+            while (true)
+            {
+                var entry = _connections.GetOrAdd(playerId, candidate);
+
+                lock (entry)
                 {
-                    existing.Value.SetConnectionId(connectionId);
-                    existing.Value.LastSeenUtc = DateTime.UtcNow;
-                    return existing;
-                });
+                    if (!_connections.TryGetValue(playerId, out var current) || !ReferenceEquals(current, entry))
+                    {
+                        continue;
+                    }
+
+                    entry.Value.SetConnectionId(connectionId);
+                    entry.Value.LastSeenUtc = DateTime.UtcNow;
+
+                    return entry;
+                }
+            }
         }
 
         /// <inheritdoc />
         public bool TryRemove(Guid playerId)
         {
             return _connections.TryRemove(playerId, out var _);
+        }
+
+        /// <inheritdoc />
+        public bool TryRemove(Guid playerId, string? connectionId)
+        {
+            if (!_connections.TryGetValue(playerId, out var entry))
+            {
+                return false;
+            }
+
+            lock (entry)
+            {
+                return string.Equals(entry.Value.ConnectionId, connectionId, StringComparison.Ordinal) &&
+                    _connections.TryRemove(new KeyValuePair<Guid, Lazy<PlayerConnection>>(playerId, entry));
+            }
         }
 
         /// <inheritdoc />

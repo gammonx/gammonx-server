@@ -443,7 +443,16 @@ namespace GammonX.Server.Services
             public ValueTask<IMatchSessionModel> GetOrCreateAsync(QueueKey queueKey) => ValueTask.FromResult(GetOrCreate(queueKey));
 
             /// <inheritdoc />
-            public ValueTask<bool> CommitAsync() => ValueTask.FromResult(Commit());
+            public ValueTask<bool> TryCommitAsync() => ValueTask.FromResult(Commit());
+
+            /// <inheritdoc />
+            public async ValueTask CommitAsync()
+            {
+                if (!await TryCommitAsync())
+                {
+                    throw new InvalidOperationException("Failed to commit the match session.");
+                }
+            }
 
             /// <inheritdoc />
             public ValueTask<bool> TryRemoveAsync() => ValueTask.FromResult(TryRemove());

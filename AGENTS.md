@@ -56,6 +56,7 @@
 - comment non-obvious constraints and reasoning in complex code; avoid restating the implementation.
 - apply the AAA (Arrange, Act, Assert) pattern for unit tests
 - never use local time, always use UTC time. `DateTime.UtcNow` or `DateTimeOffset.UtcNow`
+- avoid object instantiation inside method calls. Create separate variables with a meaningful name.
 
 ## Testing instructions
 - keep test execution scope relevant to the applied changes. Do not execute the whole solution test suite by default.

@@ -11,9 +11,6 @@ using Serilog;
 
 namespace GammonX.Server.Services
 {
-    // TODO: Move bot evaluation, ordered client notifications and result publication outside the
-    // match lease. Revalidate the turn before applying bot results and preserve event order per match.
-
     /// <summary>
     /// Runs match transitions and publishes their results for hub commands and host-owned deadlines.
     /// </summary>
@@ -49,9 +46,10 @@ namespace GammonX.Server.Services
         {
             try
             {
-                // we put the results in the work queue if applicable
-                // We await the call in order to ensure that the events are properly published
-                await EnqueueResultsForProcessingAsync(match, serverEventName);
+                if (matchLock is not IDistributedMatchSessionLease)
+                {
+                    await EnqueueResultsForProcessingAsync(match, serverEventName);
+                }
 
                 var payloadPlayer1 = match.ToPayload(match.Player1.Id);
                 payloadPlayer1.AppendRatingUrl(match.Player1.Id, serverEventName);
@@ -82,26 +80,49 @@ namespace GammonX.Server.Services
                 // Completed matches must not remain stored when publication or notification fails.
                 else if (serverEventName.Equals(ServerEventTypes.MatchEndedEvent))
                 {
-                    await CleanUpMatchAsync(matchLock, match, ConstructGroupName(match.Id), _shutdown.Token);
+                    await CleanUpMatchAsync(matchLock, match, ConstructGroupName(match.Id), _shutdown.Token, terminalCommitted: true);
                 }
             }
         }
 
-        private async Task CleanUpMatchAsync(
+        internal async Task<bool> CleanUpMatchAsync(
             IMatchSessionLease matchLock,
             IMatchSessionModel match,
             string groupName,
-            CancellationToken cancellationToken = default)
+            CancellationToken cancellationToken = default,
+            bool terminalCommitted = false,
+            Func<Task>? onRetirement = null)
         {
-            CancelTimersFor(match.Id, CancellationTokenCategory.BotRecovery);
-
-            if (await _lobbyCleanup.TryCleanupUnstartedAsync(match.Id, matchLock, cancellationToken))
+            var durable = matchLock is IDistributedMatchSessionLease;
+            if (!durable || !terminalCommitted)
             {
-                return;
+                if (match.StartedAt == null)
+                {
+                    return await _lobbyCleanup.TryCleanupUnstartedAsync(match.Id, matchLock, cancellationToken);
+                }
+
+                if (durable && !await matchLock.TryRemoveAsync())
+                {
+                    return false;
+                }
             }
 
+            CancelTimersFor(match.Id, CancellationTokenCategory.BotRecovery);
+            
             try
             {
+                if (onRetirement != null)
+                {
+                    try
+                    {
+                        await onRetirement();
+                    }
+                    catch (Exception ex)
+                    {
+                        Log.Warning(ex, "Unable to send the retirement reason for match {matchId}.", match.Id);
+                    }
+                }
+
                 try
                 {
                     var response = new EventResponseContract<EmptyEventPayload>(ServerEventTypes.ForceDisconnectEvent, new EmptyEventPayload());
@@ -129,24 +150,25 @@ namespace GammonX.Server.Services
             }
             finally
             {
-                await _matchmakingService.RemoveLobbyAsync(match.Id);
-                await matchLock.TryRemoveAsync();
-
-                if (!match.Player1.IsBot)
-                {
-                    _playerConnectionRepository.TryRemove(match.Player1.Id);
-                }
-
-                if (!match.Player2.IsBot)
-                {
-                    _playerConnectionRepository.TryRemove(match.Player2.Id);
-                }
-
                 CancelTimersFor(match.Id, CancellationTokenCategory.Turn);
                 CancelTimersFor(match.Id, CancellationTokenCategory.Disconnect);
-                await _matchmakingService.ReleaseParticipationAsync(match.Player1.Id, match.Id);
-                await _matchmakingService.ReleaseParticipationAsync(match.Player2.Id, match.Id);
+                if (!durable)
+                {
+                    await _matchmakingService.RemoveLobbyAsync(match.Id);
+                    await matchLock.TryRemoveAsync();
+
+                    foreach (var player in new[] { match.Player1, match.Player2 })
+                    {
+                        if (!player.IsBot)
+                        {
+                            _playerConnectionRepository.TryRemove(player.Id);
+                            await _matchmakingService.ReleaseParticipationAsync(player.Id, match.Id);
+                        }
+                    }
+                }
             }
+
+            return true;
         }
 
         private async Task EnqueueResultsForProcessingAsync(IMatchSessionModel match, string serverEventName)

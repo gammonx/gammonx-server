@@ -57,7 +57,7 @@ internal sealed class CacheHttpClient(IHttpClientFactory clients)
         }
     }
 
-    private static bool Ambiguous(Exception ex)
+    internal static bool Ambiguous(Exception ex)
     {
         return ex is IOException or JsonException or OperationCanceledException ||
             ex is HttpRequestException { 

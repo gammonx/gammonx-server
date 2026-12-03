@@ -73,7 +73,6 @@ builder.Services.AddHostedService<RankedMatchmakingWorker>();
 builder.Services.AddHostedService<NormalMatchmakingWorker>();
 builder.Services.AddHostedService<BotMatchmakingWorker>();
 builder.Services.AddSingleton<LobbyCleanupService>();
-builder.Services.AddSingleton<IMatchSessionRepository, LocalMatchSessionRepository>();
 builder.Services.AddSingleton<IPlayerConnectionRepository, LocalPlayerConnectionRepository>();
 builder.Services.AddSingleton<IMatchSessionFactory, MatchSessionFactory>();
 builder.Services.AddSingleton<GameSessionFactory>();
