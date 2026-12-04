@@ -90,9 +90,9 @@ namespace GammonX.Server.Services
                             }
                         }
 
-                        
+
                         var level = RankedBotRatings.SelectBotLevel(firstTicket.CurrentRating, ratings);
-                        
+
                         // We try to match the searching player with an equivalent bot player
                         MatchQueuedTickets(ratingKey with { BotLevel = level }, firstTicket);
                     }

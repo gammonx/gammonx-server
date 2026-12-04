@@ -30,42 +30,42 @@ public sealed record LobbyItem(
     private static readonly IItemFactory<LobbyItem> Factory = ItemFactoryCreator.Create<LobbyItem>();
 
     /// <summary>
-    /// Identifier of the associated match.
+    /// Gets the identifier of the associated match.
     /// </summary>
     public Guid MatchId { get; init; } = MatchId;
 
     /// <summary>
-    /// Identifier of the first participant.
+    /// Gets the identifier of the first participant.
     /// </summary>
     public Guid FirstPlayerId { get; init; } = FirstPlayerId;
 
     /// <summary>
-    /// Identifier of the second participant when assigned.
+    /// Gets the identifier of the second participant when assigned.
     /// </summary>
     public Guid? SecondPlayerId { get; init; } = SecondPlayerId;
 
     /// <summary>
-    /// Game rules used for matchmaking.
+    /// Gets the game rules used for matchmaking.
     /// </summary>
     public MatchVariant Variant { get; init; } = Variant;
 
     /// <summary>
-    /// Matchmaking mode.
+    /// Gets the matchmaking mode.
     /// </summary>
     public MatchModus Mode { get; init; } = Mode;
 
     /// <summary>
-    /// Match type requested by the player.
+    /// Gets the match type requested by the player.
     /// </summary>
     public MatchType Type { get; init; } = Type;
 
     /// <summary>
-    /// Bot difficulty selected for this lobby.
+    /// Gets the bot difficulty selected for this lobby.
     /// </summary>
     public BotLevel BotLevel { get; init; } = BotLevel;
 
     /// <summary>
-    /// Instant when the registration or lobby expires.
+    /// Gets the instant when the registration or lobby expires.
     /// </summary>
     public DateTimeOffset ExpiresAt { get; init; } = ExpiresAt;
 

@@ -34,7 +34,7 @@ internal static class MatchmakingServiceExtensions
     internal static void AddMatchmakingServices(this IServiceCollection services, IConfiguration configuration, bool allowHttp, bool requireSignedRequests)
     {
         var selection = configuration["GAME_SERVICE:CACHE_TYPE"] ?? "LOCAL";
-        
+
         // we add the local/in-memory matchmaking services
         if (string.Equals(selection, "LOCAL", StringComparison.OrdinalIgnoreCase))
         {
@@ -112,7 +112,7 @@ internal static class MatchmakingServiceExtensions
         services.AddSingleton<ITurnDeadlineRegistration, DistTurnDeadlineRegistration>();
         services.AddHostedService<DistSessionPublicationWorker>();
         services.AddHostedService<DistTurnDeadlineWorker>();
-        
+
         foreach (var mode in new[] { MatchModus.Normal, MatchModus.Ranked, MatchModus.Bot })
         {
             services.AddKeyedSingleton<IMatchmakingService>(mode, (provider, _) =>

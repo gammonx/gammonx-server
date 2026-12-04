@@ -295,25 +295,46 @@ internal sealed class DistMatchSessionRepository(
         }
 
         /// <inheritdoc />
-        public bool HasStarted() => Get()?.StartedAt != null;
+        public bool HasStarted()
+        {
+            return Get()?.StartedAt != null;
+        }
 
         /// <inheritdoc />
-        public bool IsBotPlayer(Guid playerId) => Seat(playerId).IsBot;
+        public bool IsBotPlayer(Guid playerId)
+        {
+            return Seat(playerId).IsBot;
+        }
 
         /// <inheritdoc />
-        public string GetPlayerConnectionId(Guid playerId) => Seat(playerId).ConnectionId;
+        public string GetPlayerConnectionId(Guid playerId)
+        {
+            return Seat(playerId).ConnectionId;
+        }
 
         /// <inheritdoc />
-        public bool IsWhite(Guid callingPlayerId) => Seat(callingPlayerId) == match!.Player1;
+        public bool IsWhite(Guid callingPlayerId)
+        {
+            return Seat(callingPlayerId) == match!.Player1;
+        }
 
         /// <inheritdoc />
-        public Guid GetOtherPlayerId(Guid callingPlayerId) => IsWhite(callingPlayerId) ? match!.Player2.Id : match!.Player1.Id;
+        public Guid GetOtherPlayerId(Guid callingPlayerId)
+        {
+            return IsWhite(callingPlayerId) ? match!.Player2.Id : match!.Player1.Id;
+        }
 
         /// <inheritdoc />
-        public EventGameStatePayload? ReadGameState(Guid callingPlayerId) => Get()?.GetGameState(callingPlayerId);
+        public EventGameStatePayload? ReadGameState(Guid callingPlayerId)
+        {
+            return Get()?.GetGameState(callingPlayerId);
+        }
 
         /// <inheritdoc />
-        public EventMatchStatePayload? ReadMatchState(Guid callingPlayerId) => Get()?.ToPayload(callingPlayerId);
+        public EventMatchStatePayload? ReadMatchState(Guid callingPlayerId)
+        {
+            return Get()?.ToPayload(callingPlayerId);
+        }
 
         /// <inheritdoc />
         public Guid GetCallingPlayerId(string connectionId)

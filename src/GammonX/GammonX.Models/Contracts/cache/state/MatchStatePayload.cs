@@ -41,7 +41,7 @@ public class MatchStatePayload : EventPayloadBase
 		public MatchModus Modus { get; set; }
 
 		[DataMember(Name = "type", IsRequired = true)]
-		public GammonX.Models.Enums.MatchType Type { get; set; }	
+		public GammonX.Models.Enums.MatchType Type { get; set; }
 
 		[DataMember(Name = "player1", IsRequired = true)]
 		public PlayerContract? Player1 { get; set; }

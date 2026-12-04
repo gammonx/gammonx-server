@@ -288,7 +288,7 @@ namespace GammonX.Server
                             return;
                         }
 
-                        if (matchSession == null && 
+                        if (matchSession == null &&
                             matchLock is IDistributedMatchSessionLease &&
                             await _matchmakingService.FindParticipantMatchAsync(playerId.Value, matchId.Value) != matchId.Value)
                         {

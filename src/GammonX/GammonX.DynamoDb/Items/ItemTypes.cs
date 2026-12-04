@@ -36,6 +36,10 @@
 
 		public const string TurnRegistrationItemType = "TurnRegistration";
 
+		public const string LobbyReceiptItemType = "LobbyReceipt";
+
+		public const string SessionPageItemType = "SnapshotPage";
+
 		#endregion Cache Items
 	}
 }

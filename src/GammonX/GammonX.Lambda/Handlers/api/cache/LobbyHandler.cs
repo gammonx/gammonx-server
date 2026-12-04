@@ -16,12 +16,12 @@ internal sealed class LobbyHandler([FromKeyedServices(typeof(LobbyCommands))] IC
     public async Task<BaseResponseContract?> HandleAsync(APIGatewayProxyRequest request, ILambdaContext context)
     {
         var operation = request.Path.TrimEnd('/').Split('/')[^1];
-        
+
         Guid? actor = null;
-        
-        if (operation is LobbyCommands.Join 
-            or LobbyCommands.Resume 
-            or LobbyCommands.Status 
+
+        if (operation is LobbyCommands.Join
+            or LobbyCommands.Resume
+            or LobbyCommands.Status
             or LobbyCommands.Cancel)
         {
             if (!Guid.TryParse(Header(request, "X-GammonX-Player"), out var player) || player == Guid.Empty)
@@ -30,7 +30,7 @@ internal sealed class LobbyHandler([FromKeyedServices(typeof(LobbyCommands))] IC
             }
             actor = player;
         }
-        
+
         var command = CacheRequest.Read<DistLobbyCommand>(request);
         if (command == null)
         {

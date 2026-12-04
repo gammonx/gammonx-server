@@ -16,7 +16,7 @@ public sealed record LobbyReceipt(Guid Id, string Fingerprint, string Result) : 
     public override string SK => CacheKeyFactory.ReceiptSortKey;
 
     /// <inheritdoc />
-    public override string ItemType => "LobbyReceipt";
+    public override string ItemType => ItemTypes.LobbyReceiptItemType;
 }
 
 internal sealed class LobbyReceiptFactory() : DistCacheItemFactory<LobbyReceipt>(

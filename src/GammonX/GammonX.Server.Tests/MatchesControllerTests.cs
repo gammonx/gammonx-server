@@ -406,6 +406,35 @@ namespace GammonX.Server.Tests
             Assert.Equal(HttpStatusCode.OK, joined.StatusCode);
         }
 
+        [Fact]
+        public async Task UnconnectedBotLobbyBlocksOtherModesUntilItExpires()
+        {
+            // Arrange
+            var token = TestContext.Current.CancellationToken;
+            using var client = _factory.CreateClient();
+            var playerId = Guid.NewGuid();
+            var botJoin = new JoinRequest(playerId, MatchVariant.Backgammon, MatchModus.Bot, MatchType.CashGame, BotLevel.Hard);
+            var normalJoin = new JoinRequest(playerId, MatchVariant.Backgammon, MatchModus.Normal, MatchType.CashGame);
+            using var botResponse = await client.PostAsJsonAsync("/game/api/matches/join", botJoin, token);
+            var botTicket = ReadPayload(await botResponse.Content.ReadAsStringAsync(token));
+            var botMatchmaking = _serviceProvider.GetRequiredKeyedService<IMatchmakingService>(MatchModus.Bot);
+            var lobby = await botMatchmaking.FindLobbyAsync(botTicket.MatchId!.Value, token);
+            Assert.NotNull(lobby);
+            var cleanup = _serviceProvider.GetRequiredService<LobbyCleanupService>();
+            using var beforeExpiry = await client.PostAsJsonAsync("/game/api/matches/join", normalJoin, token);
+
+            // Act
+            await cleanup.CleanupExpiredAsync(botMatchmaking, lobby.CreatedAtUtc + MatchLobby.StartTimeout, token);
+            using var afterExpiry = await client.PostAsJsonAsync("/game/api/matches/join", normalJoin, token);
+
+            // Assert
+            // The player never connected, so only the lobby's start deadline releases the reservation.
+            Assert.Equal(HttpStatusCode.BadRequest, beforeExpiry.StatusCode);
+            Assert.Equal(HttpStatusCode.OK, afterExpiry.StatusCode);
+            var queued = ReadPayload(await afterExpiry.Content.ReadAsStringAsync(token));
+            Assert.Equal(TicketStatus.WaitingForOpponent, queued.Status);
+        }
+
 		private sealed class MatchDuringQueueLookup(bool publishAfterRead) : LocalNormalMatchmakingService(new LocalPlayerConnectionRepository())
 		{
 			public override bool TryFindTicket(Guid queueId, out LobbyTicket? entry)

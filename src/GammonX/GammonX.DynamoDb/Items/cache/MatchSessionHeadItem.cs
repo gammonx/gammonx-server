@@ -14,12 +14,12 @@ public sealed record MatchSessionHeadItem(
     private static readonly IItemFactory<MatchSessionHeadItem> Factory = ItemFactoryCreator.Create<MatchSessionHeadItem>();
 
     /// <summary>
-    /// Identifier of the associated match.
+    /// Gets the identifier of the associated match.
     /// </summary>
     public Guid MatchId { get; init; } = MatchId;
 
     /// <summary>
-    /// Number of the currently committed snapshot.
+    /// Gets the number of the currently committed snapshot.
     /// </summary>
     public long CurrentRevision { get; init; } = CurrentRevision;
 

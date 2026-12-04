@@ -16,17 +16,17 @@ public sealed record PlayerParticipationItem(
     private static readonly IItemFactory<PlayerParticipationItem> Factory = ItemFactoryCreator.Create<PlayerParticipationItem>();
 
     /// <summary>
-    /// Identifier of the player holding the reservation or obligation.
+    /// Gets the identifier of the player holding the reservation or obligation.
     /// </summary>
     public Guid PlayerId { get; init; } = PlayerId;
 
     /// <summary>
-    /// Identifier of the matchmaking ticket.
+    /// Gets the identifier of the matchmaking ticket.
     /// </summary>
     public Guid TicketId { get; init; } = TicketId;
 
     /// <summary>
-    /// Assigned match, or null while pending.
+    /// Gets the assigned match, or null while pending.
     /// </summary>
     public Guid? MatchId { get; init; } = MatchId;
 

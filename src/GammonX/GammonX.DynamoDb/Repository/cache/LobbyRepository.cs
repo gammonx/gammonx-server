@@ -17,22 +17,22 @@ namespace GammonX.DynamoDb.Repository;
 
 /// <inheritdoc />
 public sealed partial class LobbyRepository(
-    IDynamoDbRepository repository, 
-    IOptions<DynamoDbOptions> options, 
+    IDynamoDbRepository repository,
+    IOptions<DynamoDbOptions> options,
     TimeProvider clock)
     : ICacheRepository
 {
     private const string Absent = $"attribute_not_exists({KeyAttributes.PK})";
 
     private const string Pending = $"attribute_exists({KeyAttributes.PK}) AND attribute_not_exists(MatchId)";
-    
+
     private readonly string _table = options.Value.DYNAMODB_CACHE_TABLENAME;
 
     /// <inheritdoc />
     public async Task<TResult> ExecuteAsync<TCommand, TResult>(
-        string operation, 
-        Guid? actor, 
-        TCommand command, 
+        string operation,
+        Guid? actor,
+        TCommand command,
         CancellationToken token)
         where TResult : DistResultBase
     {
@@ -40,13 +40,13 @@ public sealed partial class LobbyRepository(
         ArgumentNullException.ThrowIfNull(lobbyCommand, nameof(command));
 
         // Mutations are receipt-backed so callers can safely retry them; reads do not need a request id.
-        var mutation = operation 
-            is LobbyCommands.Join 
+        var mutation = operation
+            is LobbyCommands.Join
             or LobbyCommands.Resume
-            or LobbyCommands.Cancel 
-            or LobbyCommands.Expire 
+            or LobbyCommands.Cancel
+            or LobbyCommands.Expire
             or LobbyCommands.Pair
-            or LobbyCommands.Retire 
+            or LobbyCommands.Retire
             or LobbyCommands.Release;
 
         // A request id is the idempotency key for every state-changing operation.
@@ -56,8 +56,14 @@ public sealed partial class LobbyRepository(
         }
 
         // Bind a receipt to all arguments, including the service-verified player.
-        var fingerprint = mutation ? Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new { operation, actor, command }))) : null;
-        
+        string? fingerprint = null;
+        if (mutation)
+        {
+            var receiptInput = new { operation, actor, command };
+            var receiptBytes = JsonSerializer.SerializeToUtf8Bytes(receiptInput);
+            fingerprint = Convert.ToHexString(SHA256.HashData(receiptBytes));
+        }
+
         for (var attempt = 0; attempt < 8; attempt++)
         {
             token.ThrowIfCancellationRequested();
@@ -188,12 +194,14 @@ public sealed partial class LobbyRepository(
         var ticket = new QueueTicketItem(command.RequestId, actor, queue.Variant, queue.Mode, queue.Type,
             now, now, command.Rating, matchId) { RequestedBotLevel = queue.BotLevel };
         writes.Add(Put(ticket, Absent));
-        writes.Add(Put(new PlayerParticipationItem(actor, ticket.TicketId, matchId), reservationCondition, values));
+        var participation = new PlayerParticipationItem(actor, ticket.TicketId, matchId);
+        writes.Add(Put(participation, reservationCondition, values));
         // Bot tickets are paired immediately, so create their lobby in the same transaction.
         if (matchId.HasValue)
         {
-            writes.Add(Put(new LobbyItem(matchId.Value, actor, queue.BotLevel.GetPlayerId(), queue.Variant, queue.Mode,
-                queue.Type, queue.BotLevel, now + LobbyRules.StartTimeout), Absent));
+            var botLobby = new LobbyItem(matchId.Value, actor, queue.BotLevel.GetPlayerId(), queue.Variant, queue.Mode,
+                queue.Type, queue.BotLevel, now + LobbyRules.StartTimeout);
+            writes.Add(Put(botLobby, Absent));
         }
         return new(CacheOperationOutcome.Ok, Ticket(ticket));
     }
@@ -266,8 +274,8 @@ public sealed partial class LobbyRepository(
     {
         // Remove the ticket and its matching pending reservation atomically, guarded against concurrent pairing or renewal.
         writes.Add(Delete(ticket, condition, Cutoff(now)));
-        writes.Add(Delete(new PlayerParticipationItem(ticket.PlayerId, ticket.TicketId, null),
-            "TicketId = :ticket AND attribute_not_exists(MatchId)", Values(":ticket", ticket.TicketId)));
+        var reservation = new PlayerParticipationItem(ticket.PlayerId, ticket.TicketId, null);
+        writes.Add(Delete(reservation, "TicketId = :ticket AND attribute_not_exists(MatchId)", Values(":ticket", ticket.TicketId)));
     }
 
     private async Task<DistLobbyResult> PairAsync(DistLobbyCommand command, DateTimeOffset now, List<TransactWriteItem> writes, CancellationToken token)
@@ -321,8 +329,8 @@ public sealed partial class LobbyRepository(
             var condition = Cutoff(now);
             condition[":seen"] = new(DateTimeHelper.FormatUtc(ticket.LastSeenAt.UtcDateTime));
             writes.Add(Put(ticket with { MatchId = matchId }, Pending + " AND LastSeenAt >= :cutoff AND LastSeenAt = :seen", condition));
-            writes.Add(Put(new PlayerParticipationItem(ticket.PlayerId, ticket.TicketId, matchId),
-                "TicketId = :ticket AND attribute_not_exists(MatchId)", Values(":ticket", ticket.TicketId)));
+            var reservation = new PlayerParticipationItem(ticket.PlayerId, ticket.TicketId, matchId);
+            writes.Add(Put(reservation, "TicketId = :ticket AND attribute_not_exists(MatchId)", Values(":ticket", ticket.TicketId)));
         }
     }
 
@@ -370,22 +378,27 @@ public sealed partial class LobbyRepository(
         writes.Add(Delete(lobby, $"attribute_exists({KeyAttributes.PK})"));
         var presenceKey = CacheKeyFactory.TurnPresenceKey(lobby.MatchId);
         var firstDeadline = CacheKeyFactory.TurnKey(lobby.MatchId, lobby.FirstPlayerId);
-        writes.Add(new() { Delete = new() { TableName = _table, Key = presenceKey } });
-        writes.Add(new() { Delete = new() { TableName = _table, Key = firstDeadline } });
+        var presenceDelete = new TransactWriteItem { Delete = new() { TableName = _table, Key = presenceKey } };
+        var firstDeadlineDelete = new TransactWriteItem { Delete = new() { TableName = _table, Key = firstDeadline } };
+        writes.Add(presenceDelete);
+        writes.Add(firstDeadlineDelete);
         // Only human-vs-human lobbies have a second player's deadline registration.
         if (lobby.BotLevel == BotLevel.Unknown && lobby.SecondPlayerId is Guid second)
         {
             var secondDeadline = CacheKeyFactory.TurnKey(lobby.MatchId, second);
-            writes.Add(new() { Delete = new() { TableName = _table, Key = secondDeadline } });
+            var secondDeadlineDelete = new TransactWriteItem { Delete = new() { TableName = _table, Key = secondDeadline } };
+            writes.Add(secondDeadlineDelete);
         }
 
         if (command.Release)
         {
             // Release both participants' reservations only when explicitly requested by the retirement command.
-            await ReleaseAsync(new(lobby.FirstPlayerId, OtherId: lobby.MatchId), writes, token);
+            var firstRelease = new DistLobbyCommand(lobby.FirstPlayerId, OtherId: lobby.MatchId);
+            await ReleaseAsync(firstRelease, writes, token);
             if (lobby.BotLevel == BotLevel.Unknown && lobby.SecondPlayerId is Guid player)
             {
-                await ReleaseAsync(new(player, OtherId: lobby.MatchId), writes, token);
+                var secondRelease = new DistLobbyCommand(player, OtherId: lobby.MatchId);
+                await ReleaseAsync(secondRelease, writes, token);
             }
         }
         return new(CacheOperationOutcome.Ok);
@@ -457,8 +470,8 @@ public sealed partial class LobbyRepository(
 
     private static DistLobbyTicket Ticket(QueueTicketItem item)
     {
-        return new(item.TicketId, item.PlayerId, new(item.Variant, item.Mode, item.Type, item.RequestedBotLevel),
-            item.EnqueuedAt, item.LastSeenAt, item.Rating, item.MatchId);
+        var queue = new DistLobbyQueue(item.Variant, item.Mode, item.Type, item.RequestedBotLevel);
+        return new(item.TicketId, item.PlayerId, queue, item.EnqueuedAt, item.LastSeenAt, item.Rating, item.MatchId);
     }
 
     private static DistLobby Lobby(LobbyItem item)

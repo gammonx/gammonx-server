@@ -7,8 +7,8 @@ using GammonX.Models.Contracts;
 namespace GammonX.Lambda.Handlers;
 
 internal sealed class CacheGatewayResult(
-    object result, 
-    CacheOperationOutcome outcome) 
+    object result,
+    CacheOperationOutcome outcome)
     : BaseResponseContract
 {
     internal APIGatewayProxyResponse ToResponse()

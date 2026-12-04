@@ -28,7 +28,7 @@ namespace GammonX.Server.Services
 		protected readonly ConcurrentDictionary<QueueKey, ConcurrentQueue<Guid>> ModeQueues = new();
 
 		/// <summary>
-		/// Serializes lobby publication, queue cancellation and expiry for this mode.
+		/// Gets the participation registry whose gate serializes lobby publication, queue cancellation and expiry for this mode.
 		/// </summary>
 		protected LocalMatchParticipation Participation { get; }
 
@@ -67,7 +67,7 @@ namespace GammonX.Server.Services
                     return Task.FromResult(false);
                 }
                 var live = DateTime.UtcNow - current.LastSeenUtc <= GammonX.Models.Contracts.LobbyRules.Inactivity;
-                
+
                 return Task.FromResult(RemovePending(ticket.Id) && live);
 			}
 		}
@@ -269,8 +269,8 @@ namespace GammonX.Server.Services
             lock (LobbyGate)
             {
                 if (
-					queueIds.Length == 0 || 
-					_lobbiesById.ContainsKey(lobby.MatchId) || 
+					queueIds.Length == 0 ||
+					_lobbiesById.ContainsKey(lobby.MatchId) ||
 					queueIds.Contains(lobby.MatchId) ||
                     queueIds.Any(_lobbiesById.ContainsKey) ||
 					queueIds.Distinct().Count() != queueIds.Length)
@@ -287,7 +287,7 @@ namespace GammonX.Server.Services
                 {
                     Participation.Match(ticket, lobby.MatchId);
                 }
-                
+
 				// we add the matchlobby by its two queue ids
 				foreach (var queueId in queueIds)
                 {
@@ -331,7 +331,7 @@ namespace GammonX.Server.Services
 					var firstPlayer = PlayerConnectionRepository.GetOrCreate(first.PlayerId);
 
                     var lobby = new MatchLobby(matchId, lobbyKey, firstPlayer);
-                    
+
 					if (second != null)
                     {
 						var secondPlayer = PlayerConnectionRepository.GetOrCreate(second.PlayerId);

@@ -108,7 +108,7 @@ namespace GammonX.Server.Services
             }
 
             CancelTimersFor(match.Id, CancellationTokenCategory.BotRecovery);
-            
+
             try
             {
                 if (onRetirement != null)

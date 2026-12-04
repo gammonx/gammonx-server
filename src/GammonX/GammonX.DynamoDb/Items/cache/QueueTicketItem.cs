@@ -31,47 +31,47 @@ public sealed record QueueTicketItem(
     private static readonly IItemFactory<QueueTicketItem> Factory = ItemFactoryCreator.Create<QueueTicketItem>();
 
     /// <summary>
-    /// Identifier of the matchmaking ticket.
+    /// Gets the identifier of the matchmaking ticket.
     /// </summary>
     public Guid TicketId { get; init; } = TicketId;
 
     /// <summary>
-    /// Identifier of the player holding the reservation or obligation.
+    /// Gets the identifier of the player holding the reservation or obligation.
     /// </summary>
     public Guid PlayerId { get; init; } = PlayerId;
 
     /// <summary>
-    /// Game rules used for matchmaking.
+    /// Gets the game rules used for matchmaking.
     /// </summary>
     public MatchVariant Variant { get; init; } = Variant;
 
     /// <summary>
-    /// Matchmaking mode.
+    /// Gets the matchmaking mode.
     /// </summary>
     public MatchModus Mode { get; init; } = Mode;
 
     /// <summary>
-    /// Match type requested by the player.
+    /// Gets the match type requested by the player.
     /// </summary>
     public MatchType Type { get; init; } = Type;
 
     /// <summary>
-    /// Instant when the ticket entered the queue.
+    /// Gets the instant when the ticket entered the queue.
     /// </summary>
     public DateTimeOffset EnqueuedAt { get; init; } = EnqueuedAt;
 
     /// <summary>
-    /// Instant of the most recent ticket renewal.
+    /// Gets the instant of the most recent ticket renewal.
     /// </summary>
     public DateTimeOffset LastSeenAt { get; init; } = LastSeenAt;
 
     /// <summary>
-    /// Player rating used for pairing.
+    /// Gets the player rating used for pairing.
     /// </summary>
     public double Rating { get; init; } = Rating;
 
     /// <summary>
-    /// Assigned match, or null while pending.
+    /// Gets the assigned match, or null while pending.
     /// </summary>
     public Guid? MatchId { get; init; } = MatchId;
 

@@ -1,5 +1,8 @@
 using System.Net;
 using System.Net.Http.Json;
+using System.Text.Json;
+
+using GammonX.DynamoDb.Items;
 
 using GammonX.Models.Contracts;
 using GammonX.Models.Enums;
@@ -258,6 +261,45 @@ public sealed class DistMatchmakingTests
         Task<DistLobbyResult> Send(string operation, DistLobbyCommand command, Guid? actor = null)
         {
             return fixture.CommandAsync(operation, command, actor, token);
+        }
+    }
+
+    [Theory]
+    [InlineData(LobbyCommands.Candidates)]
+    [InlineData(LobbyCommands.Lobbies)]
+    public async Task TamperedOrForeignCursorsAreRejected(string operation)
+    {
+        // Arrange
+        var token = TestContext.Current.CancellationToken;
+        await using var fixture = new DistMatchmakingStub();
+        await fixture.StartAsync(token);
+        var cutoff = fixture.Clock.GetUtcNow();
+        var query = operation == LobbyCommands.Candidates
+            ? new DistLobbyCommand(Mode: MatchModus.Normal)
+            : new DistLobbyCommand(Until: cutoff);
+        // A ranked queue is foreign to normal candidates; a different cutoff is foreign to the lobby page.
+        var foreign = operation == LobbyCommands.Candidates
+            ? Cursor("QUEUE#0#1#0", null)
+            : Cursor("LOBBY_EXPIRY#{0:D2}", DistCacheItem.IndexUpperBound(cutoff.AddSeconds(1)));
+        var notJson = Convert.ToBase64String("not json"u8.ToArray());
+        var cursors = new[] { "not base64!", notJson, foreign };
+
+        // Act
+        var outcomes = new List<CacheOperationOutcome>();
+        foreach (var cursor in cursors)
+        {
+            var page = await fixture.CommandAsync(operation, query with { Cursor = cursor }, null, token);
+            outcomes.Add(page.Outcome);
+        }
+
+        // Assert
+        Assert.All(outcomes, outcome => Assert.Equal(CacheOperationOutcome.Invalid, outcome));
+
+        static string Cursor(string partition, string? upperBound)
+        {
+            var cursor = new { Partition = partition, UpperBound = upperBound, Id = Guid.NewGuid(), Ticks = 1L };
+            var bytes = JsonSerializer.SerializeToUtf8Bytes(cursor);
+            return Convert.ToBase64String(bytes);
         }
     }
 

@@ -395,6 +395,19 @@ public sealed partial class SessionTests
         Assert.Equal(expected.Order(), players.Order());
         var mismatched = next with { DueThrough = cutoff.AddTicks(-1) };
         await Assert.ThrowsAsync<ArgumentException>(() => SendSessionAsync(services, SessionCommands.DueDeadlines, mismatched, token));
+        // Lambda answers an unreadable or inconsistent cursor with HTTP 400, which the cache client raises as an ArgumentException.
+        var futureDue = new { Cutoff = cutoff.UtcTicks, Due = cutoff.UtcTicks + 1, MatchId = Guid.NewGuid(), PlayerId = Guid.NewGuid() };
+        var tampered = new[]
+        {
+            "not base64!",
+            Convert.ToBase64String("not json"u8.ToArray()),
+            Convert.ToBase64String(JsonSerializer.SerializeToUtf8Bytes(futureDue))
+        };
+        foreach (var cursor in tampered)
+        {
+            var tamperedPage = next with { Cursor = cursor };
+            await Assert.ThrowsAsync<ArgumentException>(() => SendSessionAsync(services, SessionCommands.DueDeadlines, tamperedPage, token));
+        }
     }
 
     [Fact]

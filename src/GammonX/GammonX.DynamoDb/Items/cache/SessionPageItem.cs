@@ -10,7 +10,7 @@ namespace GammonX.DynamoDb.Items;
 public sealed record SessionPageItem(Guid MatchId, string Hash, string? Next, string Data) : DistCacheItem
 {
     /// <inheritdoc />
-    public override string ItemType => "SnapshotPage";
+    public override string ItemType => ItemTypes.SessionPageItemType;
 
     /// <inheritdoc />
     public override string PK => string.Format(CultureInfo.InvariantCulture, CacheKeyFactory.MatchPartitionFormat, MatchId);

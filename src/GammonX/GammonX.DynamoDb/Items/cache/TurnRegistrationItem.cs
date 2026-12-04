@@ -36,47 +36,47 @@ public sealed record TurnRegistrationItem(
     private static readonly IItemFactory<TurnRegistrationItem> Factory = ItemFactoryCreator.Create<TurnRegistrationItem>();
 
     /// <summary>
-    /// Identifier of the associated match.
+    /// Gets the identifier of the associated match.
     /// </summary>
     public Guid MatchId { get; init; } = MatchId;
 
     /// <summary>
-    /// Identifier of the player holding the reservation or obligation.
+    /// Gets the identifier of the player holding the reservation or obligation.
     /// </summary>
     public Guid PlayerId { get; init; } = PlayerId;
 
     /// <summary>
-    /// Identifier distinguishing this registration from replacements.
+    /// Gets the identifier distinguishing this registration from replacements.
     /// </summary>
     public Guid Generation { get; init; } = Generation;
 
     /// <summary>
-    /// Outstanding action tracked by this registration.
+    /// Gets the outstanding action tracked by this registration.
     /// </summary>
     public string Action { get; init; } = Action;
 
     /// <summary>
-    /// Instant when the player warning becomes due.
+    /// Gets the instant when the player warning becomes due.
     /// </summary>
     public DateTimeOffset WarnAt { get; init; } = WarnAt;
 
     /// <summary>
-    /// Instant when the registration or lobby expires.
+    /// Gets the instant when the registration or lobby expires.
     /// </summary>
     public DateTimeOffset ExpiresAt { get; init; } = ExpiresAt;
 
     /// <summary>
-    /// Whether the warning has been delivered.
+    /// Gets whether the warning has been delivered.
     /// </summary>
     public bool WarningSent { get; init; } = WarningSent;
 
     /// <summary>
-    /// Game associated with the obligation, when applicable.
+    /// Gets the game associated with the obligation, when applicable.
     /// </summary>
     public Guid? GameId { get; init; } = GameId;
 
     /// <summary>
-    /// Turn associated with the obligation, when applicable.
+    /// Gets the turn associated with the obligation, when applicable.
     /// </summary>
     public int? TurnNumber { get; init; } = TurnNumber;
 

@@ -53,8 +53,8 @@ have an `ItemType`.
 - Timestamps are UTC strings in
   `yyyy-MM-dd'T'HH:mm:ss.fffffffZ` format. Time-ordered index keys use
   `DateTimeOffset.UtcTicks` as a zero-padded 19-digit number.
-- Session snapshots and lobby results are JSON serialized and stored as
-  strings. Snapshot pages store serialized history chunks as base64 strings.
+- Session revision snapshots and snapshot pages store their serialized JSON as
+  base64 strings. Lobby receipt results are stored as JSON strings.
   Receipt fingerprints are SHA-256 hex strings.
 - `Ttl` is a number in Unix epoch seconds; see [Expiration](#expiration).
 
@@ -117,14 +117,14 @@ and its stable bot player ID as `SecondPlayerId`.
 
 ### Player Participation
 
-This key-only reservation prevents a player from holding multiple tickets or
-matches at once, across queue modes. `MatchId` is absent while the ticket is
-pending and present after pairing.
+This reservation prevents a player from holding multiple tickets or matches at
+once, across queue modes. `MatchId` is absent while the ticket is pending and
+present after pairing.
 
 ```text
 PK=PLAYER#{PlayerId:N}
 SK=PARTICIPATION
-ItemType is not stored
+ItemType=PlayerParticipation
 Attributes: PlayerId (D GUID), TicketId (D GUID), optional MatchId (D GUID)
 ```
 

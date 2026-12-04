@@ -17,15 +17,15 @@ namespace GammonX.DynamoDb.Repository;
 
 /// <inheritdoc />
 public sealed partial class SessionRepository(
-    IDynamoDbRepository repository, 
-    IAmazonDynamoDB db, 
+    IDynamoDbRepository repository,
+    IAmazonDynamoDB db,
     IOptions<DynamoDbOptions> options,
     LobbyRepository lobbies,
     TimeProvider clock)
     : ICacheRepository
 {
     private readonly string _table = options.Value.DYNAMODB_CACHE_TABLENAME;
-    
+
     private const int MaxPayloadBytes = 256 * 1024;
     private const string Absent = "attribute_not_exists(PK)";
     private const string Exists = "attribute_exists(PK)";
@@ -34,9 +34,9 @@ public sealed partial class SessionRepository(
 
     /// <inheritdoc />
     public async Task<TResult> ExecuteAsync<TCommand, TResult>(
-        string operation, 
-        Guid? actor, 
-        TCommand command, 
+        string operation,
+        Guid? actor,
+        TCommand command,
         CancellationToken token)
         where TResult : DistResultBase
     {
@@ -49,7 +49,7 @@ public sealed partial class SessionRepository(
             var itemCount = await CountSessionsAsync(token);
             return (TResult)(new DistSessionResult(CacheOperationOutcome.Ok, Count: itemCount) as DistResultBase);
         }
-        
+
         if (operation == SessionCommands.Results)
         {
             return (TResult)(DistResultBase)await ReadPublicationsAsync(sessionCommand.Id, token);
@@ -93,7 +93,7 @@ public sealed partial class SessionRepository(
             KeyConditionExpression = $"{KeyAttributes.PK} = :player",
             ExpressionAttributeValues = new() { [":player"] = new(CacheKeyFactory.SessionPlayerPartition(player)) }
         }, token);
-        
+
         return matches.Items?.FirstOrDefault() is { } row
             ? new(CacheOperationOutcome.Ok, MatchId: Guid.Parse(row[KeyAttributes.SK].S))
             : new(CacheOperationOutcome.Missing);
@@ -590,14 +590,14 @@ public sealed partial class SessionRepository(
         {
             return new(CacheOperationOutcome.Invalid);
         }
-        
+
         if (operation == SessionCommands.ReadHistory)
         {
             var item = await ReadChunkAsync(request.Id, request.Hash!, token);
             return item == null ? new(CacheOperationOutcome.Missing) :
                 new(CacheOperationOutcome.Ok, History: JsonSerializer.Deserialize<GameHistoryChunk>(Convert.FromBase64String(item.Data), JsonSerializerOptions.Web));
         }
-        
+
         var chunk = request.History;
         // Validate the chunk's size, successor address, and claimed address before storing immutable data.
         if (chunk?.Events is not { Length: > 0 and <= GameHistoryChunk.MaxEvents } ||
@@ -605,13 +605,13 @@ public sealed partial class SessionRepository(
         {
             return new(CacheOperationOutcome.Invalid);
         }
-        
+
         var bytes = JsonSerializer.SerializeToUtf8Bytes(chunk, JsonSerializerOptions.Web);
         if (bytes.Length > MaxPayloadBytes)
         {
             return new(CacheOperationOutcome.Invalid);
         }
-        
+
         if (!await AcceptsHistoryAsync(request.Id, token))
         {
             return new(CacheOperationOutcome.Conflict);
@@ -621,7 +621,7 @@ public sealed partial class SessionRepository(
         {
             return new(CacheOperationOutcome.Missing);
         }
-        
+
         // Identical addresses have identical bytes and successors, including on retry.
         var page = new SessionPageItem(request.Id, request.Hash!, chunk.Next, Convert.ToBase64String(bytes));
         // Pages of earlier revisions are never deleted explicitly; rewriting a page refreshes its expiry.
@@ -658,12 +658,12 @@ public sealed partial class SessionRepository(
         {
             writes.Add(new() { Delete = new() { TableName = _table, Key = CacheKeyFactory.SessionPlayerKey(player, id) } });
         }
-        
+
         foreach (var player in after.Except(before))
         {
             writes.Add(new() { Put = new() { TableName = _table, Item = CacheKeyFactory.SessionPlayerKey(player, id) } });
         }
-        
+
         if ((previous == null) != (state == null))
         {
             writes.Add(new() { Update = new()

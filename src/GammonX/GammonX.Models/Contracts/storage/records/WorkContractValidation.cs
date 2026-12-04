@@ -114,7 +114,7 @@ namespace GammonX.Models.Contracts
             {
                 return (first, second);
             }
-            
+
             if (firstResult == false && secondResult == true)
             {
                 return (second, first);

@@ -18,9 +18,9 @@ public interface ICacheRepository
     /// <param name="token">The cancellation token.</param>
     /// <returns>The result of the operation.</returns>
     public Task<TResult> ExecuteAsync<TCommand, TResult>(
-        string operation, 
-        Guid? actor, 
-        TCommand request, 
+        string operation,
+        Guid? actor,
+        TCommand request,
         CancellationToken token)
         where TResult : DistResultBase;
 }

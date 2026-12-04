@@ -250,6 +250,38 @@ public sealed partial class SessionTests
     }
 
     [Fact]
+    public async Task OversizedStateAndHistoryAreRejected()
+    {
+        // Arrange
+        var token = TestContext.Current.CancellationToken;
+        await using var fixture = new DistMatchmakingStub();
+        await fixture.StartAsync(token);
+        using var services = Clients(fixture);
+        var client = services.GetRequiredKeyedService<IDistCacheClient>(typeof(SessionCommands));
+        var repository = Repository(services);
+        var (id, _, _) = await SaveJoinedMatchAsync(fixture, repository, Normal, token);
+        var current = await client.SendAsync<DistSessionCommand, DistSessionResult>(SessionCommands.Read, new(id), null, token);
+        var oversizedState = current.State!;
+        // Both payloads exceed the 256 KiB limit without breaking any other validation rule.
+        oversizedState.LastCommand = new string('x', 300 * 1024);
+        var largeValues = Enumerable.Repeat(1_000_000, 100_000).ToArray();
+        var oversizedChunk = new GameHistoryChunk([new(HistoryEventType.Roll, true, largeValues)], null);
+        var commit = new DistSessionCommand(id, current.Revision, oversizedState, RequestId: Guid.NewGuid());
+        var stage = new DistSessionCommand(id, Hash: oversizedChunk.Address(), History: oversizedChunk);
+
+        // Act
+        var commitError = await Record.ExceptionAsync(() => client.SendAsync<DistSessionCommand, DistSessionResult>(SessionCommands.Commit, commit, null, token));
+        var stageError = await Record.ExceptionAsync(() => client.SendAsync<DistSessionCommand, DistSessionResult>(SessionCommands.WriteHistory, stage, null, token));
+
+        // Assert
+        // Lambda answers invalid input with HTTP 400, which the cache client raises as an ArgumentException.
+        Assert.IsType<ArgumentException>(commitError);
+        Assert.IsType<ArgumentException>(stageError);
+        var unchanged = await client.SendAsync<DistSessionCommand, DistSessionResult>(SessionCommands.Read, new(id), null, token);
+        Assert.Equal(current.Revision, unchanged.Revision);
+    }
+
+    [Fact]
     public async Task RemovalRacesAStaleCommitAndItsReceiptSurvivesNewParticipation()
     {
         // Arrange

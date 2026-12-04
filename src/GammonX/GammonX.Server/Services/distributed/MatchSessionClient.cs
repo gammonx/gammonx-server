@@ -9,18 +9,18 @@ internal sealed class MatchSessionClient(CacheHttpClient http) : IDistCacheClien
 {
     /// <inheritdoc />
     public Task<TResult> SendAsync<TCommand, TResult>(
-        string operation, 
-        TCommand command, 
-        Guid? actor, 
-        CancellationToken token) 
+        string operation,
+        TCommand command,
+        Guid? actor,
+        CancellationToken token)
         where TResult : DistResultBase
     {
         return http.SendAsync<TCommand, TResult>(
-            $"session/{operation}", 
-            command, 
+            $"session/{operation}",
+            command,
             null,
             (status, result) => (status, result.Outcome) is (HttpStatusCode.OK, CacheOperationOutcome.Ok) or
-                (HttpStatusCode.Conflict, CacheOperationOutcome.Conflict) or (HttpStatusCode.NotFound, CacheOperationOutcome.Missing), 
+                (HttpStatusCode.Conflict, CacheOperationOutcome.Conflict) or (HttpStatusCode.NotFound, CacheOperationOutcome.Missing),
             token);
     }
 }

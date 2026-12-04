@@ -16,12 +16,12 @@ public sealed record MatchSessionRevisionItem(
     private static readonly IItemFactory<MatchSessionRevisionItem> Factory = ItemFactoryCreator.Create<MatchSessionRevisionItem>();
 
     /// <summary>
-    /// Identifier of the associated match.
+    /// Gets the identifier of the associated match.
     /// </summary>
     public Guid MatchId { get; init; } = MatchId;
 
     /// <summary>
-    /// Sequence number of this snapshot.
+    /// Gets the sequence number of this snapshot.
     /// </summary>
     public long Revision { get; init; } = Revision;
 

@@ -50,7 +50,8 @@ public interface IMatchSessionLease : IAsyncDisposable
     /// Resolves a seated player's current connection to their ID.
     /// </summary>
     /// <param name="connectionId">The connection ID to resolve.</param>
-    /// <returns>The player ID, or Guid.Empty if not found.</returns>
+    /// <returns>The ID of the seated player using the connection.</returns>
+    /// <exception cref="InvalidOperationException">No match is loaded, or no seated player uses the connection.</exception>
     Guid GetCallingPlayerId(string connectionId);
 
     /// <summary>
@@ -71,7 +72,8 @@ public interface IMatchSessionLease : IAsyncDisposable
     /// Gets a seated player's current connection.
     /// </summary>
     /// <param name="playerId">The player ID to find.</param>
-    /// <returns>The connection ID, or null if not found.</returns>
+    /// <returns>The connection ID of the seated player.</returns>
+    /// <exception cref="InvalidOperationException">No match is loaded, or the player is not seated in it.</exception>
     string GetPlayerConnectionId(Guid playerId);
 
     /// <summary>

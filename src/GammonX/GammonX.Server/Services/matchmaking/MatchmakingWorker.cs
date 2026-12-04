@@ -1,4 +1,5 @@
-﻿using GammonX.Models.Enums;
+﻿using GammonX.Models.Contracts;
+using GammonX.Models.Enums;
 
 using Serilog;
 
@@ -57,7 +58,7 @@ namespace GammonX.Server.Services
 			{
 				try
 				{
-					await _matchmakingService.ExpireTicketsAsync(TimeSpan.FromSeconds(30), stoppingToken);
+					await _matchmakingService.ExpireTicketsAsync(LobbyRules.Inactivity, stoppingToken);
                     await _lobbyCleanup.CleanupExpiredAsync(_matchmakingService, DateTime.UtcNow, stoppingToken);
                     await _matchmakingService.MatchQueuedPlayersAsync(stoppingToken);
 				}
