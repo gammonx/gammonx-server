@@ -196,6 +196,47 @@ public sealed partial class SessionTests
         Assert.Equal(0, events.WarningLookups);
     }
 
+    [Fact]
+    public async Task FailedExpiryReleasesItsClaimForTheNextScan()
+    {
+        // Arrange
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(45));
+        var token = timeout.Token;
+        await using var fixture = new DistMatchmakingStub();
+        await fixture.StartAsync(token);
+        using var host = Clients(fixture, new DeadlineDeliveryStub());
+        var (id, _, _) = await StartTimedGameAsync(fixture, host, token);
+        var deadline = Assert.Single(await ReadDeadlinesAsync(host, id, token));
+        var failCommits = true;
+        fixture.BeforeTimeoutCommit = _ =>
+        {
+            if (failCommits)
+            {
+                throw new InvalidOperationException("Simulated cache failure.");
+            }
+
+            return Task.CompletedTask;
+        };
+        var worker = DeadlineWorker(host);
+        fixture.Clock.Advance(TimeSpan.FromSeconds(61));
+        await worker.ProcessDueAsync(token);
+        var afterFailure = await Repository(host).GetAsync(id, token);
+        var pending = Assert.Single(await ReadDeadlinesAsync(host, id, token));
+
+        // Act
+        failCommits = false;
+        // The clock stays put: a claim that was not released would stay hidden for the takeover interval.
+        await worker.ProcessDueAsync(token);
+
+        // Assert
+        Assert.NotEqual(GamePhase.GameOver, afterFailure!.GetGameSession(1)!.Phase);
+        Assert.Equal(deadline, pending);
+        var finished = await Repository(host).GetAsync(id, token);
+        Assert.Equal(GamePhase.GameOver, finished!.GetGameSession(1)!.Phase);
+        Assert.All(await ReadDeadlinesAsync(host, id, token), next => Assert.NotEqual(deadline.Generation, next.Generation));
+    }
+
     [Theory]
     [InlineData("end turn")]
     [InlineData("disconnect")]

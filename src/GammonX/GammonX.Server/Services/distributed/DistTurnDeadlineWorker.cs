@@ -106,31 +106,54 @@ internal sealed class DistTurnDeadlineWorker(
         var fence = new SessionDeadlineFence(deadline.PlayerId, deadline.Generation, Guid.NewGuid());
         var command = new DistSessionCommand(deadline.MatchId, Deadline: fence);
         const int attempts = 3;
-        for (var attempt = 0; attempt < attempts; attempt++)
+        var claimed = false;
+        var resolved = false;
+        try
         {
-            // Revalidate the claim and peer presence before loading history again after a revision conflict.
-            var claim = await SendAsync(SessionCommands.ClaimExpiry, command, token);
-            if (claim.Outcome != CacheOperationOutcome.Ok)
+            for (var attempt = 0; attempt < attempts && !resolved; attempt++)
             {
-                return;
-            }
+                // Revalidate the claim and peer presence before loading history again after a revision conflict.
+                var claim = await SendAsync(SessionCommands.ClaimExpiry, command, token);
+                claimed = claim.Outcome == CacheOperationOutcome.Ok;
+                if (!claimed)
+                {
+                    return;
+                }
 
-            bool resolved;
-            if (deadline.Action == TurnDeadlineAction.Reconnect)
-            {
-                var registrations = claim.Deadlines ?? throw new InvalidDataException("Missing claimed reconnect registrations.");
-                var everyoneAbsent = registrations.Any(item => item.PlayerId != deadline.PlayerId && item.Action == TurnDeadlineAction.Reconnect);
-                resolved = await lifecycle.TryResolveDistributedAbsenceAsync(deadline, fence, everyoneAbsent, token);
+                if (deadline.Action == TurnDeadlineAction.Reconnect)
+                {
+                    var registrations = claim.Deadlines ?? throw new InvalidDataException("Missing claimed reconnect registrations.");
+                    var everyoneAbsent = registrations.Any(item => item.PlayerId != deadline.PlayerId && item.Action == TurnDeadlineAction.Reconnect);
+                    resolved = await lifecycle.TryResolveDistributedAbsenceAsync(deadline, fence, everyoneAbsent, token);
+                }
+                else
+                {
+                    resolved = await lifecycle.TryHandleDistributedTurnTimeoutAsync(deadline, fence, token);
+                }
             }
-            else
+        }
+        finally
+        {
+            // Without a release, lost races or a failed call would hide the expiry until the claim's takeover time.
+            var unresolvedClaim = claimed && !resolved;
+            if (unresolvedClaim && !token.IsCancellationRequested)
             {
-                resolved = await lifecycle.TryHandleDistributedTurnTimeoutAsync(deadline, fence, token);
+                await ReleaseExpiryAsync(command, token);
             }
+        }
+    }
 
-            if (resolved)
-            {
-                return;
-            }
+    private async Task ReleaseExpiryAsync(DistSessionCommand command, CancellationToken token)
+    {
+        try
+        {
+            await SendAsync(SessionCommands.ReleaseExpiry, command, token);
+        }
+        catch (Exception ex) when (!token.IsCancellationRequested)
+        {
+            // Keep the original failure. Another worker takes over once the claim expires.
+            Log.Warning(ex, "Unable to release the expiry claim for match {MatchId}, player {PlayerId}.",
+                command.Id, command.Deadline!.PlayerId);
         }
     }
 

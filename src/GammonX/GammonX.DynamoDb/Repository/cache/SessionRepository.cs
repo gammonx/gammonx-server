@@ -71,6 +71,7 @@ public sealed partial class SessionRepository(
             SessionCommands.ReadMutation => await ReadMutationAsync(sessionCommand, null, token),
             SessionCommands.ReadDeadlines => await ReadDeadlinesAsync(sessionCommand.Id, token),
             SessionCommands.ClaimExpiry => await ClaimExpiryAsync(sessionCommand, token),
+            SessionCommands.ReleaseExpiry => await ReleaseExpiryAsync(sessionCommand, token),
             SessionCommands.ClaimWarning => await ClaimWarningAsync(sessionCommand, token),
             SessionCommands.RecordWarning => await RecordWarningAsync(sessionCommand, token),
             SessionCommands.AcknowledgeResult => await AcknowledgeAsync(sessionCommand.Id, token),

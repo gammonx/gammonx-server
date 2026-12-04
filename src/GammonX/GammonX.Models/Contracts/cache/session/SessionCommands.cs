@@ -58,6 +58,9 @@ public static class SessionCommands
     /// <summary>Claims an expired registration before loading its match and returns the current deadlines for that match.</summary>
     public const string ClaimExpiry = "claim-expiry";
 
+    /// <summary>Releases an unresolved expiry claim so the registration is due again for the next worker scan.</summary>
+    public const string ReleaseExpiry = "release-expiry";
+
     /// <summary>Claims a due warning for its current recipient for a bounded interval.</summary>
     public const string ClaimWarning = "claim-warning";
 
@@ -106,6 +109,7 @@ public static class SessionCommands
         UpdatePresence,
         DueDeadlines,
         ClaimExpiry,
+        ReleaseExpiry,
         ClaimWarning,
         RecordWarning,
         Results,

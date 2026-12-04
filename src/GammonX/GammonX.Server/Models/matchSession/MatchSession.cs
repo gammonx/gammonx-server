@@ -106,13 +106,6 @@ namespace GammonX.Server.Models
             Player1 = MatchPlayerModel.Restore(state.Player1!, state.First);
             Player2 = MatchPlayerModel.Restore(state.Player2!, state.Second);
 
-            // In-flight sessions can contain the two discarded dice from an earlier server version.
-            if (StartedAt == null && Player1.StartDiceRoll.HasValue && Player1.StartDiceRoll == Player2.StartDiceRoll)
-            {
-                Player1.SetStartDiceRoll(null);
-                Player2.SetStartDiceRoll(null);
-            }
-
             for (var index = 0; index < state.Games.Length; index++)
             {
                 if (state.Games[index].Modus != Rounds[index])

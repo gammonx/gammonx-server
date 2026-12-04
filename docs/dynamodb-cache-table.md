@@ -215,7 +215,8 @@ expiration, and a generation used to reject stale scheduled work. Its
 due-index sort key initially uses `WarnAt`, moves to `WarningClaimUntil` while
 a worker holds the warning, and moves to `ExpiresAt` after acknowledgment.
 When a worker claims an expired registration, the key moves to `ExpiryClaimUntil`
-so the registration becomes discoverable again if that worker stops.
+so the registration becomes discoverable again if that worker stops. Releasing an
+unresolved claim moves the key back to the expiry.
 
 ```json
 {
@@ -256,14 +257,14 @@ changes, including when the item was absent at read time.
 | `update-presence` | Update a connection generation and reconcile the match's registrations. A pre-session update also checks that the lobby exists. A disconnect may carry `gracePeriod`; a reconnect is rejected once the player's `Reconnect` registration has expired. |
 | `due-deadlines` | Page through work due by Lambda UTC time. An optional `dueThrough` can request an earlier cutoff. Continue with the returned `cursor` and `asOf` cutoff. |
 | `claim-expiry` | Conditionally claim the current, expired generation using `deadline.expiryClaimId`. The owner can renew the claim on a revision conflict. Another worker can take over after 30 seconds. When both players are absent, one registration becomes eligible once both grace periods expire. |
+| `release-expiry` | Remove `ExpiryClaimId` and `ExpiryClaimUntil` if the registration generation and `deadline.expiryClaimId` still match. A worker releases a claim it could not resolve, making the expiry due for the next scan. |
 | `claim-warning` | Check the registration generation, current recipient, lobby or session revision, and owed action. Set `WarningClaimId` and hold the warning for up to five seconds, capped by `ExpiresAt`. |
 | `record-warning` | Acknowledge delivery against the registration generation and claim ID. Clear `WarningClaimUntil` and index the registration at expiry. |
 
 The due index provides candidates and may briefly show old entries. Lambda
 reads current items and checks the claim or expiry against its own clock.
 An expiry mutation uses `commit` or `remove` with the player, registration generation,
-and `expiryClaimId` from the successful claim. Deploy the Lambda handler with
-`claim-expiry` support before starting the updated distributed workers. Lambda
+and `expiryClaimId` from the successful claim. Lambda
 validates the outstanding action against the current lobby or session and
 conditions the same transaction on the expected revision, presence stamp,
 registration generation, expiry, and the current `ExpiryClaimId`. The transaction consumes or replaces the
@@ -381,7 +382,8 @@ queue in FIFO order.
   `GSI1SK <= <NowUtcTicks:D19>#~` for each of the 16 shards.
 - Continue from `LastEvaluatedKey` within a shard, then with the next shard. An abandoned warning
   claim becomes due again at the claim end, or becomes eligible for timeout
-  processing if the turn has expired.
+  processing if the turn has expired. An abandoned expiry claim becomes due
+  again at `ExpiryClaimUntil`; a released one is due again immediately.
 
 ### Read the Current Session
 

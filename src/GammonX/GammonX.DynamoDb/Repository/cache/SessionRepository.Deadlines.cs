@@ -329,8 +329,8 @@ public sealed partial class SessionRepository
         if (state!.StartedAt == null)
         {
             var bothJoined = state.Player1!.Id != Guid.Empty && state.Player2!.Id != Guid.Empty;
-            var roll = state.Player1.Id == player ? state.Player1.StartDiceRoll : state.Player2!.StartDiceRoll;
-            var owesRoll = roll == null || state.Player1.StartDiceRoll == state.Player2!.StartDiceRoll;
+            // A tie clears both dice, so every player without a die owes the next roll.
+            var owesRoll = (state.Player1.Id == player ? state.Player1.StartDiceRoll : state.Player2!.StartDiceRoll) == null;
             return bothJoined && owesRoll ? new(TurnDeadlineAction.StartMatch) : null;
         }
 

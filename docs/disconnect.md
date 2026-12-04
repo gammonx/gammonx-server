@@ -145,8 +145,10 @@ crashes, or loses a commit race, or if the two players are connected to
 different hosts. The in-memory timer only marks the player as away on that
 host: it deducts the absence from the grace period on a quick reconnect and
 drives the disconnect notifications, then ends when the grace period does
-without changing the match. Workers scan once per second. If a worker stops
-after claiming an expiry, another can take over when the claim becomes due again.
+without changing the match. Workers scan once per second. A worker that claims
+an expiry but cannot resolve it releases the claim, so the next scan retries it.
+If a worker stops after claiming an expiry, another can take over when the claim
+becomes due again.
 
 - An unstarted lobby or session is abandoned.
 - In a started match, the absent player resigns and the opponent wins.

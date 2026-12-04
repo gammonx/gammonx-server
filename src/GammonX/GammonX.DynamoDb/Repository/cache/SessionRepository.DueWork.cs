@@ -71,8 +71,7 @@ public sealed partial class SessionRepository
 
     private async Task<DistSessionResult> ClaimExpiryAsync(DistSessionCommand command, CancellationToken token)
     {
-        if (command.Deadline is not { ExpiryClaimId: Guid claimId } fence ||
-            claimId == Guid.Empty || fence.PlayerId == Guid.Empty || fence.Generation == Guid.Empty)
+        if (!ValidExpiryClaim(command.Deadline, out var fence, out var claimId))
         {
             return new(CacheOperationOutcome.Invalid);
         }
@@ -118,6 +117,46 @@ public sealed partial class SessionRepository
         {
             await db.UpdateItemAsync(update, token);
             return new(CacheOperationOutcome.Ok, Deadlines: registrations.Select(ToDeadline).ToArray());
+        }
+        catch (ConditionalCheckFailedException)
+        {
+            return new(CacheOperationOutcome.Conflict);
+        }
+    }
+
+    private async Task<DistSessionResult> ReleaseExpiryAsync(DistSessionCommand command, CancellationToken token)
+    {
+        if (!ValidExpiryClaim(command.Deadline, out var fence, out var claimId))
+        {
+            return new(CacheOperationOutcome.Invalid);
+        }
+
+        // A resolved expiry consumed or replaced the registration, so only an unresolved claim is still present.
+        var registration = await ReadRegistrationAsync(command.Id, fence.PlayerId, token);
+        if (registration == null || registration.Generation != fence.Generation || registration.ExpiryClaimId != claimId)
+        {
+            return new(CacheOperationOutcome.Conflict);
+        }
+
+        // Removing the claim also fences any late mutation that still carries it.
+        var released = registration with { ExpiryClaimId = null, ExpiryClaimUntil = null };
+        var update = new UpdateItemRequest
+        {
+            TableName = _table,
+            Key = CacheKeyFactory.TurnKey(command.Id, fence.PlayerId),
+            ConditionExpression = "Generation = :generation AND ExpiryClaimId = :claim",
+            UpdateExpression = $"SET {KeyAttributes.GSI1SK} = :due REMOVE ExpiryClaimId, ExpiryClaimUntil",
+            ExpressionAttributeValues = new()
+            {
+                [":generation"] = new(fence.Generation.ToString("D")),
+                [":claim"] = new(claimId.ToString("D")),
+                [":due"] = new(released.GSI1SK)
+            }
+        };
+        try
+        {
+            await db.UpdateItemAsync(update, token);
+            return new(CacheOperationOutcome.Ok);
         }
         catch (ConditionalCheckFailedException)
         {
@@ -264,5 +303,12 @@ public sealed partial class SessionRepository
     {
         return command.Deadline is { } fence && fence.PlayerId != Guid.Empty && fence.Generation != Guid.Empty &&
             command.WarningClaim is { } claim && claim.Id != Guid.Empty && claim.ConnectionGeneration != Guid.Empty;
+    }
+
+    private static bool ValidExpiryClaim(SessionDeadlineFence? deadline, out SessionDeadlineFence fence, out Guid claimId)
+    {
+        fence = deadline!;
+        claimId = deadline?.ExpiryClaimId ?? Guid.Empty;
+        return deadline != null && claimId != Guid.Empty && deadline.PlayerId != Guid.Empty && deadline.Generation != Guid.Empty;
     }
 }
