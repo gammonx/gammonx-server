@@ -19,7 +19,7 @@ DynamoDB cache table. See the [cache table schema](dynamodb-cache-table.md) and
 | Turn deadline registration | In-memory cancellation-token registration | Durable DynamoDB registration, checked by generation |
 | Turn warning and expiry | Timer task owned by this process | Due work scanned by each game server |
 | Connection presence | No-op deadline-provider update | DynamoDB presence snapshot with a connection generation |
-| Disconnect grace timer | In-memory timer | In-memory timer; no durable grace-period schedule |
+| Disconnect grace timer | In-memory timer | In-memory timer plus a durable reconnect deadline that any game server resolves |
 | SignalR group and event delivery | `IHubContext<MatchLobbyHub>` | The same `IHubContext<MatchLobbyHub>` path |
 
 `PlayerConnection` records and `ICancellationTokenService` are local in both
@@ -101,19 +101,21 @@ For a current human connection, the hub:
    It also verifies the participant or pending reservation still belongs to
    the match.
 2. In `DISTRIBUTED` mode, requires the connection generation saved during
-   `OnConnectedAsync` and commits `Connected = false` together with removing
-   the match's turn registrations before proceeding. A
-   stopping host, missing generation, or rejected presence update leaves the
-   callback without a grace timer or disconnect notification. `LOCAL` mode's
-   presence update is an in-memory no-op that succeeds.
+   `OnConnectedAsync` and commits `Connected = false` before proceeding. The
+   same transaction pauses the match's turn registrations and gives the
+   disconnected player a `Reconnect` deadline that ends with their remaining
+   grace period. A stopping host, missing generation, or rejected presence
+   update leaves the callback without a grace timer or disconnect notification.
+   `LOCAL` mode's presence update is an in-memory no-op that succeeds.
 3. Cancels the match's turn and bot-recovery timers, records the last-seen UTC
    time, and starts the disconnect grace timer.
 4. Sends `PlayerDisconnectedEvent` to the match group with the player's
    last-seen time and remaining grace period.
 
-The default grace period is 30 seconds. When the same player reconnects before
-expiry, the elapsed time is deducted from the remaining period. A late or
-duplicate callback cannot replace an existing disconnect timer.
+The default grace period is 30 seconds (`TurnDeadlineRules.DisconnectGrace`).
+When the same player reconnects before expiry, the elapsed time is deducted
+from the remaining period. A late or duplicate callback cannot replace an
+existing disconnect timer.
 
 ## Grace-Period Resolution and Cleanup
 
@@ -137,6 +139,23 @@ session after a reconnect.
   also removes its lobby, session, connections, and participation records.
   Distributed mode retires the durable session and releases its reservations
   through the cache transaction.
+
+In `DISTRIBUTED` mode the in-memory timer is only the fast path on the host
+that saw the disconnect. The durable `Reconnect` deadline makes the outcome
+independent of that host: if it stops, crashes, or loses a commit race, the
+deadline worker on any game server resolves the absence once it is due.
+
+- An unstarted lobby or session is abandoned.
+- In a started match, the absent player resigns and the opponent wins.
+- If the opponent is also absent, the worker waits until the opponent's
+  deadline expires too, then ends the match without a winner or rated result.
+  If the opponent reconnects first, the absent player resigns.
+- A reconnect after the deadline has expired is rejected and receives
+  `ForceDisconnectEvent`; the worker resolves the absence instead.
+
+Every resolution is fenced by the deadline generation, so it fails if the player
+reconnected in the meantime, and a resolution that loses a race is retried
+with a fresh lease.
 
 After cleanup, SignalR may still invoke `OnDisconnectedAsync` for an old
 socket. In local mode the connection record has been removed. In distributed
@@ -182,8 +201,9 @@ The callback must not restart grace handling or be treated as a cleanup failure.
   original host is gone. If another command changes the revision, the worker
   reloads the current state while the same deadline generation remains due.
 - The `TURN_PRESENCE` item stores connected state and connection generations,
-  not SignalR socket IDs. The hub's socket map and disconnect grace timer
-  remain process-local.
+  not SignalR socket IDs. The hub's socket map and in-memory grace timer remain
+  process-local; the durable `Reconnect` deadline resolves an absence on any
+  game server.
 
 `MatchEventDelivery` sends to the current process's SignalR client/group APIs.
 The durable timeout is committed before that delivery. A player on another

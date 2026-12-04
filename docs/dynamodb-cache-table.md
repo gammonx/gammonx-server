@@ -233,6 +233,15 @@ a worker holds the warning, and moves to `ExpiresAt` after acknowledgment.
 }
 ```
 
+While any human participant is disconnected, the other players' turn
+registrations are paused (deleted). The disconnected player instead gets a
+registration with `Action = "Reconnect"`. Its `ExpiresAt` is the disconnect
+time plus the remaining grace period sent with the presence change (at most
+`TurnDeadlineRules.DisconnectGrace`, 30 seconds). `WarnAt` equals `ExpiresAt`
+and `WarningSent` is `true`, so it is indexed at its expiry and never warned.
+Later commits keep this registration unchanged; a reconnect before expiry
+replaces it with the player's normal obligation.
+
 The `TURN_PRESENCE` item stores a `Stamp` and serialized `Connections` map.
 Each connection records a generation and connected state. Deadline writers
 compare the observed stamp in their transaction, fencing concurrent presence
@@ -241,7 +250,7 @@ changes, including when the item was absent at read time.
 | Session API operation | Behavior |
 | --- | --- |
 | `read-deadlines` | Read the current registrations for one match. |
-| `update-presence` | Update a connection generation and reconcile the match's registrations. A pre-session update also checks that the lobby exists. |
+| `update-presence` | Update a connection generation and reconcile the match's registrations. A pre-session update also checks that the lobby exists. A disconnect may carry `gracePeriod`; a reconnect is rejected once the player's `Reconnect` registration has expired. |
 | `due-deadlines` | Page through due work using an inclusive `dueThrough` cutoff. Use the returned opaque `cursor` with the same cutoff for the next page. |
 | `claim-warning` | Check the registration generation, current recipient, lobby or session revision, and owed action. Set `WarningClaimId` and hold the warning for up to five seconds, capped by `ExpiresAt`. |
 | `record-warning` | Acknowledge delivery against the registration generation and claim ID. Clear `WarningClaimUntil` and index the registration at expiry. |
@@ -252,7 +261,12 @@ An expiry mutation uses `commit` or `remove` with the deadline fence. Lambda
 validates the outstanding action against the current lobby or session and
 conditions the same transaction on the expected revision, presence stamp,
 registration generation and expiry. The transaction consumes or replaces the
-registration along with the timeout effect. Removing a lobby or retiring a
+registration along with the timeout effect. A `Reconnect` expiry is accepted
+only while the player is still disconnected, and only as one of three
+outcomes: abandoning an unstarted lobby or session (`remove` with
+`unstartedOnly`), a terminal `commit` (the absent player resigned), or a
+`remove` of a started match without a result when both human players are
+disconnected and both `Reconnect` registrations have expired. Removing a lobby or retiring a
 session deletes its deadlines and presence row. See the [connection guide](disconnect.md)
 for timer policy and reconnect behavior.
 

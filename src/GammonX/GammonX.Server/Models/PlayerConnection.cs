@@ -1,4 +1,5 @@
-﻿using GammonX.Models.Helpers;
+﻿using GammonX.Models.Contracts;
+using GammonX.Models.Helpers;
 
 using GammonX.Server.Bot;
 
@@ -56,7 +57,7 @@ namespace GammonX.Server.Models
         /// <summary>
         /// Gets or sets the time span left on how long the player can be disconnected before he resigns the match.
         /// </summary>
-		public TimeSpan DisconnectGracePeriod { get; set; } = TimeSpan.FromSeconds(30);
+		public TimeSpan DisconnectGracePeriod { get; set; } = TurnDeadlineRules.DisconnectGrace;
 
         internal Guid? DeadlineConnectionGeneration { get; set; }
 

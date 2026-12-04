@@ -20,7 +20,7 @@ internal sealed class LocalTurnDeadlineRegistration(ICancellationTokenService ti
     }
 
     // <inheritdoc />
-    public Task<bool> UpdatePresenceAsync(Guid matchId, Guid playerId, Guid generation, bool connected, CancellationToken cancellationToken)
+    public Task<bool> UpdatePresenceAsync(Guid matchId, Guid playerId, Guid generation, bool connected, TimeSpan? gracePeriod, CancellationToken cancellationToken)
     {
         return Task.FromResult(true);
     }

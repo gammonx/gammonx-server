@@ -256,7 +256,9 @@ public sealed partial class SessionTests
         await reader.RefreshCountAsync(token);
         Assert.Equal(0, reader.Count);
 
-        await using var fresh = await reader.AcquireStateAsync(id, token);
+        // Leases of one match are exclusive per game server, so the fresh lease comes from another server while 'stale' stays open.
+        using var lateServices = Clients(fixture);
+        await using var fresh = await Repository(lateServices).AcquireStateAsync(id, token);
         (await fresh.GetOrCreateAsync(key)).JoinSession(player);
         Assert.False(await fresh.TryCommitAsync());
         var late = await client.SendAsync<DistSessionCommand, DistSessionResult>(SessionCommands.Remove,
@@ -310,7 +312,9 @@ public sealed partial class SessionTests
         var writer = Repository(firstServer);
         var reader = Repository(secondServer);
         var (id, player, opponent) = await SaveJoinedMatchAsync(fixture, writer, Normal, token);
-        await using var staleCleanup = await reader.AcquireStateAsync(id, token);
+        // Leases of one match are exclusive per game server, so the stale cleanup runs on a third server.
+        using var cleanupServer = Clients(fixture);
+        await using var staleCleanup = await Repository(cleanupServer).AcquireStateAsync(id, token);
         var match = Assert.IsAssignableFrom<MatchSession>(await writer.GetAsync(id));
         match.Player1.AcceptNextGame();
         match.Player2.AcceptNextGame();
@@ -559,7 +563,9 @@ public sealed partial class SessionTests
         using var disconnectSubscription = second.On<JsonElement>(ServerEventTypes.PlayerDisconnectedEvent, _ => disconnected.TrySetResult());
         await first.StopAsync(token);
         await disconnected.Task.WaitAsync(token);
-        Assert.Empty(await ReadDeadlinesAsync(services, id, token));
+        var absence = Assert.Single(await ReadDeadlinesAsync(services, id, token));
+        Assert.Equal(TurnDeadlineAction.Reconnect, absence.Action);
+        Assert.Equal(player, absence.PlayerId);
 
         await first.StartAsync(token);
         await first.InvokeAsync(ServerCommands.GameStateCommand, id.ToString("D"), token);

@@ -111,7 +111,7 @@ namespace GammonX.Server
                     if (matchLock is IDistributedMatchSessionLease)
                     {
                         deadlineGeneration = Guid.NewGuid();
-                        if (!await Lifecycle.UpdateDeadlinePresenceAsync(matchId.Value, playerId.Value, deadlineGeneration.Value, true, Context.ConnectionAborted))
+                        if (!await Lifecycle.UpdateDeadlinePresenceAsync(matchId.Value, playerId.Value, deadlineGeneration.Value, true, cancellationToken: Context.ConnectionAborted))
                         {
                             var emptyResponse = new EventResponseContract<EmptyEventPayload>(ServerEventTypes.ForceDisconnectEvent, new EmptyEventPayload());
                             await _events.SendToClientAsync(connectionId, ServerEventTypes.ForceDisconnectEvent, emptyResponse);
@@ -300,7 +300,7 @@ namespace GammonX.Server
                                 Lifecycle.IsStopping ||
                                 !Context.Items.TryGetValue(DeadlineConnectionKey, out var marker) ||
                                 marker is not Guid generation ||
-                                !await Lifecycle.UpdateDeadlinePresenceAsync(matchId.Value, playerId.Value, generation, false)
+                                !await Lifecycle.UpdateDeadlinePresenceAsync(matchId.Value, playerId.Value, generation, false, playerConnection.DisconnectGracePeriod)
                             ))
                         {
                             return;

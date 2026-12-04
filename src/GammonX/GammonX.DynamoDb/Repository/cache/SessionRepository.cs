@@ -130,7 +130,7 @@ public sealed partial class SessionRepository(
             (operation != SessionCommands.Remove && command.UnstartedOnly) ||
             (command.ExpiredAtUtc.HasValue && !command.UnstartedOnly) ||
             (updatingPresence && (command.Deadline != null || command.Disconnects != null || command.Presence!.PlayerId == Guid.Empty ||
-                command.Presence.ConnectionGeneration == Guid.Empty)) ||
+                command.Presence.ConnectionGeneration == Guid.Empty || !ValidGracePeriod(command.Presence))) ||
             (command.Disconnects != null && (command.Disconnects.Length is < 1 or > 2 || command.Disconnects.Any(fence =>
                 fence == null || fence.PlayerId == Guid.Empty || fence.ConnectionGeneration == Guid.Empty))) ||
             (command.Deadline is { } fence && (fence.PlayerId == Guid.Empty || fence.Generation == Guid.Empty)))
@@ -327,6 +327,18 @@ public sealed partial class SessionRepository(
 
             await Task.Delay(10 * (attempt + 1), token);
         }
+    }
+
+    private static bool ValidGracePeriod(SessionPresenceChange presence)
+    {
+        // Only a disconnect carries a grace period, and it can never exceed the shared maximum.
+        if (presence.GracePeriod is not { } grace)
+        {
+            return true;
+        }
+
+        var withinLimit = grace >= TimeSpan.Zero && grace <= TurnDeadlineRules.DisconnectGrace;
+        return !presence.Connected && withinLimit;
     }
 
     private bool CanCommit(SessionState? previous, SessionState state, LobbyItem? lobby)

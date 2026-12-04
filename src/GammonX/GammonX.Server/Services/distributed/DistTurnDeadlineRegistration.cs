@@ -16,9 +16,12 @@ internal sealed class DistTurnDeadlineRegistration(DistMatchSessionRepository se
     }
 
     /// <inheritdoc />
-    public async Task<bool> UpdatePresenceAsync(Guid matchId, Guid playerId, Guid generation, bool connected, CancellationToken cancellationToken)
+    public async Task<bool> UpdatePresenceAsync(Guid matchId, Guid playerId, Guid generation, bool connected, TimeSpan? gracePeriod,
+        CancellationToken cancellationToken)
     {
-        var presence = new SessionPresenceChange(playerId, generation, connected);
+        // Lambda turns the remaining grace into a durable reconnect deadline that any game server can resolve.
+        var grace = connected ? null : gracePeriod;
+        var presence = new SessionPresenceChange(playerId, generation, connected, grace);
         var command = new DistSessionCommand(matchId, RequestId: Guid.NewGuid(), Presence: presence);
         var result = await sessions.MutateAsync(SessionCommands.UpdatePresence, command, cancellationToken);
         return result.Outcome == CacheOperationOutcome.Ok;

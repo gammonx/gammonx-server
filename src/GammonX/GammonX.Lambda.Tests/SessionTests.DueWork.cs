@@ -242,7 +242,10 @@ public sealed partial class SessionTests
         var registrations = await ReadDeadlinesAsync(second, id, token);
         if (concurrentCommand == "disconnect")
         {
-            Assert.Empty(registrations);
+            // The paused turn is replaced by the disconnected player's reconnect deadline.
+            var absence = Assert.Single(registrations);
+            Assert.Equal(TurnDeadlineAction.Reconnect, absence.Action);
+            Assert.Equal(player, absence.PlayerId);
         }
         else
         {

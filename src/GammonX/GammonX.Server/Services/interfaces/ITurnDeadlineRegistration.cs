@@ -30,7 +30,11 @@ internal interface ITurnDeadlineRegistration
     /// <param name="playerId">The ID of the player.</param>
     /// <param name="generation">The generation of the player's connection.</param>
     /// <param name="connected">Indicates whether the player is connected.</param>
+    /// <param name="gracePeriod">
+    /// The player's remaining disconnect grace period when <paramref name="connected"/> is <c>false</c>; otherwise <c>null</c>.
+    /// In distributed mode it bounds the durable reconnect deadline.
+    /// </param>
     /// <param name="cancellationToken">The cancellation token.</param>
-    /// <returns>A task representing the asynchronous operation.</returns>
-    Task<bool> UpdatePresenceAsync(Guid matchId, Guid playerId, Guid generation, bool connected, CancellationToken cancellationToken);
+    /// <returns><c>true</c> if the presence change was accepted; otherwise <c>false</c>.</returns>
+    Task<bool> UpdatePresenceAsync(Guid matchId, Guid playerId, Guid generation, bool connected, TimeSpan? gracePeriod, CancellationToken cancellationToken);
 }

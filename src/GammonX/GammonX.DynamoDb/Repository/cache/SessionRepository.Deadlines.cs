@@ -86,10 +86,21 @@ public sealed partial class SessionRepository
                 return false;
             }
 
-            var abandonLobby = Enum.Parse<TurnDeadlineAction>(deadline.Action) is TurnDeadlineAction.Join or TurnDeadlineAction.StartMatch;
-            if (abandonLobby != command.UnstartedOnly || (!abandonLobby && command.State == null))
+            var action = Enum.Parse<TurnDeadlineAction>(deadline.Action);
+            if (action == TurnDeadlineAction.Reconnect)
             {
-                return false;
+                if (!CanResolveAbsence(command, lobby, previous, players, registrations, now))
+                {
+                    return false;
+                }
+            }
+            else
+            {
+                var abandonLobby = action is TurnDeadlineAction.Join or TurnDeadlineAction.StartMatch;
+                if (abandonLobby != command.UnstartedOnly || (!abandonLobby && command.State == null))
+                {
+                    return false;
+                }
             }
         }
 
@@ -117,6 +128,14 @@ public sealed partial class SessionRepository
                 return false;
             }
 
+            // An absence whose grace period has ended cannot be rescued; a game server resolves it instead.
+            var expiredAbsence = update.Connected && registrations.Any(item => item.PlayerId == update.PlayerId &&
+                item.Action == nameof(TurnDeadlineAction.Reconnect) && item.ExpiresAt <= now);
+            if (expiredAbsence)
+            {
+                return false;
+            }
+
             var connection = new Presence(update.ConnectionGeneration, update.Connected);
             players[update.PlayerId] = connection;
             changed = true;
@@ -129,10 +148,29 @@ public sealed partial class SessionRepository
         var existing = registrations.ToDictionary(item => item.PlayerId);
         foreach (var player in Humans(lobby, state))
         {
-            var obligation = paused ? null : GetObligation(lobby, state, player, players.ContainsKey(player));
+            // A disconnected player owes a reconnect, so any game server can resolve the absence once its grace ends.
+            var absent = players.TryGetValue(player, out var presence) && !presence.Connected;
+            var obligation = absent ? new Obligation(TurnDeadlineAction.Reconnect) :
+                paused ? null : GetObligation(lobby, state, player, presence != null);
             // Remove this player's current record from the leftovers; unmatched leftovers are stale registrations.
             existing.Remove(player, out var registration);
-            if (obligation is { } owed)
+            if (obligation is { Action: TurnDeadlineAction.Reconnect })
+            {
+                // Keep the window from the disconnect; later commits must not extend the absence.
+                if (registration?.Action == nameof(TurnDeadlineAction.Reconnect))
+                {
+                    // An expired absence is only consumed by the transaction that resolves it.
+                    if (command.Deadline?.PlayerId == player)
+                    {
+                        return false;
+                    }
+                    continue;
+                }
+
+                writes.Add(Put(AbsenceRegistration(command, player, now), null));
+                changed = true;
+            }
+            else if (obligation is { } owed)
             {
                 var action = owed.Action.ToString();
                 var replace = tiedOpening || command.Presence is { Connected: true } connection &&
@@ -213,9 +251,59 @@ public sealed partial class SessionRepository
         };
     }
 
+    private static TurnRegistrationItem AbsenceRegistration(DistSessionCommand command, Guid player, DateTimeOffset now)
+    {
+        // The disconnect itself supplies the player's remaining grace; other writers fall back to the full period.
+        var grace = command.Presence is { Connected: false } closing && closing.PlayerId == player
+            ? closing.GracePeriod ?? TurnDeadlineRules.DisconnectGrace
+            : TurnDeadlineRules.DisconnectGrace;
+        var expiresAt = now + grace;
+        // A disconnected player cannot receive a warning, so the registration is indexed at its expiry right away.
+        return new TurnRegistrationItem(command.Id, player, Guid.NewGuid(), nameof(TurnDeadlineAction.Reconnect),
+            expiresAt, expiresAt, true, null, null);
+    }
+
+    private static bool CanResolveAbsence(DistSessionCommand command, LobbyItem? lobby, SessionState? previous,
+        Dictionary<Guid, Presence> players, TurnRegistrationItem[] registrations, DateTimeOffset now)
+    {
+        // An unstarted lobby or session is abandoned; a started match must end, either with a result or without one.
+        var unstarted = previous?.StartedAt == null;
+        if (command.UnstartedOnly != unstarted)
+        {
+            return false;
+        }
+
+        if (unstarted)
+        {
+            return true;
+        }
+
+        if (command.State != null)
+        {
+            return command.State.EndedAt != null;
+        }
+
+        // Removing a started match without a result requires two human players whose absences have both expired.
+        // Against a bot, the absent player resigns instead.
+        var humans = Humans(lobby, previous).ToArray();
+        return humans.Length > 1 && humans.All(player =>
+            players.TryGetValue(player, out var presence) && !presence.Connected &&
+            registrations.Any(item => item.PlayerId == player && item.Action == nameof(TurnDeadlineAction.Reconnect) && item.ExpiresAt <= now));
+    }
+
     private static bool StillOwes(TurnRegistrationItem item, LobbyItem? lobby, SessionState? state, Dictionary<Guid, Presence> players)
     {
-        if (state?.EndedAt != null || !Humans(lobby, state).Contains(item.PlayerId) || players.Values.Any(presence => !presence.Connected))
+        if (state?.EndedAt != null || !Humans(lobby, state).Contains(item.PlayerId))
+        {
+            return false;
+        }
+
+        if (item.Action == nameof(TurnDeadlineAction.Reconnect))
+        {
+            return players.TryGetValue(item.PlayerId, out var presence) && !presence.Connected;
+        }
+
+        if (players.Values.Any(presence => !presence.Connected))
         {
             return false;
         }

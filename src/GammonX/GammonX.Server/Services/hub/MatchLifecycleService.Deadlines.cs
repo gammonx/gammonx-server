@@ -235,10 +235,11 @@ namespace GammonX.Server.Services
             }
         }
 
-        internal async Task<bool> UpdateDeadlinePresenceAsync(Guid matchId, Guid playerId, Guid generation, bool connected, CancellationToken cancellationToken = default)
+        internal async Task<bool> UpdateDeadlinePresenceAsync(Guid matchId, Guid playerId, Guid generation, bool connected,
+            TimeSpan? gracePeriod = null, CancellationToken cancellationToken = default)
         {
             using var operation = CancellationTokenSource.CreateLinkedTokenSource(_shutdown.Token, cancellationToken);
-            return await _turnRegistrations.UpdatePresenceAsync(matchId, playerId, generation, connected, operation.Token);
+            return await _turnRegistrations.UpdatePresenceAsync(matchId, playerId, generation, connected, gracePeriod, operation.Token);
         }
 
         internal Task RunTurnTimerAsync(TurnDeadline deadline)
@@ -442,6 +443,44 @@ namespace GammonX.Server.Services
             }
 
             await SendTimeoutStateAsync(matchLock, match!);
+            return true;
+        }
+
+        /// <summary>
+        /// Resolves a durable reconnect deadline whose grace period has ended, on whichever game server finds it due.
+        /// </summary>
+        /// <param name="deadline">The expired reconnect registration.</param>
+        /// <param name="everyoneAbsent">
+        /// <c>true</c> if every human player's absence has expired; the match then ends without a winner or rated result.
+        /// </param>
+        /// <param name="token">Cancels reading and committing the match.</param>
+        /// <returns><c>true</c> if the absence was resolved or no longer applies; <c>false</c> if the commit lost a race.</returns>
+        internal async Task<bool> TryResolveDistributedAbsenceAsync(SessionTurnDeadline deadline, bool everyoneAbsent, CancellationToken token)
+        {
+            using var callback = new ServerMetrics.CallbackScope();
+            await using var matchLock = (IDistributedMatchSessionLease)await _matchRepository.AcquireStateAsync(deadline.MatchId, token);
+            // Lambda accepts the outcome only while this registration is current and the player is still disconnected.
+            var fence = new SessionDeadlineFence(deadline.PlayerId, deadline.Generation);
+            matchLock.RequireDeadline(fence);
+
+            var match = matchLock.Get();
+            if (match?.StartedAt == null)
+            {
+                return await _lobbyCleanup.TryCleanupUnstartedAsync(deadline.MatchId, matchLock, token);
+            }
+
+            if (everyoneAbsent)
+            {
+                return await CleanUpMatchAsync(matchLock, match, ConstructGroupName(match.Id), _shutdown.Token);
+            }
+
+            match.ResignMatch(deadline.PlayerId);
+            if (!await matchLock.TryCommitAsync())
+            {
+                return false;
+            }
+
+            await SendMatchState(matchLock, ServerEventTypes.MatchEndedEvent, match);
             return true;
         }
 

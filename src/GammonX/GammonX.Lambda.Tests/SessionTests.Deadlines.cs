@@ -142,7 +142,7 @@ public sealed partial class SessionTests
     }
 
     [Fact]
-    public async Task DisconnectSuppressesDeadlinesAndReconnectFencesOldCallbacks()
+    public async Task DisconnectReplacesTurnDeadlinesWithAReconnectDeadlineAndReconnectFencesOldCallbacks()
     {
         // Arrange
         var token = TestContext.Current.CancellationToken;
@@ -177,19 +177,26 @@ public sealed partial class SessionTests
         Assert.StartsWith($"{original.ExpiresAt.UtcTicks:D19}#", row!.GSI1SK);
 
         // Act
+        var beforeDisconnect = fixture.Clock.GetUtcNow();
         await ChangePresenceAsync(writer, id, player, first, false, token);
-        Assert.Empty(await ReadDeadlinesAsync(reader, id, token));
+        var afterDisconnect = fixture.Clock.GetUtcNow();
+        var absence = Assert.Single(await ReadDeadlinesAsync(reader, id, token));
+        AssertAbsence(absence, player, beforeDisconnect + TurnDeadlineRules.DisconnectGrace, afterDisconnect + TurnDeadlineRules.DisconnectGrace);
+        fixture.Clock.Advance(TimeSpan.FromSeconds(5));
         await ChangePresenceAsync(reader, id, opponent, Guid.NewGuid(), true, token);
-        Assert.Empty(await ReadDeadlinesAsync(writer, id, token));
+        // The opponent's reconnect neither resumes the paused turn nor extends the absence.
+        Assert.Equal(absence, Assert.Single(await ReadDeadlinesAsync(writer, id, token)));
         await ChangePresenceAsync(reader, id, player, Guid.NewGuid(), true, token);
         var resumed = Assert.Single(await ReadDeadlinesAsync(writer, id, token));
         var stalePresence = new SessionPresenceChange(player, first, false);
         var staleCommand = new DistSessionCommand(id, RequestId: Guid.NewGuid(), Presence: stalePresence);
         var rejected = await SendSessionAsync(writer, SessionCommands.UpdatePresence, staleCommand, token);
         fixture.Clock.Advance(TimeSpan.FromMinutes(2));
+        // Leases of one match are exclusive per game server, so each concurrent lease uses its own server.
+        using var thirdServer = Clients(fixture);
         await using var oldTurn = (IDistributedMatchSessionLease)await repository.AcquireStateAsync(id, token);
         oldTurn.RequireDeadline(originalFence);
-        await using var oldDisconnect = (IDistributedMatchSessionLease)await repository.AcquireStateAsync(id, token);
+        await using var oldDisconnect = (IDistributedMatchSessionLease)await Repository(reader).AcquireStateAsync(id, token);
         var disconnectFence = new SessionDisconnectFence(player, first);
         oldDisconnect.RequireDisconnected(disconnectFence);
 
@@ -201,7 +208,7 @@ public sealed partial class SessionTests
         Assert.False(await oldDisconnect.TryRemoveAsync());
         Assert.Equal(resumed, Assert.Single(await ReadDeadlinesAsync(reader, id, token)));
 
-        await using var current = (IDistributedMatchSessionLease)await repository.AcquireStateAsync(id, token);
+        await using var current = (IDistributedMatchSessionLease)await Repository(thirdServer).AcquireStateAsync(id, token);
         var currentFence = new SessionDeadlineFence(player, resumed.Generation);
         current.RequireDeadline(currentFence);
         current.Get()!.ResignGame(player);
@@ -241,6 +248,16 @@ public sealed partial class SessionTests
         Assert.Equal(player.Id, deadline.PlayerId);
         AssertDeadline(deadline, TurnDeadlineAction.StartMatch, 300);
         Assert.Empty(await ReadDeadlinesAsync(services, id, token));
+    }
+
+    private static void AssertAbsence(SessionTurnDeadline deadline, Guid player, DateTimeOffset earliestExpiry, DateTimeOffset latestExpiry)
+    {
+        Assert.Equal(TurnDeadlineAction.Reconnect, deadline.Action);
+        Assert.Equal(player, deadline.PlayerId);
+        Assert.InRange(deadline.ExpiresAt, earliestExpiry, latestExpiry);
+        // A disconnected player gets no warning; the registration is due at its expiry.
+        Assert.True(deadline.WarningSent);
+        Assert.Null(deadline.GameId);
     }
 
     private static void AssertDeadline(SessionTurnDeadline deadline, TurnDeadlineAction action, int seconds)

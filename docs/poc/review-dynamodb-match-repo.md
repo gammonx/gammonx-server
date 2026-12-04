@@ -176,9 +176,37 @@ on load and timing:
   commit throws, and nothing retries.
 - **Result:** in both cases the session and both players' reservations stay
   forever. Re-queueing fails with `Conflict` until someone reconnects or resigns.
-- [ ] Store a durable grace-expiry registration with the disconnect, fenced by
-      the connection generation, and handle it in `DistTurnDeadlineWorker`.
-- [ ] At a minimum, retry a conflicting expiry with a fresh lease.
+- **Resolution:**
+  - [x] A disconnect now writes a durable `Reconnect` registration for the
+        absent player instead of only deleting the turn registrations
+        (`SessionRepository.Deadlines.cs`). It expires after the player's
+        remaining grace period, which the game server sends with the presence
+        change (at most 30 s). A reconnect before expiry replaces it; a
+        reconnect after expiry is rejected.
+  - [x] `DistTurnDeadlineWorker` on any game server resolves a due `Reconnect`
+        registration (`MatchLifecycleService.TryResolveDistributedAbsenceAsync`):
+        it abandons an unstarted lobby, resigns the absent player in a started
+        match, or ends the match without a result once both players' absences
+        have expired. While the opponent is still within their grace period,
+        it waits.
+  - [x] Lambda accepts the outcome only while the registration is current and
+        the player is still disconnected; the no-result removal additionally
+        requires two absent human players whose deadlines have both expired.
+  - [x] A resolution that loses a commit race is retried with a fresh lease,
+        and the registration stays due until it is resolved.
+  - [x] Tests in `SessionTests.Absence.cs`: another server resolves the absence
+        after the original host is gone; a conflicting resolution is retried;
+        both absences end the match without a result; the remaining grace,
+        a timely reconnect and a rejected late reconnect. Three existing tests
+        now expect the `Reconnect` registration after a disconnect.
+  - The in-memory grace timer still runs as the fast path on the host that saw
+    the disconnect. Both paths are fenced, so the first one wins and the other
+    has no effect.
+- **Found while testing:** the H2 per-match lock made two Lambda tests hold two
+  leases of one match on the same simulated game server, which now waits
+  forever. `StartSurvivesLostResponsesAndOnlyOneOfTwoCompetingMovesCommits`
+  and `RemovalRacesAStaleCommitAndItsReceiptSurvivesNewParticipation` now take
+  the overlapping lease from another simulated server.
 
 ## Medium
 
@@ -306,6 +334,12 @@ on load and timing:
 - **Different outcome when both players disconnect on different instances:**
   each instance sees only its own grace timer. Whichever expires first loses a
   rated match, where LOCAL mode ends the match without a result.
+  - Partly addressed by H3: the durable worker waits for both absences and ends
+    the match without a result. The in-memory fast path on the first host can
+    still resign its player first, because it cannot see the other host's
+    timer.
+  - [ ] In `DISTRIBUTED` mode, let only the durable worker resolve absences, or
+        make the in-memory path check the durable registrations first.
 - **429 backoff is too short:** retries wait 25 ms and then 50 ms, which does not
   help against API Gateway throttling.
 - **A failed expiry commit aborts reconnect:** if the disconnect-expiry commit
@@ -385,7 +419,7 @@ on load and timing:
 - [x] A command that loses a commit race, its retry, and the error the client
       receives when the attempts run out (H2).
 - [ ] Both players re-rolling at the same time after a tied opening roll (M6).
-- [ ] A server instance stopping during the disconnect grace window, and a
+- [x] A server instance stopping during the disconnect grace window, and a
       conflicting disconnect-expiry commit (H3).
 - [x] Request signing and the startup rules that require it (H1). API Gateway
       rejects missing or forged signatures, so that part is not testable in

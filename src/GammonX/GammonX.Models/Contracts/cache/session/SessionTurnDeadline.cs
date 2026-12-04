@@ -20,7 +20,10 @@ public enum TurnDeadlineAction
     PlayTurn,
 
     /// <summary>Respond to an outstanding doubling cube offer.</summary>
-    RespondToCube
+    RespondToCube,
+
+    /// <summary>Reconnect before the disconnect grace period ends.</summary>
+    Reconnect
 }
 
 /// <summary>The durable warning and expiry registration for a human participant.</summary>
@@ -50,10 +53,15 @@ public sealed record SessionTurnDeadline(
 /// <param name="PlayerId">Human participant connecting or disconnecting.</param>
 /// <param name="ConnectionGeneration">Opaque identity assigned to the connection, independent of its transport address.</param>
 /// <param name="Connected">Whether the connection is being opened. Closing requires the current generation.</param>
+/// <param name="GracePeriod">
+/// Remaining disconnect grace period when closing a connection; <c>null</c> uses <see cref="TurnDeadlineRules.DisconnectGrace"/>.
+/// Must be <c>null</c> when opening a connection.
+/// </param>
 public sealed record SessionPresenceChange(
     Guid PlayerId,
     Guid ConnectionGeneration,
-    bool Connected);
+    bool Connected,
+    TimeSpan? GracePeriod = null);
 
 /// <summary>
 /// Identifies the registration that must still be current for a warning or expiry.
@@ -81,6 +89,11 @@ public sealed record SessionDisconnectFence(
 /// <summary>Defines the turn and join intervals shared by both cache providers.</summary>
 public static class TurnDeadlineRules
 {
+    /// <summary>
+    /// Gets the longest time a disconnected participant may stay away before their absence is resolved.
+    /// </summary>
+    public static TimeSpan DisconnectGrace { get; } = TimeSpan.FromSeconds(30);
+
     /// <summary>Returns the time allowed for a join or in-match action.</summary>
     /// <param name="action">Action the player owes.</param>
     /// <param name="mode">Mode for an in-match action.</param>

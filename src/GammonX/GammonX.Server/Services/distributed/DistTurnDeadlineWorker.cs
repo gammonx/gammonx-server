@@ -99,8 +99,46 @@ internal sealed class DistTurnDeadlineWorker(
         await SendAsync(SessionCommands.RecordWarning, command, token);
     }
 
+    private async Task ProcessAbsenceAsync(SessionTurnDeadline deadline, CancellationToken token)
+    {
+        const int attempts = 3;
+        for (var attempt = 0; attempt < attempts; attempt++)
+        {
+            // Re-read on every attempt: a reconnect replaces the registration, and the other player's absence decides the outcome.
+            var command = new DistSessionCommand(deadline.MatchId);
+            var current = (await SendAsync(SessionCommands.ReadDeadlines, command, token)).Deadlines ?? [];
+            var stillDue = current.Any(item => item.PlayerId == deadline.PlayerId && item.Generation == deadline.Generation);
+            if (!stillDue)
+            {
+                return;
+            }
+
+            var otherAbsences = current
+                .Where(item => item.PlayerId != deadline.PlayerId && item.Action == TurnDeadlineAction.Reconnect)
+                .ToArray();
+            // While the opponent is also away but still inside their grace period, wait for them; the registration stays due.
+            var waitForOpponent = otherAbsences.Any(item => item.ExpiresAt > clock.GetUtcNow());
+            if (waitForOpponent)
+            {
+                return;
+            }
+
+            var everyoneAbsent = otherAbsences.Length > 0;
+            if (await lifecycle.TryResolveDistributedAbsenceAsync(deadline, everyoneAbsent, token))
+            {
+                return;
+            }
+        }
+    }
+
     private async Task ProcessExpiryAsync(SessionTurnDeadline deadline, CancellationToken token)
     {
+        if (deadline.Action == TurnDeadlineAction.Reconnect)
+        {
+            await ProcessAbsenceAsync(deadline, token);
+            return;
+        }
+
         const int attempts = 3;
         for (var attempt = 0; attempt < attempts; attempt++)
         {
