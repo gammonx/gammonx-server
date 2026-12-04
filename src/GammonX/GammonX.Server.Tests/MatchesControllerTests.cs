@@ -10,6 +10,7 @@ using GammonX.Server.Repository;
 using GammonX.Server.Services;
 using GammonX.Server.Tests.Utils;
 
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.DependencyInjection;
@@ -309,7 +310,7 @@ namespace GammonX.Server.Tests
 				.AddSingleton(Mock.Of<IMatchEventDelivery>())
 				.AddSingleton<LobbyCleanupService>();
 			await using var provider = services.BuildServiceProvider();
-			var controller = new MatchesController(provider);
+			var controller = CreateController(provider);
 			var key = new QueueKey(MatchVariant.Backgammon, MatchModus.Normal, MatchType.CashGame);
 			var first = await mode.JoinQueueAsync(Guid.NewGuid(), key, TestContext.Current.CancellationToken);
 			var second = await mode.JoinQueueAsync(Guid.NewGuid(), key, TestContext.Current.CancellationToken);
@@ -342,7 +343,7 @@ namespace GammonX.Server.Tests
             var mode = _serviceProvider.GetRequiredKeyedService<IMatchmakingService>(MatchModus.Normal);
             var key = new QueueKey(MatchVariant.Backgammon, MatchModus.Normal, MatchType.CashGame);
             var entry = await mode.JoinQueueAsync(Guid.NewGuid(), key, TestContext.Current.CancellationToken);
-            var controller = new MatchesController(_serviceProvider);
+            var controller = CreateController(_serviceProvider);
             var stranger = new StatusRequest(Guid.NewGuid(), key.MatchModus);
             var lastSeen = entry.LastSeenUtc;
 
@@ -444,6 +445,14 @@ namespace GammonX.Server.Tests
 				MatchQueuedPlayersAsync().GetAwaiter().GetResult();
 				return publishAfterRead ? wasPending : base.TryFindTicket(queueId, out entry);
 			}
+		}
+
+        private static MatchesController CreateController(IServiceProvider services)
+		{
+			// ASP.NET always supplies an HttpContext; a directly created controller needs one for the caller and abort token.
+			var httpContext = new DefaultHttpContext();
+			var controllerContext = new ControllerContext { HttpContext = httpContext };
+			return new MatchesController(services) { ControllerContext = controllerContext };
 		}
 
         private static RequestTicketPayload ReadPayload(string json)

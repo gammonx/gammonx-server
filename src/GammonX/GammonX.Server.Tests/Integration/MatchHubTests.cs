@@ -3222,11 +3222,13 @@ namespace GammonX.Server.Tests.Integration
             var matchService = GetService(queueKey.MatchModus);
             var ticket = await matchService.JoinQueueAsync(playerId, queueKey);
             var payload = ticket.ToPayload();
-            Assert.Equal(TicketStatus.WaitingForOpponent, payload.Status);
             matchService.TryFindTicket(ticket.Id, out var entry);
             Assert.Null(entry);
             matchService.TryFindMatchLobby(ticket.Id, out var lobby);
             Assert.NotNull(lobby);
+            // A bot join is paired at once, so its payload already carries the match.
+            Assert.Equal(TicketStatus.OpponentFound, payload.Status);
+            Assert.Equal(lobby.MatchId, payload.MatchId);
             return lobby.MatchId;
         }
 
