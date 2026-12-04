@@ -1,0 +1,357 @@
+# Review: `dynamodb.match.repo` branch
+
+Review of the `dynamodb.match.repo` branch against `main` (245 files, roughly
++12.4k / −2.9k lines). The branch lets the game service use either LOCAL
+(in-memory) or DISTRIBUTED (DynamoDB-backed) caching, selected by
+`GAME_SERVICE__CACHE_TYPE`. Line references point at the branch head
+`6b40dbe`.
+
+The review read code only and did not change anything. Each finding was checked
+against the code, except where it is marked *plausible*.
+
+## Summary
+
+- **LOCAL mode:** the refactor keeps `main`'s behavior, apart from the
+  deliberate participation change in [M5](#m5-local-a-matched-player-who-never-connects-is-locked-out-for-up-to-5-minutes).
+- **DynamoDB cache repositories:** the transactions are sound. Conditional writes,
+  replay of retried requests and the session revision check are all correct.
+- **DISTRIBUTED mode is not production-ready.** It has no authentication on the
+  cache endpoints ([H1](#h1-cache-endpoints-have-no-authentication)), concurrent
+  commands on one match fail ([H2](#h2-concurrent-commands-on-the-same-match-fail-in-distributed-mode)),
+  and a disconnect can leave a match stuck ([H3](#h3-a-disconnect-can-leave-a-match-stuck-for-good)).
+
+## Test run
+
+Command: `dotnet test src/GammonX/GammonX.sln`, run with the local docker
+containers up.
+
+| Assembly | Result |
+|---|---|
+| GammonX.Models.Tests | 66 passed |
+| GammonX.Engine.Tests | 665 passed |
+| GammonX.DynamoDb.Tests | 126 passed |
+| GammonX.Mars.Server.Tests | 43 passed |
+| GammonX.Mars.NN.Tests | 1345 passed, 5 skipped |
+| GammonX.Server.Tests | 1098 passed, **3 failed** |
+| GammonX.Lambda.Tests | 136 passed, **1 failed** |
+
+Re-run on their own, both failing classes passed (6/6 each). The failures depend
+on load and timing:
+
+- **`ApiGatewayRepositoryTests` (3 tests).** The LocalStack Lambdas were still
+  cold-starting while the whole suite ran in parallel, and the calls returned
+  `null`. The gateway answers correctly when called later.
+- **`DistMatchmakingTests.DiscoveryPaginatesAndExpiredTicketsCannotBeRenewedOrPaired`.**
+  `AdjustableClock` is real time plus an offset
+  ([DistMatchmakingStub.cs:304](../../src/GammonX/GammonX.Lambda.Tests/DistMatchmakingStub.cs#L304)).
+  The test spends wall-clock time on 34 joins and two pages, then advances the
+  clock by 20 s against the 30 s `LobbyRules.Inactivity` window. Under load,
+  ticket 0 had already expired, so the renewal at line 289 returned `Expired`.
+  - [ ] Freeze the clock's base time so the test is deterministic.
+
+## High
+
+### H1. Cache endpoints have no authentication
+
+- **Where:**
+  - [LobbyHandler.cs:30](../../src/GammonX/GammonX.Lambda/Handlers/api/cache/LobbyHandler.cs#L30)
+    takes the player identity from the `X-GammonX-Player` header.
+  - [SessionHandler.cs](../../src/GammonX/GammonX.Lambda/Handlers/api/cache/SessionHandler.cs)
+    does not check the caller at all.
+  - [stack-init.sh](../../scripts/stack-init.sh) attaches the methods with
+    `--authorization-type NONE`.
+  - [CacheHttpClient.cs](../../src/GammonX/GammonX.Server/Services/distributed/CacheHttpClient.cs)
+    sends no credentials or signature.
+  - The routes sit on the same API Gateway as the client-facing routes
+    ([LambdaFunctionFactory.cs](../../src/GammonX/GammonX.Lambda/Services/LambdaFunctionFactory.cs)).
+- **Scenario:** anyone who can reach the API stage can:
+  - join or cancel as any player;
+  - pair arbitrary tickets, or release and retire other players' reservations and lobbies;
+  - `commit` a forged `SessionState` with a chosen winner, which creates a
+    terminal result that feeds stats and ratings;
+  - remove live sessions, or acknowledge pending result publications so they are dropped;
+  - read any session, history or participation record.
+- **Status:** *plausible* for production. The production gateway configuration
+  is not in the repository.
+- **Resolution (service-to-service IAM auth; the client token is not forwarded):**
+  - [x] The game service signs every cache request with SigV4
+        ([AwsSigV4Handler.cs](../../src/GammonX/GammonX.Server/Services/distributed/AwsSigV4Handler.cs)),
+        including the `X-GammonX-Player` header. `REPOSITORY__REGION` turns it on.
+        Credentials come from the AWS SDK default chain.
+  - [x] Outside `Development`, `DISTRIBUTED` refuses to start without signing,
+        unless the gateway is on a loopback host
+        ([MatchmakingServiceExtensions.cs](../../src/GammonX/GammonX.Server/Extensions/MatchmakingServiceExtensions.cs)).
+  - [x] `stack-init.sh` creates the `lobby` and `session` routes with `AWS_IAM`,
+        and Docker Compose configures signing.
+  - [x] Tests cover the signer (AWS documentation example, session token, signed
+        player header) and the startup rules (`AwsSigV4HandlerTests`,
+        `MatchmakingConfigurationTests`).
+  - [x] The trust boundary is documented in
+        [matchmaking-lobby.md](../matchmaking-lobby.md#cache-api-access).
+  - [ ] Infrastructure (outside this repository): `AWS_IAM` on both routes and
+        `execute-api:Invoke` for the game service task role; tracked in
+        [terraform-updates.md](./terraform-updates.md).
+  - [ ] Not verified: whether LocalStack 4.4 (community) enforces `AWS_IAM`. A
+        game service started from the IDE against LocalStack sends unsigned
+        requests unless `REPOSITORY__REGION` and AWS credentials are set.
+
+### H2. Concurrent commands on the same match fail in DISTRIBUTED mode
+
+- **Where:** [DistMatchSessionRepository.cs:45](../../src/GammonX/GammonX.Server/Services/distributed/DistMatchSessionRepository.cs#L45)
+  (`AcquireStateAsync`) and [:203](../../src/GammonX/GammonX.Server/Services/distributed/DistMatchSessionRepository.cs#L203)
+  (`CommitAsync`).
+- **Cause:** the distributed lease is optimistic. It has no per-match lock and
+  no retry, and a conflicting commit throws `InvalidOperationException`.
+  `LocalMatchSessionRepository` serializes the same commands with a per-match
+  `SemaphoreSlim`.
+- **Scenario (`StartMatch`):**
+  1. Both players send `StartMatch` at the same time.
+  2. Both leases read the same revision, in which no start roll is set yet.
+  3. Each player sets only their own roll, so both take the "waiting for
+     opponent" branch ([MatchLobbyHub.cs:574](../../src/GammonX/GammonX.Server/MatchLobbyHub.cs#L574)).
+  4. One commit fails. That player gets `START_MATCH_ERROR` and their roll is
+     lost. The other player waits until the turn timer expires.
+- The same race affects `JoinMatch` ([MatchLobbyHub.cs:420](../../src/GammonX/GammonX.Server/MatchLobbyHub.cs#L420)),
+  and a move racing the deadline worker.
+- **Coverage:** none. The hub flows in `SessionTests.cs` and
+  `SessionTests.Cutover.cs` send join and start one after the other.
+- [ ] Add a per-match `SemaphoreSlim` inside `DistMatchSessionRepository` to
+      serialize commands within one instance.
+- [ ] On conflict, dispose the lease, acquire it again, re-validate the command
+      and apply it again.
+- [ ] Add a test with concurrent `JoinMatch` and `StartMatch` in DISTRIBUTED mode.
+
+### H3. A disconnect can leave a match stuck for good
+
+- **Where:** [MatchLobbyHub.cs](../../src/GammonX/GammonX.Server/MatchLobbyHub.cs)
+  (`OnDisconnectedAsync`),
+  [MatchLifecycleService.Deadlines.cs](../../src/GammonX/GammonX.Server/Services/hub/MatchLifecycleService.Deadlines.cs),
+  and [SessionRepository.Deadlines.cs](../../src/GammonX/GammonX.DynamoDb/Repository/cache/SessionRepository.Deadlines.cs).
+- **Cause:** when a player goes offline, the Lambda pauses the match and deletes
+  all of its turn registrations. After that, only the in-memory grace timer on
+  the instance that saw the disconnect can end the match.
+- **Scenario A:** the instance stops or crashes during the 30 s grace window.
+  `StopAsync` cancels the timer, and no durable deadline is left.
+- **Scenario B:** the grace-expiry commit conflicts, for example because the
+  opponent acts at the same moment. The timer has already been used up, the
+  commit throws, and nothing retries.
+- **Result:** in both cases the session and both players' reservations stay
+  forever. Re-queueing fails with `Conflict` until someone reconnects or resigns.
+- [ ] Store a durable grace-expiry registration with the disconnect, fenced by
+      the connection generation, and handle it in `DistTurnDeadlineWorker`.
+- [ ] At a minimum, retry a conflicting expiry with a fresh lease.
+
+## Medium
+
+### M1. The cache HTTP client has no timeout
+
+- **Where:** [MatchmakingServiceExtensions.cs:55](../../src/GammonX/GammonX.Server/Extensions/MatchmakingServiceExtensions.cs#L55)
+  and [CacheHttpClient.cs](../../src/GammonX/GammonX.Server/Services/distributed/CacheHttpClient.cs).
+- **Cause:**
+  - The named client keeps the default 100 s `HttpClient.Timeout`.
+  - `CacheHttpClient` retries ambiguous failures, including that timeout, up to
+    3 times in total.
+  - `GetAsync` and `GetPlayersMatchAsync` pass `CancellationToken.None`.
+- **Scenario:** one hung API Gateway or Lambda call blocks a hub invocation for
+  about 5 minutes. Later commands from that client queue behind it. The same
+  hang stalls the sequential loop of `DistTurnDeadlineWorker` on that instance.
+- [ ] Set a per-attempt timeout of a few seconds and an overall budget.
+- [ ] Pass cancellation tokens through all calls.
+
+### M2. The cache table only grows
+
+- Nothing in the cache table has a TTL, and there is no cleanup path for:
+  - lobby receipts (one per lobby mutation);
+  - `MUTATION#` receipts and `REV#` revision snapshots (one per move);
+  - `PAGE#` history pages, including orphans from failed commits;
+  - retired session heads.
+- Each commit rebuilds the current game's history page from scratch, because
+  `GameSessionImpl.Capture` always returns `HistoryHead = null` with the full
+  event list. Storage therefore grows roughly with moves² per game.
+- [ ] Add an epoch TTL attribute and enable TTL in `DynamoDbInitializer`.
+- [ ] Give receipts a short TTL. Set TTL on revisions and pages when a session
+      retires or its publication is acknowledged. Keep retired heads longer,
+      because they block late writes.
+- [ ] Keep the history head and persisted event count, and write only the new
+      tail chunk.
+
+### M3. A shared session counter causes false 409s under load
+
+- **Where:** [SessionRepository.cs:563](../../src/GammonX/GammonX.DynamoDb/Repository/cache/SessionRepository.cs#L563).
+- **Cause:** every session create or remove transaction runs `ADD Total` on the
+  single `SESSIONS/COUNT` item. Concurrent transactions conflict on it.
+- **Result:** after 8 attempts the request returns `Conflict`, so a legitimate
+  match start or end looks like it lost a revision race.
+- [ ] Move the counter out of the transaction, for example a sharded counter or
+      a count derived by a worker.
+- [ ] When the only cancellation reason is `TransactionConflict`, return a
+      retryable 503 instead of `Conflict`.
+
+### M4. Due-work index keys sit in one partition each
+
+- **Where:** [CacheKeyFactory.cs](../../src/GammonX/GammonX.DynamoDb/Items/cache/factories/CacheKeyFactory.cs).
+- **Cause:** `TURN_DUE`, `LOBBY_EXPIRY` and `SESSION_RESULTS` are constant
+  index keys. Every move rewrites the `TURN#` row with a new `GSI1SK`.
+- **Result:** once that single index partition is throttled, DynamoDB slows
+  writes to the base table, so every session commit slows down.
+- [ ] Shard the partition key (for example `TURN_DUE#{n}`) and query all shards.
+
+### M5. LOCAL: a matched player who never connects is locked out for up to 5 minutes
+
+- **Where:** [LocalMatchParticipation.cs:34](../../src/GammonX/GammonX.Server/Services/local/LocalMatchParticipation.cs#L34)
+  and [MatchesController.cs](../../src/GammonX/GammonX.Server/Controllers/MatchesController.cs)
+  (cancel refuses once a lobby exists).
+- **Scenario:**
+  1. A player joins Bot mode, which creates a lobby immediately.
+  2. The client crashes or the user backs out before connecting to SignalR.
+  3. Every join to another mode returns `JOIN_ERROR` until the lobby expires
+     after `LobbyRules.StartTimeout` (5 minutes).
+- The same applies to a paired Normal or Ranked player who never connects.
+- On `main`, the player could queue again at once.
+  `PlayerCanJoinAgainAfterLeavingTheQueue` was replaced by
+  `MatchedPlayerCannotJoinAnotherMode`.
+- [matchmaking-lobby.md](../matchmaking-lobby.md) documents this as intended.
+  It is still the largest user-facing change in LOCAL mode.
+- [ ] Decide whether this is wanted. If not, allow cancelling an unstarted lobby
+      that has no match session yet, or let a new join replace an unconnected,
+      unstarted reservation.
+
+## Low
+
+### Distributed runtime
+
+- **Duplicate deadline work:** every instance races every due deadline, and
+  each attempt loads the full session with history. If a server's clock runs
+  ahead of the Lambda's, the deadline still looks due after re-reading, so the
+  worker repeats its retries every second until the clocks agree
+  ([DistTurnDeadlineWorker.cs](../../src/GammonX/GammonX.Server/Services/distributed/DistTurnDeadlineWorker.cs)).
+- **Publications are retried forever:** every instance processes every pending
+  publication every 5 s. This is only correct because the stats and rating
+  handlers drop duplicates. A publication that keeps failing has no
+  dead-letter path
+  ([DistSessionPublicationWorker.cs](../../src/GammonX/GammonX.Server/Services/distributed/DistSessionPublicationWorker.cs)).
+- **Connection records leak:** `connections.GetOrCreate` in
+  [DistMatchmakingService.cs](../../src/GammonX/GammonX.Server/Services/distributed/DistMatchmakingService.cs)
+  creates local `PlayerConnection` records for players connected to other
+  instances. The distributed match cleanup never removes them.
+- **Different outcome when both players disconnect on different instances:**
+  each instance sees only its own grace timer. Whichever expires first loses a
+  rated match, where LOCAL mode ends the match without a result.
+- **429 backoff is too short:** retries wait 25 ms and then 50 ms, which does not
+  help against API Gateway throttling.
+- **A failed expiry commit aborts reconnect:** if the disconnect-expiry commit
+  fails inside `OnConnectedAsync`, the client is registered and marked
+  connected but gets neither a state event nor `ForceDisconnectEvent`.
+- **Polling cost:** each instance runs 3 matchmaking workers that call the
+  Lambda every 2 s ([MatchmakingWorker.cs](../../src/GammonX/GammonX.Server/Services/matchmaking/MatchmakingWorker.cs)).
+  Total traffic grows with the number of instances.
+
+### Lambda and cache contracts
+
+- **Presence generations are not ordered** (*plausible*). `Connected=true` is
+  accepted for any generation in
+  [SessionRepository.Deadlines.cs](../../src/GammonX/GammonX.DynamoDb/Repository/cache/SessionRepository.Deadlines.cs).
+  A retried connect for an older generation can overwrite a newer one, and the
+  real disconnect is then rejected.
+- **`write-history` writes without checks:** it puts pages into any match
+  partition without checking that the match exists or is live.
+- **Inconsistent error mapping:**
+  - `/session/` exceptions return 500 with `ex.Message`, which exposes internal
+    and AWS error text. `/lobby/` returns 503
+    ([Program.cs](../../src/GammonX/GammonX.Lambda/Program.cs)).
+  - `SessionHandler` treats only some deserialization exceptions as 400. Others
+    become 500, which `CacheHttpClient` then retries as ambiguous.
+- **No timeout margin in the handlers:** they cancel at exactly
+  `context.RemainingTime`, so the Lambda can be killed before it responds.
+  Subtract about 1 s.
+
+### LOCAL API behavior
+
+- **Stale join response:** [MatchesController.cs:49](../../src/GammonX/GammonX.Server/Controllers/MatchesController.cs#L49)
+  only maps `AssignedMatchId` for Bot joins. A repeated Normal or Ranked join
+  after pairing still returns `WaitingForOpponent` with the old `queueId`.
+- **Cancel status changed:** cancelling a ticket that was not polled for 30 s now
+  returns 400 instead of 200 `Discarded`, because `FindPendingAsync` removes the
+  inactive ticket first.
+- **Owner checks are stricter:** status and cancel now require the ticket owner's
+  player ID. Clients that send an empty or wrong `PlayerId` get 403 or 400.
+  Check that all clients send the real ID.
+- **Composite service drops calls:** `LocalCompositeMatchmakingService` does not
+  forward `TryFindTicket`, `TouchTicket` or `CleanupExpiredTickets`. Nothing in
+  production calls them today, so the risk is in future code.
+- **Probably older than this branch:** the invalid-GUID check in `StartMatch`
+  ([MatchLobbyHub.cs:479](../../src/GammonX/GammonX.Server/MatchLobbyHub.cs#L479))
+  and `ResignMatch` sends an error but does not `return`. The command then
+  continues with `Guid.Empty`, which in DISTRIBUTED mode becomes a cache HTTP call.
+
+### Housekeeping
+
+- **Whitespace:** `git diff --check main...HEAD` reports 86 trailing-whitespace
+  lines. Most are in `SessionRepository.cs`, `CacheHttpClient.cs`,
+  `LobbyRepository.cs`, `LobbyHandler.cs`, `LobbyClient.cs` and
+  `MatchSessionClient.cs`.
+- **Duplicated constant:** [MatchmakingWorker.cs:60](../../src/GammonX/GammonX.Server/Services/matchmaking/MatchmakingWorker.cs#L60)
+  hard-codes `TimeSpan.FromSeconds(30)` instead of using `LobbyRules.Inactivity`.
+- **Script output:** `create_api_gateway_zip_lambda` in
+  [stack-init.sh](../../scripts/stack-init.sh) now prints the function ARN
+  (`--query FunctionArn --output text`), but the caller does not use it.
+- **AGENTS.md style:**
+  - Property docs on the cache items and on `LocalMatchmakingServiceBase.Participation`
+    do not start with "Gets".
+  - `DistLease` has expression-bodied methods.
+  - Objects are created inside method calls, e.g. in `LobbyRepository.cs`.
+  - `ItemType` values are hard-coded strings instead of `ItemTypes` constants.
+  - The docs for `IMatchSessionLease.GetPlayerConnectionId` and
+    `GetCallingPlayerId` say they return null or `Guid.Empty`, but both
+    implementations throw.
+- **Docs out of sync:**
+  - [dynamodb-cache-table.md](../dynamodb-cache-table.md) says participation
+    items do not store `ItemType`, but `DistCacheItemFactory` always writes it.
+  - The same doc says session snapshots are stored as JSON strings, but
+    revisions are base64.
+
+## Missing tests
+
+- [ ] Concurrent `JoinMatch` and `StartMatch` in DISTRIBUTED mode (H2).
+- [ ] A server instance stopping during the disconnect grace window, and a
+      conflicting disconnect-expiry commit (H3).
+- [x] Request signing and the startup rules that require it (H1). API Gateway
+      rejects missing or forged signatures, so that part is not testable in
+      this repository.
+- [ ] Session client timeouts, and `MutateAsync`'s 5xx retry followed by the
+      receipt check (M1).
+- [ ] Running out of transaction retries in `LobbyRepository` and
+      `SessionRepository`, including counter contention (M3).
+- [ ] Unit tests for `LobbyRepository` and `SessionRepository`. Today they are
+      only covered end-to-end through the Lambda tests.
+- [ ] Tampered or mismatched cursors for `candidates`, `lobbies` and
+      `due-deadlines`.
+- [ ] Oversize session state or history chunks (> 256 KiB, expecting `Invalid`).
+- [ ] Out-of-order presence generations.
+- [ ] A Bot lobby that never connects blocking a Normal join until it expires (M5).
+- [ ] A repeated Normal or Ranked join after pairing.
+
+## Confirmed correct
+
+- Conditional writes on ticket claim, cancel, expire and pair cannot both
+  succeed against the same ticket.
+- Retried mutations replay their stored result, and a reused request id with
+  different input is rejected.
+- Session commits require the expected current revision, and writes to retired
+  sessions are blocked.
+- Every read from an index is re-checked with a strongly consistent read before
+  anything acts on it.
+- Cursors are bound to their partition and cutoff.
+- Timestamps are stored as fixed-width UTC strings, so string comparisons in
+  conditions are valid.
+- Item sizes stay under DynamoDB's 400 KB limit (256 KiB of JSON is about 341 KB
+  after base64 encoding).
+- Cache-type selection and URL validation in
+  [MatchmakingServiceExtensions.cs](../../src/GammonX/GammonX.Server/Extensions/MatchmakingServiceExtensions.cs)
+  are covered by `MatchmakingConfigurationTests`.
+- LOCAL mode keeps `main`'s behavior for:
+  - the ranked rating window (50/100/200/400 steps) and the ranked bot fallback;
+  - normal first-in-first-out pairing, including putting tickets back after a
+    failure;
+  - lobby cleanup timing, including the re-check after acquiring the lease;
+  - client payload field names.

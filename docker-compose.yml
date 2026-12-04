@@ -21,6 +21,10 @@ services:
       # Required for CACHE_TYPE=DISTRIBUTED; scripts/stack-init.sh pins the API ID to "gammonx"
       # Plain HTTP to a non-loopback host is accepted only because DOTNET_ENVIRONMENT=Development
       - REPOSITORY__BASEURL=http://aws-stack-local:4566/restapis/gammonx/dev/_user_request_/
+      # Signs lobby/session cache requests (SigV4) for the AWS_IAM routes created by scripts/stack-init.sh
+      - REPOSITORY__REGION=us-east-1
+      - AWS_ACCESS_KEY_ID=local
+      - AWS_SECRET_ACCESS_KEY=local
       - BOT_SERVICE__MARS=http://mars-service:8083/bot/mars/
       - BOT_SERVICE__TIMEOUT_SECONDS=5
       - BOT_SERVICE__MAX_RETRY_ATTEMPTS=1

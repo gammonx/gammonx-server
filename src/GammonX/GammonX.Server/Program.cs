@@ -68,9 +68,9 @@ builder.Services.AddRepositoryServices(builder.Configuration.GetSection("REPOSIT
 // -------------------------------------------------------------------------------
 // DEPENDENCY INJECTION
 // -------------------------------------------------------------------------------
-// development allows plain HTTP to non-loopback hosts such as LocalStack in docker compose
-var allowRepositoryHttp = builder.Environment.IsDevelopment();
-builder.Services.AddMatchmakingServices(builder.Configuration, allowRepositoryHttp);
+// development allows plain HTTP and unsigned cache requests to non-loopback hosts such as LocalStack in docker compose
+var isDevelopment = builder.Environment.IsDevelopment();
+builder.Services.AddMatchmakingServices(builder.Configuration, allowHttp: isDevelopment, requireSignedRequests: !isDevelopment);
 builder.Services.AddHostedService<RankedMatchmakingWorker>();
 builder.Services.AddHostedService<NormalMatchmakingWorker>();
 builder.Services.AddHostedService<BotMatchmakingWorker>();

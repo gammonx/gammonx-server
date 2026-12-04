@@ -1,3 +1,7 @@
+using System.Net.Http.Json;
+
+using Amazon.Runtime;
+
 using GammonX.Engine.Services;
 using GammonX.Models.Contracts;
 using GammonX.Models.Enums;
@@ -33,7 +37,7 @@ public sealed class MatchmakingConfigurationTests
         var endpoint = distributed ? "http://127.0.0.1/" : null;
 
         // Act
-        services.AddMatchmakingServices(Config(selection, endpoint), allowHttp: false);
+        services.AddMatchmakingServices(Config(selection, endpoint), allowHttp: false, requireSignedRequests: true);
         using var provider = services.BuildServiceProvider();
 
         // Assert
@@ -62,7 +66,7 @@ public sealed class MatchmakingConfigurationTests
         var configuration = Config(mode, endpoint);
 
         // Act / Assert
-        Assert.Throws<InvalidOperationException>(() => new ServiceCollection().AddMatchmakingServices(configuration, allowHttp: false));
+        Assert.Throws<InvalidOperationException>(() => new ServiceCollection().AddMatchmakingServices(configuration, allowHttp: false, requireSignedRequests: false));
     }
 
     [Theory]
@@ -79,7 +83,7 @@ public sealed class MatchmakingConfigurationTests
         var services = new ServiceCollection();
 
         // Act
-        var exception = Record.Exception(() => services.AddMatchmakingServices(configuration, allowHttp));
+        var exception = Record.Exception(() => services.AddMatchmakingServices(configuration, allowHttp, requireSignedRequests: false));
 
         // Assert
         var succeeded = exception == null;
@@ -90,12 +94,81 @@ public sealed class MatchmakingConfigurationTests
         }
     }
 
-    private static IConfiguration Config(string? mode, string? endpoint)
+    [Theory]
+    [InlineData("https://gateway.example/dev/", null, true, false)]
+    [InlineData("https://gateway.example/dev/", "eu-central-1", true, true)]
+    [InlineData("https://gateway.example/dev/", null, false, true)]
+    [InlineData("http://127.0.0.1:4566/", null, true, true)]
+    public void RequiresSigningRegionForRemoteGatewayWhenSigningIsRequired(string endpoint, string? region, bool requireSignedRequests, bool accepted)
+    {
+        // Arrange
+        var configuration = Config("DISTRIBUTED", endpoint, region);
+        var services = new ServiceCollection();
+
+        // Act
+        var exception = Record.Exception(() => services.AddMatchmakingServices(configuration, allowHttp: false, requireSignedRequests));
+
+        // Assert
+        var succeeded = exception == null;
+        Assert.Equal(accepted, succeeded);
+        if (!accepted)
+        {
+            Assert.IsType<InvalidOperationException>(exception);
+        }
+    }
+
+    [Theory]
+    [InlineData("eu-central-1")]
+    [InlineData(null)]
+    public async Task SignsCacheRequestsOnlyWhenRegionIsConfigured(string? region)
+    {
+        // Arrange
+        var token = TestContext.Current.CancellationToken;
+        HttpRequestMessage? observed = null;
+        using var gateway = new RecordingHandler(request => observed = request);
+        var services = new ServiceCollection();
+        var credentials = new BasicAWSCredentials("AKIDTEST", "secret");
+        services.AddKeyedSingleton<AWSCredentials>(nameof(LobbyClient), credentials);
+        services.AddMatchmakingServices(Config("DISTRIBUTED", "https://gateway.example/dev/", region), allowHttp: false, requireSignedRequests: false);
+        // Replace the network handler; the signing handler stays in the pipeline.
+        services.AddHttpClient(nameof(LobbyClient)).ConfigurePrimaryHttpMessageHandler(() => gateway);
+        using var provider = services.BuildServiceProvider();
+        var client = provider.GetRequiredService<IHttpClientFactory>().CreateClient(nameof(LobbyClient));
+        var command = JsonContent.Create(new DistLobbyCommand(Guid.NewGuid()));
+
+        // Act
+        using var response = await client.PostAsync($"lobby/{LobbyCommands.Status}", command, token);
+
+        // Assert
+        Assert.NotNull(observed);
+        var authorization = observed.Headers.Authorization;
+        if (region == null)
+        {
+            Assert.Null(authorization);
+            return;
+        }
+        Assert.NotNull(authorization);
+        Assert.Equal("AWS4-HMAC-SHA256", authorization.Scheme);
+        Assert.Contains($"/{region}/execute-api/aws4_request", authorization.Parameter);
+    }
+
+    private static IConfiguration Config(string? mode, string? endpoint, string? region = null)
     {
         return new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
         {
             ["GAME_SERVICE:CACHE_TYPE"] = mode,
-            ["REPOSITORY:BASEURL"] = endpoint
+            ["REPOSITORY:BASEURL"] = endpoint,
+            ["REPOSITORY:REGION"] = region
         }).Build();
+    }
+
+    private sealed class RecordingHandler(Action<HttpRequestMessage> record) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            record(request);
+            var response = new HttpResponseMessage(System.Net.HttpStatusCode.OK);
+            return Task.FromResult(response);
+        }
     }
 }

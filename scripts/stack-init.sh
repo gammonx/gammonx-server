@@ -158,12 +158,13 @@ attach_lambda_to_method() {
   local resource_id=$2
   local http_method=$3
   local lambda_arn=$4
+  local authorization_type=${5:-NONE}
 
   awslocal apigateway put-method \
     --rest-api-id "$api_id" \
     --resource-id "$resource_id" \
     --http-method "$http_method" \
-    --authorization-type "NONE" >/dev/null
+    --authorization-type "$authorization_type" >/dev/null
 
   awslocal apigateway put-integration \
     --rest-api-id "$api_id" \
@@ -228,12 +229,13 @@ lambda_arn=$(awslocal lambda get-function \
 attach_lambda_to_method "$api_id" "$type_id" "GET" "$lambda_arn"
 attach_lambda_to_method "$api_id" "$games_id" "GET" "$lambda_arn"
 
+# the cache routes only accept SigV4-signed requests from the game service (IAM authorization)
 lobby_id=$(create_api_resource "$api_id" "$root_id" "lobby")
 lobby_operation_id=$(create_api_resource "$api_id" "$lobby_id" "{operation}")
-attach_lambda_to_method "$api_id" "$lobby_operation_id" "POST" "$lambda_arn"
+attach_lambda_to_method "$api_id" "$lobby_operation_id" "POST" "$lambda_arn" "AWS_IAM"
 session_id=$(create_api_resource "$api_id" "$root_id" "session")
 session_operation_id=$(create_api_resource "$api_id" "$session_id" "{operation}")
-attach_lambda_to_method "$api_id" "$session_operation_id" "POST" "$lambda_arn"
+attach_lambda_to_method "$api_id" "$session_operation_id" "POST" "$lambda_arn" "AWS_IAM"
 
 awslocal apigateway create-deployment \
   --rest-api-id $api_id \

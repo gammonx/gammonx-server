@@ -1,7 +1,12 @@
+using Amazon.Runtime;
+using Amazon.Runtime.Credentials;
+
 using GammonX.Models.Contracts;
 using GammonX.Models.Enums;
 
 using GammonX.Server.Services;
+
+using Microsoft.Extensions.DependencyInjection.Extensions;
 
 namespace GammonX.Server.Extensions;
 
@@ -17,10 +22,15 @@ internal static class MatchmakingServiceExtensions
     /// <c>true</c> to accept a plain HTTP <c>REPOSITORY:BASEURL</c> on any host (e.g. LocalStack in Docker Compose);
     /// <c>false</c> to accept plain HTTP on loopback hosts only.
     /// </param>
+    /// <param name="requireSignedRequests">
+    /// <c>true</c> to require <c>REPOSITORY:REGION</c>, which enables SigV4 signing of cache requests, for every
+    /// non-loopback gateway; <c>false</c> to allow unsigned cache requests (e.g. the Development environment).
+    /// </param>
     /// <exception cref="InvalidOperationException">
-    /// Thrown if the cache type is unknown or the distributed repository base URL is missing or not allowed.
+    /// Thrown if the cache type is unknown, the distributed repository base URL is missing or not allowed,
+    /// or request signing is required but not configured.
     /// </exception>
-    internal static void AddMatchmakingServices(this IServiceCollection services, IConfiguration configuration, bool allowHttp)
+    internal static void AddMatchmakingServices(this IServiceCollection services, IConfiguration configuration, bool allowHttp, bool requireSignedRequests)
     {
         var selection = configuration["GAME_SERVICE:CACHE_TYPE"] ?? "LOCAL";
         
@@ -52,11 +62,34 @@ internal static class MatchmakingServiceExtensions
                 "DISTRIBUTED requires an HTTPS REPOSITORY__BASEURL (HTTP is supported on loopback and in the Development environment).");
         }
 
-        services.AddHttpClient(nameof(LobbyClient), client =>
+        // API Gateway authorizes the lobby and session routes with IAM. Only Development and loopback test
+        // gateways may skip signing; everywhere else the game service must prove its identity.
+        var signingRegion = configuration["REPOSITORY:REGION"];
+        var signRequests = !string.IsNullOrWhiteSpace(signingRegion);
+        var unsignedRejected = !signRequests && requireSignedRequests && !endpoint.IsLoopback;
+        if (unsignedRejected)
+        {
+            throw new InvalidOperationException(
+                "DISTRIBUTED requires REPOSITORY__REGION to sign cache requests with AWS credentials (unsigned requests are supported on loopback and in the Development environment).");
+        }
+
+        var cacheClient = services.AddHttpClient(nameof(LobbyClient), client =>
         {
             client.BaseAddress = new Uri(endpoint.AbsoluteUri.TrimEnd('/') + "/");
         }).ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
-        
+
+        if (signRequests)
+        {
+            // The default chain resolves environment credentials locally and the task role on ECS.
+            services.TryAddKeyedSingleton<AWSCredentials>(nameof(LobbyClient), (_, _) => DefaultAWSCredentialsIdentityResolver.GetCredentials());
+            cacheClient.AddHttpMessageHandler(provider =>
+            {
+                var credentials = provider.GetRequiredKeyedService<AWSCredentials>(nameof(LobbyClient));
+                var clock = provider.GetService<TimeProvider>() ?? TimeProvider.System;
+                return new AwsSigV4Handler(credentials, signingRegion!.Trim(), clock);
+            });
+        }
+
         services.AddKeyedSingleton<IMatchmakingService, LocalUnknownMatchmakingService>(MatchModus.Unknown);
         services.AddSingleton<DistLobbyCount>();
         services.AddKeyedSingleton<IDistCacheClient, LobbyClient>(typeof(LobbyCommands));

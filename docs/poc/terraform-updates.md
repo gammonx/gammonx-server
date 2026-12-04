@@ -3,4 +3,7 @@
     - WORK_QUEUE__PLAYER_CREATED_QUEUE_URL
     - AWS__DYNAMODB_CACHE_TABLENAME
     - GAME_SERVICE__CACHE_TYPE
-- create new dynamodb table for cache
+    - REPOSITORY__REGION (enables SigV4 signing of the cache requests; required outside Development)
+- create new dynamodb table for cache (GAME_SERVICE__CACHE_TYPE)
+- api gateway: `POST /lobby/{operation}` and `POST /session/{operation}` with authorization `AWS_IAM`
+- game service task role policy allow `execute-api:Invoke` on `arn:aws:execute-api:{region}:{account}:{api-id}/{stage}/POST/lobby/*` and `.../POST/session/*`

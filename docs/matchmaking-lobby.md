@@ -22,6 +22,25 @@ environment is `Development`. The local Docker Compose setup depends on that
 [`scripts/stack-init.sh`](../scripts/stack-init.sh) pins the REST API ID to
 `gammonx`.
 
+### Cache API access
+
+The `lobby` and `session` routes change shared match state and trust the
+`X-GammonX-Player` header as the verified player. They must only accept calls
+from the game service, so API Gateway authorizes them with IAM (`AWS_IAM`). The
+game service checks the player against the authenticated caller before it sets
+that header; it never forwards the client's token.
+
+- `REPOSITORY__REGION` turns on SigV4 signing of every cache request for the
+  `execute-api` service in that region. The signature also covers
+  `X-GammonX-Player`.
+- Credentials come from the AWS SDK default chain: environment variables
+  locally and the task role on ECS. That identity needs `execute-api:Invoke` on
+  `POST /lobby/*` and `POST /session/*` of the stage.
+- Outside the `Development` environment, `DISTRIBUTED` refuses to start without
+  `REPOSITORY__REGION`, unless the gateway is on a loopback host.
+- Docker Compose sets `REPOSITORY__REGION=us-east-1` and dummy `local`
+  credentials, and `stack-init.sh` creates both routes with `AWS_IAM`.
+
 ## State Ownership
 
 | State or behavior | `LOCAL` | `DISTRIBUTED` |
