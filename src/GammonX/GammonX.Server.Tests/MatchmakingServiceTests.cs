@@ -376,22 +376,27 @@ namespace GammonX.Server.Tests
         }
 
         [Fact]
-        public void LastSeenTimeStampIsUpdated()
+        public async Task PollingRenewsTheLastSeenTimestamp()
         {
+            // Arrange
             var playerConnRepo = new LocalPlayerConnectionRepository();
             var matcher = new LocalRankedMatchmakingService(playerConnRepo, new SimpleRepositoryClient());
             var queueKey = new QueueKey(MatchVariant.Backgammon, MatchModus.Ranked, MatchType.CashGame, BotLevel.Hard);
             var ticket = CreateTicket(queueKey, 1200);
-            var lastSeenUtc = ticket.LastSeenUtc;
+            var lastSeenUtc = DateTime.UtcNow - TimeSpan.FromSeconds(10);
+            ticket.LastSeenUtc = lastSeenUtc;
             matcher.Enqueue(ticket);
 
-            matcher.TouchTicket(ticket.Id);
+            // Act
+            var polled = await matcher.FindPendingAsync(ticket.PlayerId, ticket.Id, renew: true, TestContext.Current.CancellationToken);
 
-            Assert.NotEqual(lastSeenUtc, ticket.LastSeenUtc);
+            // Assert
+            Assert.Same(ticket, polled);
+            Assert.True(ticket.LastSeenUtc > lastSeenUtc);
         }
 
         [Fact]
-        public void QueueCleansUpExpiredEntries()
+        public async Task QueueCleansUpExpiredEntries()
         {
             var playerConnRepo = new LocalPlayerConnectionRepository();
             var matcher = new LocalRankedMatchmakingService(playerConnRepo, new SimpleRepositoryClient());
@@ -402,11 +407,11 @@ namespace GammonX.Server.Tests
             var tickets= matcher.GetTickets();
             Assert.Single(tickets);
 
-            matcher.CleanupExpiredTickets(TimeSpan.FromSeconds(1));
+            await matcher.ExpireTicketsAsync(TimeSpan.FromSeconds(1), TestContext.Current.CancellationToken);
             tickets = matcher.GetTickets();
             Assert.Single(tickets);
 
-            matcher.CleanupExpiredTickets(TimeSpan.FromTicks(1));
+            await matcher.ExpireTicketsAsync(TimeSpan.FromTicks(1), TestContext.Current.CancellationToken);
             tickets = matcher.GetTickets();
             Assert.Empty(tickets);
         }

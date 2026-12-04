@@ -32,7 +32,7 @@ namespace GammonX.Server.Services
 			var ticket = new LobbyTicket(Guid.NewGuid(), playerId, queueKey, DateTime.UtcNow, 0);
 			return Task.FromResult(Participation.Join(ticket, () =>
             {
-                var player = _playerConnectionRepository.GetOrCreate(playerId);
+                var player = PlayerConnectionRepository.GetOrCreate(playerId);
                 AddMatchLobby(new MatchLobby(Guid.NewGuid(), queueKey, player), ticket);
             }));
 		}

@@ -41,7 +41,7 @@ namespace GammonX.Server.Services
 
             var ticket = new LobbyTicket(Guid.NewGuid(), playerId, queueKey, DateTime.UtcNow, relevantRating);
 
-            return Participation.Join(ticket, () => Enqueue(ticket), () => _tickets.TryRemove(ticket.Id, out _));
+            return Participation.Join(ticket, () => Enqueue(ticket), () => Tickets.TryRemove(ticket.Id, out _));
         }
 
         // <inheritdoc />
@@ -54,13 +54,13 @@ namespace GammonX.Server.Services
             {
                 var ratingsByKey = new Dictionary<QueueKey, (BotLevel Level, double Rating)[]>();
 
-                foreach (var (queueKey, queue) in _modeQueues.Where(mq => mq.Key.MatchModus == Modus))
+                foreach (var (queueKey, queue) in ModeQueues.Where(mq => mq.Key.MatchModus == Modus))
                 {
                     var count = queue.Count;
 
                     for (var i = 0; i < count && queue.TryDequeue(out var idA); i++)
                     {
-                        if (!_tickets.TryGetValue(idA, out var firstTicket))
+                        if (!Tickets.TryGetValue(idA, out var firstTicket))
                         {
                             continue;
                         }
@@ -108,7 +108,7 @@ namespace GammonX.Server.Services
         {
             secondTicket = null!;
 
-            if (!_modeQueues.TryGetValue(key, out var queue))
+            if (!ModeQueues.TryGetValue(key, out var queue))
             {
                 return false;
             }
@@ -116,7 +116,7 @@ namespace GammonX.Server.Services
             var count = queue.Count;
             for (var i = 0; i < count && queue.TryDequeue(out var ticketId); i++)
             {
-                if (!_tickets.TryGetValue(ticketId, out var candidate))
+                if (!Tickets.TryGetValue(ticketId, out var candidate))
                 {
                     continue;
                 }

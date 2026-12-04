@@ -481,6 +481,7 @@ namespace GammonX.Server
                 if (!Guid.TryParse(matchId, out var matchGuid))
                 {
                     await SendErrorEventAsync("START_MATCH_ERROR", $"The given matchId '{matchId}' is not a valid GUID.", Context.ConnectionId);
+                    return;
                 }
 
                 await RunWithConflictRetryAsync(async () =>
@@ -621,6 +622,7 @@ namespace GammonX.Server
                 if (!Guid.TryParse(matchId, out var matchGuid))
                 {
                     await SendErrorEventAsync("START_GAME_ERROR", $"The given matchId '{matchId}' is not a valid GUID.", Context.ConnectionId);
+                    return;
                 }
 
                 await RunWithConflictRetryAsync(async () =>
@@ -719,6 +721,7 @@ namespace GammonX.Server
                 if (!Guid.TryParse(matchId, out var matchGuid))
                 {
                     await SendErrorEventAsync("ROLL_ERROR", $"The given matchId '{matchId}' is not a valid GUID.", Context.ConnectionId);
+                    return;
                 }
 
                 await RunWithConflictRetryAsync(async () =>
@@ -769,6 +772,7 @@ namespace GammonX.Server
                 if (!Guid.TryParse(matchId, out var matchGuid))
                 {
                     await SendErrorEventAsync("MOVE_ERROR", $"The given matchId '{matchId}' is not a valid GUID.", Context.ConnectionId);
+                    return;
                 }
 
                 await RunWithConflictRetryAsync(async () =>
@@ -823,6 +827,7 @@ namespace GammonX.Server
                 if (!Guid.TryParse(matchId, out var matchGuid))
                 {
                     await SendErrorEventAsync("UNDO_MOVE_ERROR", $"The given matchId '{matchId}' is not a valid GUID.", Context.ConnectionId);
+                    return;
                 }
 
                 await RunWithConflictRetryAsync(async () =>
@@ -875,6 +880,7 @@ namespace GammonX.Server
                 if (!Guid.TryParse(matchId, out var matchGuid))
                 {
                     await SendErrorEventAsync("END_TURN_ERROR", $"The given matchId '{matchId}' is not a valid GUID.", Context.ConnectionId);
+                    return;
                 }
 
                 await RunWithConflictRetryAsync(async () =>
@@ -939,6 +945,7 @@ namespace GammonX.Server
                 if (!Guid.TryParse(matchId, out var matchGuid))
                 {
                     await SendErrorEventAsync("RESIGN_MATCH_ERROR", $"The given matchId '{matchId}' is not a valid GUID.", Context.ConnectionId);
+                    return;
                 }
 
                 await RunWithConflictRetryAsync(async () =>
@@ -992,6 +999,7 @@ namespace GammonX.Server
                 if (!Guid.TryParse(matchId, out var matchGuid))
                 {
                     await SendErrorEventAsync("RESIGN_GAME_ERROR", $"The given matchId '{matchId}' is not a valid GUID.", Context.ConnectionId);
+                    return;
                 }
 
                 await RunWithConflictRetryAsync(async () =>
@@ -1037,6 +1045,7 @@ namespace GammonX.Server
                 if (!Guid.TryParse(matchId, out var matchGuid))
                 {
                     await SendErrorEventAsync("GET_GAME_STATE_ERROR", $"The given matchId '{matchId}' is not a valid GUID.", Context.ConnectionId);
+                    return;
                 }
 
                 await using var matchLock = await _matchRepository.AcquireStateAsync(matchGuid, Context.ConnectionAborted);
@@ -1070,6 +1079,7 @@ namespace GammonX.Server
                 if (!Guid.TryParse(matchId, out var matchGuid))
                 {
                     await SendErrorEventAsync("GET_MATCH_STATE_ERROR", $"The given matchId '{matchId}' is not a valid GUID.", Context.ConnectionId);
+                    return;
                 }
 
                 await using var matchLock = await _matchRepository.AcquireStateAsync(matchGuid, Context.ConnectionAborted);
@@ -1111,6 +1121,7 @@ namespace GammonX.Server
                 if (!Guid.TryParse(matchId, out var matchGuid))
                 {
                     await SendErrorEventAsync("OFFER_DOUBLE_ERROR", $"The given matchId '{matchId}' is not a valid GUID.", Context.ConnectionId);
+                    return;
                 }
 
                 await RunWithConflictRetryAsync(async () =>
@@ -1162,6 +1173,7 @@ namespace GammonX.Server
                 if (!Guid.TryParse(matchId, out var matchGuid))
                 {
                     await SendErrorEventAsync("ACCEPT_DOUBLE_ERROR", $"The given matchId '{matchId}' is not a valid GUID.", Context.ConnectionId);
+                    return;
                 }
 
                 await RunWithConflictRetryAsync(async () =>
@@ -1213,6 +1225,7 @@ namespace GammonX.Server
                 if (!Guid.TryParse(matchId, out var matchGuid))
                 {
                     await SendErrorEventAsync("DECLINE_DOUBLE_ERROR", $"The given matchId '{matchId}' is not a valid GUID.", Context.ConnectionId);
+                    return;
                 }
 
                 await RunWithConflictRetryAsync(async () =>

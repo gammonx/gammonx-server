@@ -82,6 +82,20 @@ namespace GammonX.Server.Services
 		}
 
 		// <inheritdoc />
+		public override bool TryFindTicket(Guid queueId, out LobbyTicket? ticket)
+		{
+			foreach (var service in _services.Values)
+			{
+				if (service.TryFindTicket(queueId, out ticket))
+				{
+					return true;
+				}
+			}
+			ticket = null;
+			return false;
+		}
+
+		// <inheritdoc />
 		public override bool TryFindMatchLobby(Guid matchId, out MatchLobby? matchLobby)
 		{
 			foreach (var service in _services)

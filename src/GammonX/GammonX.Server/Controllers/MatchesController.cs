@@ -43,23 +43,13 @@ namespace GammonX.Server.Controllers
                     return Forbid();
                 }
 
-                var ticket = await matchMakingService.JoinQueueAsync(req.PlayerId, queueKey, HttpContext?.RequestAborted ?? default);
-                
-                RequestTicketPayload payload;
-                if (req.MatchModus == MatchModus.Bot && ticket.AssignedMatchId is Guid matchId)
-                {
-                    // we can directly return a proper match lobby id for bot modus joins
-                    payload = Matched(matchId);
-                }
-                else
-                {
-                    payload = ticket.ToPayload();
-                }
-
+                var ticket = await matchMakingService.JoinQueueAsync(req.PlayerId, queueKey, HttpContext.RequestAborted);
+                // Bot joins and repeated joins after pairing already carry their match.
+                var payload = ticket.ToPayload();
                 var response = new ResponseContract<RequestTicketPayload>("OK", payload);
                 return Ok(response);
             }
-            catch (Exception e) when (HttpContext?.RequestAborted.IsCancellationRequested != true)
+            catch (Exception e) when (!HttpContext.RequestAborted.IsCancellationRequested)
             {
                 return MatchmakingError("JOIN_ERROR", e);
             }
@@ -75,19 +65,19 @@ namespace GammonX.Server.Controllers
                 {
                     return Forbid();
                 }
-                if (await matchMakingService.FindPendingAsync(req.PlayerId, queueId, renew: false, HttpContext?.RequestAborted ?? default) is { } ticket &&
-                    await matchMakingService.LeaveQueueAsync(ticket, HttpContext?.RequestAborted ?? default))
+                if (await matchMakingService.FindPendingAsync(req.PlayerId, queueId, renew: false, HttpContext.RequestAborted) is { } ticket &&
+                    await matchMakingService.LeaveQueueAsync(ticket, HttpContext.RequestAborted))
                 {
                     var payload = ticket.ToPayload();
                     payload.Status = TicketStatus.Discarded;
                     var response = new ResponseContract<RequestTicketPayload>("OK", payload);
                     return Ok(response);
                 }
-                if (await matchMakingService.FindParticipantMatchAsync(req.PlayerId, queueId, HttpContext?.RequestAborted ?? default) is Guid matchId)
+                if (await matchMakingService.FindParticipantMatchAsync(req.PlayerId, queueId, HttpContext.RequestAborted) is Guid matchId)
                 {
                     // Before the start, cancelling abandons the lobby for both players so neither stays reserved.
                     var lobbyCleanup = _serviceProvider.GetRequiredService<LobbyCleanupService>();
-                    if (await lobbyCleanup.TryCancelUnstartedAsync(matchId, HttpContext?.RequestAborted ?? default))
+                    if (await lobbyCleanup.TryCancelUnstartedAsync(matchId, HttpContext.RequestAborted))
                     {
                         var payload = new RequestTicketPayload { QueueId = queueId, MatchId = matchId, Status = TicketStatus.Discarded };
                         var response = new ResponseContract<RequestTicketPayload>("OK", payload);
@@ -102,7 +92,7 @@ namespace GammonX.Server.Controllers
                 var error = new RequestErrorPayload("QUEUE_ERROR", "No ticket found with the given queue id");
                 return BadRequest(new ResponseContract<RequestErrorPayload>("ERROR", error));
             }
-            catch (Exception e) when (HttpContext?.RequestAborted.IsCancellationRequested != true)
+            catch (Exception e) when (!HttpContext.RequestAborted.IsCancellationRequested)
             {
                 return MatchmakingError("QUEUE_ERROR", e);
             }
@@ -119,14 +109,14 @@ namespace GammonX.Server.Controllers
                 {
                     return Forbid();
                 }
-                if (await matchMakingService.FindPendingAsync(req.PlayerId, queueId, renew: true, HttpContext?.RequestAborted ?? default) is { } ticket)
+                if (await matchMakingService.FindPendingAsync(req.PlayerId, queueId, renew: true, HttpContext.RequestAborted) is { } ticket)
                 {
                     var payload = ticket.ToPayload();
                     var response = new ResponseContract<RequestTicketPayload>("OK", payload);
                     return Ok(response);
                 }
 
-                if (await matchMakingService.FindParticipantMatchAsync(req.PlayerId, queueId, HttpContext?.RequestAborted ?? default) is Guid matchId)
+                if (await matchMakingService.FindParticipantMatchAsync(req.PlayerId, queueId, HttpContext.RequestAborted) is Guid matchId)
                 {
                     var payload = Matched(matchId);
                     var response = new ResponseContract<RequestTicketPayload>("OK", payload);
@@ -139,7 +129,7 @@ namespace GammonX.Server.Controllers
                 
                 return BadRequest(responseError);
             }
-            catch (Exception e) when (HttpContext?.RequestAborted.IsCancellationRequested != true)
+            catch (Exception e) when (!HttpContext.RequestAborted.IsCancellationRequested)
             {
                 return MatchmakingError("QUEUE_ERROR", e);
             }
@@ -163,8 +153,8 @@ namespace GammonX.Server.Controllers
 
         private bool IsCaller(Guid playerId)
         {
-            var user = HttpContext?.User;
-            if (user?.Identity?.IsAuthenticated != true)
+            var user = HttpContext.User;
+            if (user.Identity?.IsAuthenticated != true)
             {
                 // The development policy permits callers without a signed-in identity.
                 return true;

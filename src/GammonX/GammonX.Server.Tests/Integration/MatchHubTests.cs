@@ -448,6 +448,58 @@ namespace GammonX.Server.Tests.Integration
             _cancellationTokenService.CancelForMatch(lobby.MatchId, CancellationTokenCategory.Turn);
         }
 
+        [Theory]
+        [InlineData(nameof(MatchLobbyHub.StartMatchAsync))]
+        [InlineData(nameof(MatchLobbyHub.StartGameAsync))]
+        [InlineData(nameof(MatchLobbyHub.RollAsync))]
+        [InlineData(nameof(MatchLobbyHub.MoveAsync))]
+        [InlineData(nameof(MatchLobbyHub.UndoMoveAsync))]
+        [InlineData(nameof(MatchLobbyHub.EndTurnAsync))]
+        [InlineData(nameof(MatchLobbyHub.ResignMatchAsync))]
+        [InlineData(nameof(MatchLobbyHub.ResignGameAsync))]
+        [InlineData(nameof(MatchLobbyHub.GameStateAsync))]
+        [InlineData(nameof(MatchLobbyHub.MatchStateAsync))]
+        [InlineData(nameof(MatchLobbyHub.OfferDoubleAsync))]
+        [InlineData(nameof(MatchLobbyHub.AcceptDoubleAsync))]
+        [InlineData(nameof(MatchLobbyHub.DeclineDoubleAsync))]
+        public async Task InvalidMatchIdOnlySendsTheValidationError(string command)
+        {
+            // Arrange
+            var client = new Mock<ISingleClientProxy>();
+            var clients = new Mock<IHubCallerClients>();
+            clients.Setup(value => value.Client(It.IsAny<string>())).Returns(client.Object);
+            clients.Setup(value => value.Caller).Returns(client.Object);
+            var hub = new MatchLobbyHub(BuildServiceProvider(_normalService, clients: clients.Object))
+            {
+                Clients = clients.Object,
+                Context = new HubCallerContextStub("invalid", Guid.NewGuid())
+            };
+            const string invalid = "not-a-guid";
+            var commands = new Dictionary<string, Func<Task>>
+            {
+                [nameof(MatchLobbyHub.StartMatchAsync)] = () => hub.StartMatchAsync(invalid),
+                [nameof(MatchLobbyHub.StartGameAsync)] = () => hub.StartGameAsync(invalid),
+                [nameof(MatchLobbyHub.RollAsync)] = () => hub.RollAsync(invalid),
+                [nameof(MatchLobbyHub.MoveAsync)] = () => hub.MoveAsync(invalid, 0, 1),
+                [nameof(MatchLobbyHub.UndoMoveAsync)] = () => hub.UndoMoveAsync(invalid),
+                [nameof(MatchLobbyHub.EndTurnAsync)] = () => hub.EndTurnAsync(invalid),
+                [nameof(MatchLobbyHub.ResignMatchAsync)] = () => hub.ResignMatchAsync(invalid),
+                [nameof(MatchLobbyHub.ResignGameAsync)] = () => hub.ResignGameAsync(invalid),
+                [nameof(MatchLobbyHub.GameStateAsync)] = () => hub.GameStateAsync(invalid),
+                [nameof(MatchLobbyHub.MatchStateAsync)] = () => hub.MatchStateAsync(invalid),
+                [nameof(MatchLobbyHub.OfferDoubleAsync)] = () => hub.OfferDoubleAsync(invalid),
+                [nameof(MatchLobbyHub.AcceptDoubleAsync)] = () => hub.AcceptDoubleAsync(invalid),
+                [nameof(MatchLobbyHub.DeclineDoubleAsync)] = () => hub.DeclineDoubleAsync(invalid)
+            };
+
+            // Act
+            await commands[command]();
+
+            // Assert
+            // Continuing with an empty match ID would report a second error for the missing match.
+            client.Verify(value => value.SendCoreAsync(ServerEventTypes.ErrorEvent, It.IsAny<object[]>(), It.IsAny<CancellationToken>()), Times.Once);
+        }
+
         [Fact]
         public async Task SecondLobbyPlayerJoiningFirstCancelsOnlyTheirJoinTimer()
         {

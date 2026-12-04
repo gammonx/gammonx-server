@@ -12,7 +12,6 @@ using GammonX.Server.Tests.Utils;
 
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Testing;
-using Microsoft.AspNetCore.Hosting;
 using Microsoft.Extensions.DependencyInjection;
 
 using Moq;
@@ -233,6 +232,34 @@ namespace GammonX.Server.Tests
 		[Theory]
 		[InlineData(MatchModus.Normal)]
 		[InlineData(MatchModus.Ranked)]
+		public async Task RetriedJoinAfterPairingReturnsTheMatch(MatchModus modus)
+		{
+			// Arrange
+			var token = TestContext.Current.CancellationToken;
+			using var client = _factory.CreateClient();
+			var player1 = CreatePlayer(_player1Id, MatchVariant.Backgammon, modus);
+			var player2 = CreatePlayer(_player2Id, MatchVariant.Backgammon, modus);
+			var matchmakingService = _serviceProvider.GetRequiredKeyedService<IMatchmakingService>(modus);
+			using var firstJoin = await client.PostAsJsonAsync("/game/api/matches/join", player1, token);
+			using var secondJoin = await client.PostAsJsonAsync("/game/api/matches/join", player2, token);
+			var queueId = ReadPayload(await firstJoin.Content.ReadAsStringAsync(token)).QueueId!.Value;
+			await matchmakingService.MatchQueuedPlayersAsync(token);
+			var matchId = (await client.PollAsync(player1.PlayerId, queueId, modus)).MatchId;
+
+			// Act
+			using var retry = await client.PostAsJsonAsync("/game/api/matches/join", player1, token);
+			var payload = ReadPayload(await retry.Content.ReadAsStringAsync(token));
+
+			// Assert
+			Assert.Equal(TicketStatus.OpponentFound, payload.Status);
+			Assert.NotNull(matchId);
+			Assert.Equal(matchId, payload.MatchId);
+			Assert.Null(payload.QueueId);
+		}
+
+		[Theory]
+		[InlineData(MatchModus.Normal)]
+		[InlineData(MatchModus.Ranked)]
 		public async Task MatchedPlayerCannotJoinAnotherMode(MatchModus modus)
 		{
 			var player1 = CreatePlayer(_player1Id, MatchVariant.Backgammon, modus);
@@ -281,7 +308,7 @@ namespace GammonX.Server.Tests
 				.AddSingleton<ICancellationTokenService, LocalCancelTokenService>()
 				.AddSingleton(Mock.Of<IMatchEventDelivery>())
 				.AddSingleton<LobbyCleanupService>();
-			using var provider = services.BuildServiceProvider();
+			await using var provider = services.BuildServiceProvider();
 			var controller = new MatchesController(provider);
 			var key = new QueueKey(MatchVariant.Backgammon, MatchModus.Normal, MatchType.CashGame);
 			var first = await mode.JoinQueueAsync(Guid.NewGuid(), key, TestContext.Current.CancellationToken);
@@ -388,6 +415,13 @@ namespace GammonX.Server.Tests
 				MatchQueuedPlayersAsync().GetAwaiter().GetResult();
 				return publishAfterRead ? wasPending : base.TryFindTicket(queueId, out entry);
 			}
+		}
+
+        private static RequestTicketPayload ReadPayload(string json)
+		{
+			var payload = JsonConvert.DeserializeObject<ResponseContract<RequestTicketPayload>>(json)?.Payload;
+			Assert.NotNull(payload);
+			return payload;
 		}
 
         private static JoinRequest CreatePlayer(Guid playerId, MatchVariant variant, MatchModus queueType)
