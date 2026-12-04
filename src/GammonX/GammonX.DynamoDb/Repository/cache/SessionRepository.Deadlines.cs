@@ -135,8 +135,9 @@ public sealed partial class SessionRepository
         }
 
         var paused = players.Values.Any(presence => !presence.Connected);
-        // A disconnect pauses obligations for everyone; otherwise derive each player's current action from the match state.
-        var tiedOpening = state?.StartedAt == null && IsOpeningTie(state);
+        // Both players accepted but have no opening die after the hub discards a tie.
+        var tiedOpening = command.State is { StartedAt: null, First.NextGameAccepted: true, Second.NextGameAccepted: true } &&
+            command.State.Player1!.StartDiceRoll == null && command.State.Player2!.StartDiceRoll == null;
         var mode = state?.Modus ?? lobby?.Mode ?? MatchModus.Unknown;
         var existing = registrations.ToDictionary(item => item.PlayerId);
         foreach (var player in Humans(lobby, state))
@@ -316,9 +317,10 @@ public sealed partial class SessionRepository
 
         if (state!.StartedAt == null)
         {
-            // Before the first start, unaccepted players and an opening-roll tie require another start-match action.
             var bothJoined = state.Player1!.Id != Guid.Empty && state.Player2!.Id != Guid.Empty;
-            return bothJoined && (!seat.NextGameAccepted || IsOpeningTie(state)) ? new(TurnDeadlineAction.StartMatch) : null;
+            var roll = state.Player1.Id == player ? state.Player1.StartDiceRoll : state.Player2!.StartDiceRoll;
+            var owesRoll = roll == null || state.Player1.StartDiceRoll == state.Player2!.StartDiceRoll;
+            return bothJoined && owesRoll ? new(TurnDeadlineAction.StartMatch) : null;
         }
 
         var game = state.Games[^1];
@@ -331,11 +333,5 @@ public sealed partial class SessionRepository
         // During play, the active player must act or answer the current cube offer.
         var action = state.CubeOffer.HasValue ? TurnDeadlineAction.RespondToCube : TurnDeadlineAction.PlayTurn;
         return game.ActiveTurn == player ? new(action, game.Id, game.TurnNumber) : null;
-    }
-
-    private static bool IsOpeningTie(SessionState? state)
-    {
-        return state?.Player1?.StartDiceRoll is int roll && state.Player2?.StartDiceRoll == roll &&
-            state.First.NextGameAccepted && state.Second.NextGameAccepted;
     }
 }

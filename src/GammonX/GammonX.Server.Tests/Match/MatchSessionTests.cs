@@ -18,8 +18,31 @@ namespace GammonX.Server.Tests.Match
 	public class MatchSessionTests
 	{
 		private static readonly IDiceServiceFactory _diceServiceFactory = new DiceServiceFactory();
-		private static readonly IGameSessionFactory _gameSessionFactory = new GameSessionFactory(_diceServiceFactory);
+		private static readonly GameSessionFactory _gameSessionFactory = new(_diceServiceFactory);
 		private static readonly MatchSessionFactory _matchSessionFactory = new(_gameSessionFactory);
+
+		[Fact]
+		public void RestoringAnUnstartedMatchDiscardsPersistedTiedDice()
+		{
+			// Arrange
+			var session = SessionUtils.CreateMatchSessionWithPlayers(MatchVariant.Backgammon, MatchType.CashGame, _matchSessionFactory);
+			session.Player1.AcceptNextGame();
+			session.Player2.AcceptNextGame();
+			session.Player1.SetStartDiceRoll(4);
+			session.Player2.SetStartDiceRoll(4);
+			var snapshot = Assert.IsAssignableFrom<MatchSession>(session).Capture();
+
+			// Act
+			var restored = MatchSessionFactory.Restore(snapshot, _gameSessionFactory);
+
+			// Assert
+			foreach (var player in new[] { restored.Player1, restored.Player2 })
+			{
+				Assert.Null(player.StartDiceRoll);
+				Assert.True(restored.IsAllowedCommand(player.Id, ServerCommands.StartMatchCommand));
+				Assert.Equal(TurnDeadlineAction.StartMatch, restored.PendingObligation(player.Id)?.Action);
+			}
+		}
 
 		[Theory]
 		[InlineData(MatchType.SevenPointGame, false, TurnDeadlineAction.AcceptNextGame)]

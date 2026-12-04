@@ -686,7 +686,7 @@ public sealed partial class SessionTests
         }
     }
 
-    private static ServiceProvider Clients(DistMatchmakingStub fixture, IDeadlineEventDelivery? events = null)
+    private static ServiceProvider Clients(DistMatchmakingStub fixture, IDeadlineEventDelivery? events = null, IDiceServiceFactory? dice = null)
     {
         var services = new ServiceCollection();
         var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
@@ -694,7 +694,7 @@ public sealed partial class SessionTests
             ["GAME_SERVICE:CACHE_TYPE"] = "DISTRIBUTED",
             ["REPOSITORY:BASEURL"] = fixture.Gateway.BaseAddress!.AbsoluteUri
         }).Build();
-        services.AddSingleton<IDiceServiceFactory, DiceServiceFactory>();
+        services.AddSingleton<IDiceServiceFactory>(dice ?? new DiceServiceFactory());
         services.AddSingleton<GameSessionFactory>();
         services.AddSingleton<IPlayerConnectionRepository, LocalPlayerConnectionRepository>();
         services.AddMatchmakingServices(configuration, allowHttp: false, requireSignedRequests: true);

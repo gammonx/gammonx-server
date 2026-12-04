@@ -359,33 +359,17 @@ on load and timing:
 
 ### M6. Simultaneous re-rolls after a tied opening roll fail
 
-- **Older than this branch:** it happens in `LOCAL` and `DISTRIBUTED` mode alike.
-  It was found while testing H2 and is not caused by commit conflicts.
-- **Where:**
-  - [MatchLobbyHub.cs:526](../../src/GammonX/GammonX.Server/MatchLobbyHub.cs#L526)
-    handles the tie: it commits and sends `MatchWaitingForStartEvent` but
-    leaves both opening rolls set.
-  - [ServerCommands.cs:111](../../src/GammonX/GammonX.Server/ServerCommands.cs#L111)
-    and [:134](../../src/GammonX/GammonX.Server/ServerCommands.cs#L134) allow
-    `StartMatch` again for either player while both rolls are equal.
-- **Scenario:**
-  1. Both players roll the same opening value, for example 4 and 4.
-  2. Both players re-roll at the same time.
-  3. The first re-roll (for example 2) is compared with the other player's
-     earlier roll (4), so the match starts at once, without the second
-     player's new roll.
-  4. The second re-roll is rejected with `START_MATCH_ERROR` ("You cannot
-     start the match at this moment"), because the game has already started.
-- **Impact:** about one in six matches has a tied opening roll. Whenever both
-  clients re-roll quickly, one of them gets an error, and the opening is
-  decided by a roll that player made before the tie.
-- **Coverage:** the existing hub flows and the new H2 test re-roll one player
-  at a time after a tie, so no test covers simultaneous re-rolls.
-- [ ] Clear both opening rolls when they tie, so each player must roll again and
-      the match starts only when both new rolls exist.
-- [ ] Add a test in which both players re-roll at the same time after a tie, in
-      `LOCAL` and `DISTRIBUTED` mode. The tie needs a deterministic dice service
-      in the test.
+- Before the fix, the first re-roll after a tie could start the match against
+  the opponent's discarded die. The second player then received
+  `START_MATCH_ERROR` in both `LOCAL` and `DISTRIBUTED` mode.
+- [x] The hub commits both cleared dice before sending
+      `MatchWaitingForStartEvent`. Each player can roll once in the new round.
+      The higher of the two fresh dice determines who starts.
+      [Opening-roll flow](../matchmaking-lobby.md#4-join-the-published-lobby)
+- [x] `ForceRerollOnMatchStart` verifies simultaneous SignalR re-rolls in
+      all three local variants. `ConcurrentRerollsAfterTieUseBothFreshDice`
+      verifies concurrent hub calls against the distributed repository.
+      Both tests force a tie and check the winning dice and player.
 
 ## Low
 
@@ -494,7 +478,7 @@ on load and timing:
 - [x] Concurrent `JoinMatch` and `StartMatch` in DISTRIBUTED mode (H2).
 - [x] A command that loses a commit race, its retry, and the error the client
       receives when the attempts run out (H2).
-- [ ] Both players re-rolling at the same time after a tied opening roll (M6).
+- [x] Both players re-rolling at the same time after a tied opening roll (M6).
 - [x] A server instance stopping during the disconnect grace window, and a
       conflicting disconnect-expiry commit (H3).
 - [x] Request signing and the startup rules that require it (H1). API Gateway

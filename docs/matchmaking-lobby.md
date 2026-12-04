@@ -188,6 +188,12 @@ hub adds the bot as the second session participant. In distributed mode, the
 session commit reconciles the durable deadlines. See the
 [connection guide](disconnect.md#turn-timer-policy) for timing rules.
 
+Each player invokes `StartMatch` to roll one opening die. On a tie, the hub
+clears both dice and sends `MatchWaitingForStartEvent` with both
+`StartDiceRoll` values set to `null`. Both players can re-roll immediately.
+The first re-roll waits for the other player. Once the dice differ, the higher
+roller starts the first game using that pair of dice.
+
 ### 5. Expire an abandoned lobby
 
 A lobby's five-minute deadline starts when it is created and is not extended by

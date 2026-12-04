@@ -934,8 +934,8 @@ namespace GammonX.Server.Tests.Integration
             await hub.StartMatchAsync(fixture.Session.Id.ToString());
 
             // Assert.
-            Assert.Equal(3, tied.Player1.StartDiceRoll);
-            Assert.Equal(3, tied.Player2.StartDiceRoll);
+            Assert.Null(tied.Player1.StartDiceRoll);
+            Assert.Null(tied.Player2.StartDiceRoll);
             Assert.Null(tied.StartedAt);
             Assert.NotNull(_matchRepo.Get(fixture.Session.Id)!.StartedAt);
             await hub.ResignMatchAsync(fixture.Session.Id.ToString());
@@ -1087,7 +1087,7 @@ namespace GammonX.Server.Tests.Integration
         }
 
         [Fact]
-        public async Task MatchHubCommitsTiedStartingRollsBeforeWaitingNotification()
+        public async Task MatchHubClearsTiedStartingRollsBeforeWaitingNotification()
         {
             var fixture = await CreatePersistenceFixture(startMatch: false);
             await using var setupLease = await _matchRepo.AcquireStateAsync(fixture.Session.Id, TestContext.Current.CancellationToken);
@@ -1103,8 +1103,8 @@ namespace GammonX.Server.Tests.Integration
             Assert.NotEmpty(waiting);
             Assert.All(waiting, match =>
             {
-                Assert.Equal(2, match.Player1.StartDiceRoll);
-                Assert.Equal(2, match.Player2.StartDiceRoll);
+                Assert.Null(match.Player1.StartDiceRoll);
+                Assert.Null(match.Player2.StartDiceRoll);
                 Assert.True(match.Player1.NextGameAccepted);
                 Assert.True(match.Player2.NextGameAccepted);
                 Assert.Null(match.GetGameSession(match.GameRound));
@@ -1119,7 +1119,12 @@ namespace GammonX.Server.Tests.Integration
             }
 
             await fixture.Hub.StartMatchAsync(fixture.Session.Id.ToString());
-            Assert.NotNull(_matchRepo.Get(fixture.Session.Id)!.StartedAt);
+            var waitingForOpponent = _matchRepo.Get(fixture.Session.Id)!;
+            Assert.Null(waitingForOpponent.StartedAt);
+            Assert.Equal(1, waitingForOpponent.Player1.StartDiceRoll);
+            Assert.Null(waitingForOpponent.Player2.StartDiceRoll);
+            Assert.False(waitingForOpponent.IsAllowedCommand(waitingForOpponent.Player1.Id, ServerCommands.StartMatchCommand));
+            Assert.True(waitingForOpponent.IsAllowedCommand(waitingForOpponent.Player2.Id, ServerCommands.StartMatchCommand));
             Assert.False(_cancellationTokenService.TryGet(new CancellationTokenKey
             {
                 MatchId = fixture.Session.Id, PlayerId = fixture.Session.Player1.Id, Category = CancellationTokenCategory.Turn
@@ -2819,7 +2824,11 @@ namespace GammonX.Server.Tests.Integration
                     case TurnDeadlineAction.RespondToCube:
                         ((IDoubleCubeMatchSession)current).AcceptDouble(playerId);
                         break;
-                    default:
+                    case TurnDeadlineAction.StartMatch:
+                        current.Player1.SetStartDiceRoll(4);
+                        current.Player1.AcceptNextGame();
+                        break;
+                    case TurnDeadlineAction.AcceptNextGame:
                         current.Player1.AcceptNextGame();
                         break;
                 }

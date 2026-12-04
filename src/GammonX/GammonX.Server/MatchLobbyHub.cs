@@ -464,7 +464,7 @@ namespace GammonX.Server
 
         /// <summary>
         /// Starts the match with the given <paramref name="matchId"/> and implicitly the first game.
-        /// Both players roll their starting dice. If both players roll the same value, the call to start the match has to be repeated.
+        /// Each player rolls one opening die. On a tie, both rolls are cleared and both players roll again.
         /// First player to start the match receives the <see cref="ServerEventTypes.MatchWaitingEvent"/> with the match state.
         /// The game phase advances to <see cref="GamePhase.Rolling"/>.
         /// If both players accepted the match, the <see cref="ServerEventTypes.MatchStartedEvent"/> is sent to both players
@@ -525,7 +525,8 @@ namespace GammonX.Server
                             // we check if both players roll the same starting dice
                             if (player1.StartDiceRoll == player2.StartDiceRoll)
                             {
-                                // re-roll is required in this case
+                                player1.SetStartDiceRoll(null);
+                                player2.SetStartDiceRoll(null);
                                 await matchLock.CommitAsync();
                                 Lifecycle.CancelTimersFor(matchSession.Id, callingPlayerId, CancellationTokenCategory.Turn);
                                 // Both players need a new deadline after their opening timers were canceled.
@@ -549,7 +550,6 @@ namespace GammonX.Server
                                     gameSession.SetDiceRolls([player1.StartDiceRoll.Value, player2.StartDiceRoll.Value], isWhite);
 
                                     await matchLock.CommitAsync();
-                                    // A retry can resolve the starting roll tie while the opponent still has a reroll timer.
                                     Lifecycle.CancelTimersFor(matchSession.Id, CancellationTokenCategory.Turn);
                                     if (matchLock is not IDistributedMatchSessionLease)
                                     {

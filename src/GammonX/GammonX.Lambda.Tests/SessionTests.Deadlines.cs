@@ -59,11 +59,15 @@ public sealed partial class SessionTests
         Assert.Equal(opening.Single(deadline => deadline.PlayerId == opponent.Id), Assert.Single(await ReadDeadlinesAsync(reader, id, token)));
 
         match.Player2.AcceptNextGame();
-        match.Player2.SetStartDiceRoll(4);
+        match.Player1.SetStartDiceRoll(null);
         await lease.CommitAsync();
         var rerolls = await ReadDeadlinesAsync(reader, id, token);
         Assert.Equal(2, rerolls.Length);
         Assert.All(rerolls, deadline => Assert.DoesNotContain(opening, original => original.Generation == deadline.Generation));
+
+        match.Player1.SetStartDiceRoll(6);
+        await lease.CommitAsync();
+        Assert.Equal(rerolls.Single(deadline => deadline.PlayerId == opponent.Id), Assert.Single(await ReadDeadlinesAsync(reader, id, token)));
 
         match.Player2.SetStartDiceRoll(3);
         var game = match.StartMatch(player.Id);

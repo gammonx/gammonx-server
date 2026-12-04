@@ -30,7 +30,7 @@ namespace GammonX.Server.Tests.Stubs
                 _rollCount++;
                 return [5];
             }
-            // we make sure that always the player1 starts in order to be predictable for the unit/integration tests.
+            // The first re-roll wins regardless of which player reaches the hub first.
             else if (_rollCount == 2)
             {
                 _rollCount++;

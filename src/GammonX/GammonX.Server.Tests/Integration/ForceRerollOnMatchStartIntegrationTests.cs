@@ -15,7 +15,9 @@ using Microsoft.Extensions.DependencyInjection;
 
 using Newtonsoft.Json;
 
+using System.Collections.Concurrent;
 using System.Net.Http.Json;
+using System.Threading.Channels;
 
 using MatchType = GammonX.Models.Enums.MatchType;
 
@@ -49,17 +51,21 @@ namespace GammonX.Server.Tests.Integration
         [InlineData(MatchVariant.Tavla)]
         public async Task ForceRerollOnMatchStart(MatchVariant variant)
         {
-            var client = _factory.CreateClient();
+            // Arrange
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+            timeout.CancelAfter(TimeSpan.FromSeconds(30));
+            var token = timeout.Token;
+            using var client = _factory.CreateClient();
             var serverUri = client.BaseAddress!.ToString().TrimEnd('/');
 
             var player1 = new JoinRequest(_player1Id, variant, MatchModus.Normal, MatchType.CashGame);
-            var response1 = await client.PostAsJsonAsync("/game/api/matches/join", player1, TestContext.Current.CancellationToken);
-            var resultJson1 = await response1.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
+            var response1 = await client.PostAsJsonAsync("/game/api/matches/join", player1, token);
+            var resultJson1 = await response1.Content.ReadAsStringAsync(token);
             var joinResponse1 = JsonConvert.DeserializeObject<ResponseContract<RequestTicketPayload>>(resultJson1);
             var joinPayload1 = joinResponse1?.Payload;
             Assert.NotNull(joinPayload1);
             Assert.Equal(TicketStatus.WaitingForOpponent, joinPayload1.Status);
-            var player1Connection = new HubConnectionBuilder()
+            await using var player1Connection = new HubConnectionBuilder()
                 .WithUrl($"{serverUri}/matchhub", options =>
                 {
                     options.HttpMessageHandlerFactory = _ => _factory.Server.CreateHandler();
@@ -67,13 +73,13 @@ namespace GammonX.Server.Tests.Integration
                 .Build();
 
             var player2 = new JoinRequest(_player2Id, variant, MatchModus.Normal, MatchType.CashGame);
-            var response2 = await client.PostAsJsonAsync("/game/api/matches/join", player2, TestContext.Current.CancellationToken);
-            var resultJson2 = await response2.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
+            var response2 = await client.PostAsJsonAsync("/game/api/matches/join", player2, token);
+            var resultJson2 = await response2.Content.ReadAsStringAsync(token);
             var joinResponse2 = JsonConvert.DeserializeObject<ResponseContract<RequestTicketPayload>>(resultJson2);
             var joinPayload2 = joinResponse2?.Payload;
             Assert.NotNull(joinPayload2);
             Assert.Equal(TicketStatus.WaitingForOpponent, joinPayload2.Status);
-            var player2Connection = new HubConnectionBuilder()
+            await using var player2Connection = new HubConnectionBuilder()
                 .WithUrl($"{serverUri}/matchhub", options =>
                 {
                     options.HttpMessageHandlerFactory = _ => _factory.Server.CreateHandler();
@@ -86,12 +92,14 @@ namespace GammonX.Server.Tests.Integration
             RequestTicketPayload? result2 = null;
             do
             {
+                token.ThrowIfCancellationRequested();
                 result1 = await client.PollAsync(player1.PlayerId, joinPayload1.QueueId.Value, MatchModus.Normal);
             }
             while (result1?.Status == TicketStatus.WaitingForOpponent);
 
             do
             {
+                token.ThrowIfCancellationRequested();
                 result2 = await client.PollAsync(player2.PlayerId, joinPayload2.QueueId.Value, MatchModus.Normal);
             }
             while (result2?.Status == TicketStatus.WaitingForOpponent);
@@ -100,260 +108,90 @@ namespace GammonX.Server.Tests.Integration
             Assert.NotNull(result2);
             Assert.Equal(result1.MatchId, result2.MatchId);
             var matchId = result1.MatchId;
-            joinPayload1 = result1;
-            joinPayload2 = result2;
-
-            // ##################################################
-            // ERROR
-            // ##################################################
-
-            player1Connection.On<object>(ServerEventTypes.ErrorEvent, response =>
+            var connections = new[] { player1Connection, player2Connection };
+            var errors = new ConcurrentQueue<string>();
+            var waitingForStart = connections.Select(connection => Subscribe(connection, ServerEventTypes.MatchWaitingForStartEvent)).ToArray();
+            var started = connections.Select(connection => Subscribe(connection, ServerEventTypes.MatchStartedEvent)).ToArray();
+            var firstRoll = Subscribe(player1Connection, ServerEventTypes.MatchWaitingEvent);
+            foreach (var connection in connections)
             {
-                Assert.Fail();
-            });
-
-            player2Connection.On<object>(ServerEventTypes.ErrorEvent, response =>
-            {
-                Assert.Fail();
-            });
-
-            // ##################################################
-            // PLAYERS JOINING THE MATCH
-            // ##################################################
-
-            var player1MatchStarted = false;
-            var player1MatchStartCount = 0;
-            player1Connection.On<object>(ServerEventTypes.MatchWaitingForStartEvent, response =>
-            {
-                Assert.NotNull(response);
-                var contract = JsonConvert.DeserializeObject<EventResponseContract<EventMatchStatePayload>>(response.ToString() ?? "");
-                if (contract?.Payload is EventMatchStatePayload payload)
-                {
-                    Assert.Equal(joinPayload1.MatchId, payload.Id);
-                    Assert.NotNull(payload.Player1);
-                    Assert.NotNull(payload.Player2);
-                    Assert.Null(payload.Player1.UserName);
-                    Assert.Null(payload.Player2.UserName);
-                    Assert.Equal(player1.PlayerId, payload.Player1.Id);
-                    Assert.Equal(player2.PlayerId, payload.Player2.Id);
-                    Assert.Equal(1, payload.GameRound);
-                    Assert.NotNull(payload.Player2);
-                    Assert.NotNull(payload.GameRounds);
-                    Assert.Empty(payload.GameRounds);
-                    Assert.Equal(3, payload.AllowedCommands.Length);
-                    Assert.Contains(ServerCommands.StartMatchCommand, payload.AllowedCommands);
-                    Assert.Contains(ServerCommands.ResignGameCommand, payload.AllowedCommands);
-                    Assert.Contains(ServerCommands.ResignMatchCommand, payload.AllowedCommands);
-                    Assert.Equal($"match_{matchId}", payload.GroupName);
-                    Assert.Null(payload.Winner);
-                    Assert.Null(payload.WinnerPoints);
-                    Assert.Null(payload.Loser);
-                    Assert.Null(payload.LoserPoints);
-                    Assert.Equal(MatchModus.Normal, payload.Modus);
-                    Assert.Equal(variant, payload.Variant);
-                    Assert.Equal(MatchType.CashGame, payload.Type);
-                    // we should not have opening dices before the match is started
-                    if (player1MatchStartCount == 0)
-                    {
-                        Assert.Null(payload.Player1.StartDiceRoll);
-                        Assert.Null(payload.Player2.StartDiceRoll);
-                    }
-                    else
-                    {
-                        Assert.NotNull(payload.Player1.StartDiceRoll);
-                        Assert.NotNull(payload.Player2.StartDiceRoll);
-                        Assert.Equal(5, payload.Player1.StartDiceRoll);
-                        Assert.Equal(5, payload.Player2.StartDiceRoll);
-                    }
-                    player1MatchStarted = true;
-                    player1MatchStartCount++;
-                }
-            });
-
-            var player2MatchStarted = false;
-            var player2MatchStartCount = 0;
-            player2Connection.On<object>(ServerEventTypes.MatchWaitingForStartEvent, response =>
-            {
-                Assert.NotNull(response);
-                var contract = JsonConvert.DeserializeObject<EventResponseContract<EventMatchStatePayload>>(response.ToString() ?? "");
-                if (contract?.Payload is EventMatchStatePayload payload)
-                {
-                    Assert.Equal(joinPayload1.MatchId, payload.Id);
-                    Assert.NotNull(payload.Player1);
-                    Assert.NotNull(payload.Player2);
-                    Assert.Null(payload.Player1.UserName);
-                    Assert.Null(payload.Player2.UserName);
-                    Assert.Equal(player1.PlayerId, payload.Player1.Id);
-                    Assert.Equal(player2.PlayerId, payload.Player2.Id);
-                    Assert.Equal(1, payload.GameRound);
-                    Assert.NotNull(payload.Player2);
-                    Assert.NotNull(payload.GameRounds);
-                    Assert.Empty(payload.GameRounds);
-                    Assert.Equal(3, payload.AllowedCommands.Length);
-                    Assert.Contains(ServerCommands.StartMatchCommand, payload.AllowedCommands);
-                    Assert.Contains(ServerCommands.ResignGameCommand, payload.AllowedCommands);
-                    Assert.Contains(ServerCommands.ResignMatchCommand, payload.AllowedCommands);
-                    Assert.Equal($"match_{matchId}", payload.GroupName);
-                    Assert.Null(payload.Winner);
-                    Assert.Null(payload.WinnerPoints);
-                    Assert.Null(payload.Loser);
-                    Assert.Null(payload.LoserPoints);
-                    Assert.Equal(MatchModus.Normal, payload.Modus);
-                    Assert.Equal(variant, payload.Variant);
-                    Assert.Equal(MatchType.CashGame, payload.Type);
-                    // we should not have opening dices before the match is started
-                    if (player2MatchStartCount == 0)
-                    {
-                        Assert.Null(payload.Player1.StartDiceRoll);
-                        Assert.Null(payload.Player2.StartDiceRoll);
-                    }
-                    else
-                    {
-                        Assert.NotNull(payload.Player1.StartDiceRoll);
-                        Assert.NotNull(payload.Player2.StartDiceRoll);
-                        Assert.Equal(5, payload.Player1.StartDiceRoll);
-                        Assert.Equal(5, payload.Player2.StartDiceRoll);
-                    }
-                    player2MatchStarted = true;
-                    player2MatchStartCount++;
-                }
-            });
-
-            // ##################################################
-            // PLAYERS STARTING THE MATCH
-            // ##################################################
-            var player1MatchWaiting = false;
-            player1Connection.On<object>(ServerEventTypes.MatchWaitingEvent, response =>
-            {
-                Assert.NotNull(response);
-                var contract = JsonConvert.DeserializeObject<EventResponseContract<EventMatchStatePayload>>(response.ToString() ?? "");
-                if (contract?.Payload is EventMatchStatePayload payload)
-                {
-                    Assert.Equal(joinPayload1.MatchId, payload.Id);
-                    Assert.NotNull(payload.Player1);
-                    Assert.NotNull(payload.Player2);
-                    Assert.Equal(player1.PlayerId, payload.Player1.Id);
-                    Assert.Equal(2, payload.AllowedCommands.Length);
-                    Assert.Contains(ServerCommands.ResignGameCommand, payload.AllowedCommands);
-                    Assert.Contains(ServerCommands.ResignMatchCommand, payload.AllowedCommands);
-                    Assert.NotNull(payload.GameRounds);
-                    Assert.Empty(payload.GameRounds);
-                    // player 1 has rolled his opening dice, player 2 not yet
-                    Assert.NotNull(payload.Player1.StartDiceRoll);
-                    Assert.Equal(5, payload.Player1.StartDiceRoll);
-                    Assert.Null(payload.Player2.StartDiceRoll);
-                    player1MatchWaiting = true;
-                }
-                else
-                {
-                    Assert.Fail("Expected EventResponseContract<EventMatchStatePayload> but got: " + response?.GetType().Name);
-                }
-            });
-
-            player2Connection.On<object>(ServerEventTypes.MatchWaitingEvent, response =>
-            {
-                // there is no game waiting event for the first game
-                Assert.Fail();
-            });
-
-
-            player1Connection.On<object>(ServerEventTypes.MatchStartedEvent, response =>
-            {
-                Assert.NotNull(response);
-                var contract = JsonConvert.DeserializeObject<EventResponseContract<EventMatchStatePayload>>(response.ToString() ?? "");
-                if (contract?.Payload is EventMatchStatePayload payload)
-                {
-                    Assert.Equal(joinPayload1.MatchId, payload.Id);
-                    Assert.NotNull(payload.Player1);
-                    Assert.NotNull(payload.Player2);
-                    Assert.Equal(player1.PlayerId, payload.Player1.Id);
-                    Assert.Equal(3, payload.AllowedCommands.Length);
-                    Assert.Contains(ServerCommands.ResignGameCommand, payload.AllowedCommands);
-                    Assert.Contains(ServerCommands.ResignMatchCommand, payload.AllowedCommands);
-                    Assert.Contains(ServerCommands.MoveCommand, payload.AllowedCommands);
-                    Assert.NotNull(payload.GameRounds);
-                    Assert.Single(payload.GameRounds);
-                    // both players have rolled their opening dice
-                    Assert.NotNull(payload.Player1.StartDiceRoll);
-                    Assert.NotNull(payload.Player2.StartDiceRoll);
-                    // player 1 won
-                    Assert.Equal(6, payload.Player1.StartDiceRoll);
-                    Assert.Equal(1, payload.Player2.StartDiceRoll);
-                }
-                else
-                {
-                    Assert.Fail("Expected EventResponseContract<EventMatchStatePayload> but got: " + response?.GetType().Name);
-                }
-            });
-
-            player2Connection.On<object>(ServerEventTypes.MatchStartedEvent, response =>
-            {
-                Assert.NotNull(response);
-                var contract = JsonConvert.DeserializeObject<EventResponseContract<EventMatchStatePayload>>(response.ToString() ?? "");
-                if (contract?.Payload is EventMatchStatePayload payload)
-                {
-                    Assert.Equal(joinPayload1.MatchId, payload.Id);
-                    Assert.NotNull(payload.Player1);
-                    Assert.NotNull(payload.Player2);
-                    Assert.Equal(player2.PlayerId, payload.Player2.Id);
-                    Assert.Equal(2, payload.AllowedCommands.Length);
-                    Assert.Contains(ServerCommands.ResignGameCommand, payload.AllowedCommands);
-                    Assert.Contains(ServerCommands.ResignMatchCommand, payload.AllowedCommands);
-                    Assert.NotNull(payload.GameRounds);
-                    Assert.Single(payload.GameRounds);
-                    // both players have rolled their opening dice
-                    Assert.NotNull(payload.Player1.StartDiceRoll);
-                    Assert.NotNull(payload.Player2.StartDiceRoll);
-                    // player 1 won
-                    Assert.Equal(6, payload.Player1.StartDiceRoll);
-                    Assert.Equal(1, payload.Player2.StartDiceRoll);
-                }
-                else
-                {
-                    Assert.Fail("Expected EventResponseContract<EventMatchStatePayload> but got: " + response?.GetType().Name);
-                }
-            });
-
-            await player1Connection.StartAsync(TestContext.Current.CancellationToken);
-            await player2Connection.StartAsync(TestContext.Current.CancellationToken);
-
-            // join the match
-            await player1Connection.InvokeAsync(ServerCommands.JoinMatchCommand, matchId, player1.PlayerId.ToString(), TestContext.Current.CancellationToken);
-            await player2Connection.InvokeAsync(ServerCommands.JoinMatchCommand, matchId, player2.PlayerId.ToString(), TestContext.Current.CancellationToken);
-
-            while (!player1MatchStarted || !player2MatchStarted)
-            {
-                await Task.Delay(100, TestContext.Current.CancellationToken);
+                connection.On<object>(ServerEventTypes.ErrorEvent, error => errors.Enqueue(error.ToString()!));
+                await connection.StartAsync(token);
             }
 
-            Assert.True(player1MatchStarted);
-            Assert.True(player2MatchStarted);
-            Assert.Equal(1, player1MatchStartCount);
-            Assert.Equal(1, player2MatchStartCount);
-
-            // start the match and roll their opening dice (should be equal)
-            await player1Connection.InvokeAsync(ServerCommands.StartMatchCommand, matchId, cancellationToken: TestContext.Current.CancellationToken);
-            await player2Connection.InvokeAsync(ServerCommands.StartMatchCommand, matchId, cancellationToken: TestContext.Current.CancellationToken);
-
-            while (!player1MatchWaiting)
+            await player1Connection.InvokeAsync(ServerCommands.JoinMatchCommand, matchId, player1.PlayerId.ToString(), token);
+            await player2Connection.InvokeAsync(ServerCommands.JoinMatchCommand, matchId, player2.PlayerId.ToString(), token);
+            foreach (var events in waitingForStart)
             {
-                await Task.Delay(100, TestContext.Current.CancellationToken);
+                AssertWaitingForStart(await events.ReadAsync(token));
             }
 
-            Assert.True(player1MatchWaiting);
-
-            while (player1MatchStartCount == 1 || player2MatchStartCount == 1)
+            await player1Connection.InvokeAsync(ServerCommands.StartMatchCommand, matchId, token);
+            var waiting = await firstRoll.ReadAsync(token);
+            Assert.Equal(5, waiting.Player1!.StartDiceRoll);
+            Assert.Null(waiting.Player2!.StartDiceRoll);
+            Assert.DoesNotContain(ServerCommands.StartMatchCommand, waiting.AllowedCommands);
+            await player2Connection.InvokeAsync(ServerCommands.StartMatchCommand, matchId, token);
+            foreach (var events in waitingForStart)
             {
-                await Task.Delay(100, TestContext.Current.CancellationToken);
+                AssertWaitingForStart(await events.ReadAsync(token));
             }
 
-            // start the match a second time
-            await player1Connection.InvokeAsync(ServerCommands.StartMatchCommand, matchId, cancellationToken: TestContext.Current.CancellationToken);
-            await player2Connection.InvokeAsync(ServerCommands.StartMatchCommand, matchId, cancellationToken: TestContext.Current.CancellationToken);
+            // Act
+            var firstReroll = player1Connection.InvokeAsync(ServerCommands.StartMatchCommand, matchId, token);
+            var secondReroll = player2Connection.InvokeAsync(ServerCommands.StartMatchCommand, matchId, token);
+            await Task.WhenAll(firstReroll, secondReroll);
 
-            // both player had to start the match twice due to forced re-roll
-            Assert.Equal(2, player1MatchStartCount);
-            Assert.Equal(2, player2MatchStartCount);
+            // Assert
+            for (var index = 0; index < connections.Length; index++)
+            {
+                var match = await started[index].ReadAsync(token);
+                Assert.Equal(matchId, match.Id);
+                Assert.NotNull(match.GameRounds);
+                Assert.Single(match.GameRounds);
+                var first = match.Player1!;
+                var second = match.Player2!;
+                Assert.Equal(new int?[] { 1, 6 }, new[] { first.StartDiceRoll, second.StartDiceRoll }.Order());
+                var winner = first.StartDiceRoll == 6 ? first.Id : second.Id;
+                var recipient = index == 0 ? player1.PlayerId : player2.PlayerId;
+                Assert.Equal(winner == recipient, match.AllowedCommands.Contains(ServerCommands.MoveCommand));
+                Assert.Contains(ServerCommands.ResignGameCommand, match.AllowedCommands);
+                Assert.Contains(ServerCommands.ResignMatchCommand, match.AllowedCommands);
+            }
+            Assert.Empty(errors);
+
+            void AssertWaitingForStart(EventMatchStatePayload match)
+            {
+                Assert.Equal(matchId, match.Id);
+                Assert.Equal($"match_{matchId}", match.GroupName);
+                Assert.Equal(player1.PlayerId, match.Player1!.Id);
+                Assert.Equal(player2.PlayerId, match.Player2!.Id);
+                Assert.Null(match.Player1.UserName);
+                Assert.Null(match.Player2.UserName);
+                Assert.Null(match.Player1.StartDiceRoll);
+                Assert.Null(match.Player2.StartDiceRoll);
+                Assert.NotNull(match.GameRounds);
+                Assert.Empty(match.GameRounds);
+                Assert.Equal(1, match.GameRound);
+                Assert.Equal(MatchModus.Normal, match.Modus);
+                Assert.Equal(variant, match.Variant);
+                Assert.Equal(MatchType.CashGame, match.Type);
+                Assert.Null(match.Winner);
+                Assert.Null(match.WinnerPoints);
+                Assert.Null(match.Loser);
+                Assert.Null(match.LoserPoints);
+                Assert.Equal(3, match.AllowedCommands.Length);
+                Assert.Contains(ServerCommands.StartMatchCommand, match.AllowedCommands);
+                Assert.Contains(ServerCommands.ResignGameCommand, match.AllowedCommands);
+                Assert.Contains(ServerCommands.ResignMatchCommand, match.AllowedCommands);
+            }
+        }
+
+        private static ChannelReader<EventMatchStatePayload> Subscribe(HubConnection connection, string eventName)
+        {
+            var events = Channel.CreateUnbounded<EventMatchStatePayload>();
+            connection.On<EventResponseContract<EventMatchStatePayload>>(eventName, response => events.Writer.TryWrite(response.Payload));
+            return events.Reader;
         }
     }
 }
