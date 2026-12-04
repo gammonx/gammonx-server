@@ -44,9 +44,7 @@ public sealed partial class SessionRepository(
         // These operations are keyed by a global counter or publication cursor rather than a match id.
         if (operation == SessionCommands.Count)
         {
-            var getReq = new GetItemRequest { TableName = _table, Key = CacheKeyFactory.SessionCountKey(), ConsistentRead = true };
-            var count = await db.GetItemAsync(getReq, token);
-            var itemCount = int.Parse(count.Item?.GetValueOrDefault("Total")?.N ?? "0", CultureInfo.InvariantCulture);
+            var itemCount = await CountSessionsAsync(token);
             return (TResult)(new DistSessionResult(CacheOperationOutcome.Ok, Count: itemCount) as DistResultBase);
         }
         
@@ -317,10 +315,18 @@ public sealed partial class SessionRepository(
             catch (TransactionCanceledException ex) when (ex.CancellationReasons?.Any(reason =>
                 reason.Code is "ConditionalCheckFailed" or "TransactionConflict") == true)
             {
-                // Retry from fresh reads; once contention is exhausted, return a matching receipt or a conflict.
+                // Retry from fresh reads. Once the budget is used up, a failed condition means the observed state
+                // changed: return a matching receipt or a conflict. Lost write races alone say nothing about the
+                // request, so report a retryable failure instead of a false conflict.
                 if (attempt == 7)
                 {
-                    return await ConflictOrReplayAsync(command, fingerprint, observed, token);
+                    var conditionFailed = ex.CancellationReasons.Any(reason => reason.Code == "ConditionalCheckFailed");
+                    if (conditionFailed)
+                    {
+                        return await ConflictOrReplayAsync(command, fingerprint, observed, token);
+                    }
+
+                    throw new InvalidOperationException("Session transaction contention exceeded its retry budget.", ex);
                 }
             }
             catch (TransactionConflictException) when (attempt < 7)
@@ -330,6 +336,24 @@ public sealed partial class SessionRepository(
 
             await Task.Delay(10 * (attempt + 1), token);
         }
+    }
+
+    private async Task<int> CountSessionsAsync(CancellationToken token)
+    {
+        // The count is spread over a fixed set of shards; one strongly consistent query reads all of them.
+        var query = new QueryRequest
+        {
+            TableName = _table,
+            ConsistentRead = true,
+            KeyConditionExpression = $"{KeyAttributes.PK} = :partition AND begins_with({KeyAttributes.SK}, :prefix)",
+            ExpressionAttributeValues = new()
+            {
+                [":partition"] = new(CacheKeyFactory.SessionCountPartition),
+                [":prefix"] = new(CacheKeyFactory.SessionCountShardPrefix)
+            }
+        };
+        var shards = await db.QueryAsync(query, token);
+        return shards.Items.Sum(shard => int.Parse(shard.GetValueOrDefault("Total")?.N ?? "0", CultureInfo.InvariantCulture));
     }
 
     private static bool ValidGracePeriod(SessionPresenceChange presence)
@@ -581,7 +605,7 @@ public sealed partial class SessionRepository(
         {
             writes.Add(new() { Update = new()
             {
-                TableName = _table, Key = CacheKeyFactory.SessionCountKey(), UpdateExpression = "ADD #total :delta",
+                TableName = _table, Key = CacheKeyFactory.SessionCountKey(id), UpdateExpression = "ADD #total :delta",
                 ExpressionAttributeNames = new() { ["#total"] = "Total" },
                 ExpressionAttributeValues = new() { [":delta"] = Number(state == null ? -1 : 1) }
             } });

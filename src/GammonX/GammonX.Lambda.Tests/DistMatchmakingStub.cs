@@ -16,6 +16,7 @@ using Amazon.Lambda.Core;
 using Amazon.Lambda.SQSEvents;
 using Amazon.Lambda.TestUtilities;
 
+using GammonX.DynamoDb;
 using GammonX.DynamoDb.Extensions;
 using GammonX.DynamoDb.Repository;
 using GammonX.Lambda.Handlers;
@@ -49,6 +50,7 @@ internal sealed class DistMatchmakingStub : IAsyncDisposable
     private readonly ILambdaContext _context;
     private int _cacheRequests;
     private int _historyWrites;
+    private int _countConflicts;
     private int _dropJoin;
     private string? _dropCommit;
 
@@ -57,6 +59,7 @@ internal sealed class DistMatchmakingStub : IAsyncDisposable
     internal bool FailStatusReads { get; set; }
     internal int CacheRequests => Volatile.Read(ref _cacheRequests);
     internal int HistoryWrites => Volatile.Read(ref _historyWrites);
+    internal int PendingCountConflicts => Volatile.Read(ref _countConflicts);
     internal Func<CancellationToken, Task>? BeforeTimeoutCommit { get; set; }
     internal HttpClient Gateway { get; } = new();
     internal Guid? DroppedRequest { get; private set; }
@@ -86,6 +89,9 @@ internal sealed class DistMatchmakingStub : IAsyncDisposable
         }
         builder.Services.AddSingleton<TimeProvider>(Clock);
         builder.Services.AddConditionalDynamoDb(builder.Configuration.GetSection("AWS"));
+        // Wraps the repository so tests can simulate concurrent transactions on the shared session count.
+        builder.Services.AddScoped<IDynamoDbRepository>(provider =>
+            new ContentionInjectingRepository(provider.GetRequiredService<DynamoDbRepository>(), this));
         _context = new TestLambdaContext { Logger = Mock.Of<ILambdaLogger>(), RemainingTime = TimeSpan.FromMinutes(1) };
         _gateway = builder.Build();
         _gateway.MapPost("/lobby/{operation}", DispatchAsync);
@@ -122,6 +128,16 @@ internal sealed class DistMatchmakingStub : IAsyncDisposable
             ExpressionAttributeValues = new() { [":pk"] = new(partitionKey) }
         };
         return (await dynamoDb.QueryAsync(query, token)).Items;
+    }
+
+    /// <summary>
+    /// Makes the next <paramref name="count"/> cache transactions that update the session count fail with
+    /// <c>TransactionConflict</c>, as if another session transaction had touched the same item.
+    /// </summary>
+    /// <param name="count">The number of transactions to fail.</param>
+    internal void FailNextSessionCountTransactions(int count)
+    {
+        Volatile.Write(ref _countConflicts, count);
     }
 
     internal Task<SQSBatchResponse> DispatchResultsAsync(SQSEvent messages)
@@ -333,6 +349,95 @@ internal sealed class DistMatchmakingStub : IAsyncDisposable
         internal void Advance(TimeSpan elapsed)
         {
             Interlocked.Add(ref _offset, elapsed.Ticks);
+        }
+    }
+
+    private sealed class ContentionInjectingRepository(DynamoDbRepository inner, DistMatchmakingStub owner) : IDynamoDbRepository
+    {
+        public Task TransactWriteAsync(DynamoDbTableType tableType, IReadOnlyCollection<TransactWriteItem> operations,
+            CancellationToken cancellationToken = default)
+        {
+            var updatesCount = operations.Any(operation => operation.Update?.Key["PK"].S == "SESSIONS");
+            if (updatesCount && TakeConflict())
+            {
+                var reason = new CancellationReason { Code = "TransactionConflict" };
+                throw new TransactionCanceledException("Simulated session count contention.") { CancellationReasons = [reason] };
+            }
+
+            return inner.TransactWriteAsync(tableType, operations, cancellationToken);
+        }
+
+        public Task<T?> ReadAsync<T>(Guid partitionId, string sortKey, CancellationToken cancellationToken = default) where T : class
+        {
+            return inner.ReadAsync<T>(partitionId, sortKey, cancellationToken);
+        }
+
+        public Task<IEnumerable<T>> GetItemsAsync<T>(Guid pkId)
+        {
+            return inner.GetItemsAsync<T>(pkId);
+        }
+
+        public Task<IEnumerable<T>> GetItemsAsync<T>(Guid pkId, string sk)
+        {
+            return inner.GetItemsAsync<T>(pkId, sk);
+        }
+
+        public Task<IEnumerable<T>> GetItemsByGSIPKAsync<T>(Guid gsi1PkId)
+        {
+            return inner.GetItemsByGSIPKAsync<T>(gsi1PkId);
+        }
+
+        public Task<IEnumerable<T>> GetItemsByGSIPKAsync<T>(Guid gsi1PkId, string gsi1SK)
+        {
+            return inner.GetItemsByGSIPKAsync<T>(gsi1PkId, gsi1SK);
+        }
+
+        public Task SaveAsync<T>(T item)
+        {
+            return inner.SaveAsync(item);
+        }
+
+        public Task<bool> DeleteAsync<T>(Guid pkId, string sk)
+        {
+            return inner.DeleteAsync<T>(pkId, sk);
+        }
+
+        public Task BatchDeleteAsync<T>(IEnumerable<(Guid PkId, string Sk)> keys)
+        {
+            return inner.BatchDeleteAsync<T>(keys);
+        }
+
+        public Task<IEnumerable<T>> GetItemsConsistentlyAsync<T>(Guid pkId, string sk)
+        {
+            return inner.GetItemsConsistentlyAsync<T>(pkId, sk);
+        }
+
+        public Task TransactPutAsync(IEnumerable<DynamoDbPutOperation> operations)
+        {
+            return inner.TransactPutAsync(operations);
+        }
+
+        public Task<QueryResponse> QueryIndexPageAsync<T>(string partition, int limit, string? upperBound = null,
+            Dictionary<string, AttributeValue>? cursor = null, CancellationToken cancellationToken = default)
+        {
+            return inner.QueryIndexPageAsync<T>(partition, limit, upperBound, cursor, cancellationToken);
+        }
+
+        private bool TakeConflict()
+        {
+            var remaining = Volatile.Read(ref owner._countConflicts);
+            while (remaining > 0)
+            {
+                var observed = Interlocked.CompareExchange(ref owner._countConflicts, remaining - 1, remaining);
+                if (observed == remaining)
+                {
+                    return true;
+                }
+
+                remaining = observed;
+            }
+
+            return false;
         }
     }
 }

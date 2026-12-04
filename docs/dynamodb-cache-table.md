@@ -26,7 +26,7 @@ The index projects all attributes and the table uses on-demand billing.
 | `TICKET#<TicketId:N>` | `TICKET` | `QueueTicket` | Matchmaking ticket |
 | `PLAYER#<PlayerId:N>` | `PARTICIPATION` | `PlayerParticipation` | Player's current ticket or match reservation |
 | `SESSIONPLAYER#<PlayerId:N>` | `<MatchId:N>` | — | Reverse index from player to session |
-| `SESSIONS` | `COUNT` | — | Aggregate session count |
+| `SESSIONS` | `COUNT#<Shard:D2>` | — | Session count shard (16 shards) |
 | `REQUEST#<RequestId:N>` | `RECEIPT` | `LobbyReceipt` | Matchmaking command idempotency receipt |
 | `SESSION_RESULTS` | `<RequestId:N>` | — | Pending completed-game or match publication |
 
@@ -273,15 +273,24 @@ for timer policy and reconnect behavior.
 
 ## Counters and Publications
 
-The aggregate session count is a key-only item whose `Total` attribute is
-updated atomically as sessions enter or leave the active set.
+The active session count is spread over 16 shard items. A session's creating
+and retiring transactions update its shard's `Total` atomically, and the shard
+is derived from the match ID, so both land on the same item. Concurrent session
+transactions therefore only contend when they hit the same shard. The `count`
+operation sums all shards with one strongly consistent query.
 
 ```text
 PK=SESSIONS
-SK=COUNT
+SK=COUNT#{Shard:D2}   (00 to 15; first 4 bytes of the match ID, modulo 16)
 ItemType is not stored
 Attributes: Total (number)
 ```
+
+A session mutation retries a cancelled transaction from fresh reads up to eight
+times. If it still fails only because of `TransactionConflict` (lost write
+races, no failed condition), the request is answered with HTTP 503 instead of
+a conflict, and the game server retries it with the same request ID. A failed
+condition still returns a conflict or replays the earlier result.
 
 Completed game rounds and terminal matches create publication records in the
 same transaction as the session revision. A worker queries the

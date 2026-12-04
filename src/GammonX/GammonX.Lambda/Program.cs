@@ -183,6 +183,13 @@ namespace GammonX.Lambda
                     context.Logger.LogError(ex, "lobby storage request failed.");
                     return CreateGatewayResponse(503, ContractExtensions.ToResponse("Lobby storage is unavailable."));
                 }
+
+                // Session failures, such as exhausted transaction contention, are retryable; never expose their details.
+                if (apiRequest.Path?.StartsWith("/session/", StringComparison.Ordinal) == true)
+                {
+                    context.Logger.LogError(ex, "session storage request failed.");
+                    return CreateGatewayResponse(503, ContractExtensions.ToResponse("Session storage is unavailable."));
+                }
                 return CreateGatewayResponse(500, ContractExtensions.ToResponse(ex.Message));
             }
         }

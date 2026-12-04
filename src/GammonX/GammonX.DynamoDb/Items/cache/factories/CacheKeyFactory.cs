@@ -38,11 +38,16 @@ internal static class CacheKeyFactory
     /// <summary>Format for the match identifier in a player's session sort key, using the compact Guid format.</summary>
     private const string SessionPlayerSortFormat = "{0:N}";
 
-    /// <summary>Partition key containing the aggregate session count.</summary>
-    private const string SessionCountPartition = "SESSIONS";
+    /// <summary>Partition key containing the session count shards.</summary>
+    internal const string SessionCountPartition = "SESSIONS";
 
-    /// <summary>Sort key identifying the aggregate session count item.</summary>
-    private const string SessionCountSortKey = "COUNT";
+    /// <summary>Prefix of the session count shard sort keys, such as <c>COUNT#07</c>.</summary>
+    internal const string SessionCountShardPrefix = "COUNT#";
+
+    /// <summary>
+    /// Number of session count shards. Concurrent session transactions only contend when they update the same shard.
+    /// </summary>
+    internal const int SessionCountShards = 16;
 
     /// <summary>Format for a match partition key, such as <c>MATCH#{matchId:N}</c>.</summary>
     internal const string MatchPartitionFormat = "MATCH#{0:N}";
@@ -172,11 +177,15 @@ internal static class CacheKeyFactory
     }
 
     /// <summary>
-    /// Creates the key for the aggregate session count.
+    /// Creates the key of the session count shard that tracks the specified match.
     /// </summary>
-    /// <returns>A DynamoDB key with <c>PK=SESSIONS</c> and <c>SK=COUNT</c>.</returns>
-    internal static Dictionary<string, AttributeValue> SessionCountKey()
+    /// <param name="matchId">The match whose creation or removal is counted.</param>
+    /// <returns>A DynamoDB key with <c>PK=SESSIONS</c> and <c>SK=COUNT#{shard:D2}</c>.</returns>
+    internal static Dictionary<string, AttributeValue> SessionCountKey(Guid matchId)
     {
-        return new() { [KeyAttributes.PK] = new(SessionCountPartition), [KeyAttributes.SK] = new(SessionCountSortKey) };
+        // A stable shard per match keeps its increment and decrement on the same item.
+        var shard = BitConverter.ToUInt32(matchId.ToByteArray(), 0) % SessionCountShards;
+        var sortKey = string.Format(CultureInfo.InvariantCulture, "{0}{1:D2}", SessionCountShardPrefix, shard);
+        return new() { [KeyAttributes.PK] = new(SessionCountPartition), [KeyAttributes.SK] = new(sortKey) };
     }
 }

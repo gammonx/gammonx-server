@@ -291,10 +291,20 @@ on load and timing:
   single `SESSIONS/COUNT` item. Concurrent transactions conflict on it.
 - **Result:** after 8 attempts the request returns `Conflict`, so a legitimate
   match start or end looks like it lost a revision race.
-- [ ] Move the counter out of the transaction, for example a sharded counter or
-      a count derived by a worker.
-- [ ] When the only cancellation reason is `TransactionConflict`, return a
-      retryable 503 instead of `Conflict`.
+- **Resolution:**
+  - [x] The counter is sharded over 16 items (`SESSIONS` / `COUNT#00` to
+        `COUNT#15`), with the shard derived from the match ID. It stays inside
+        the transaction, so the count stays exact, but two session
+        transactions only contend when they hit the same shard. `count` sums
+        the shards with one query.
+  - [x] When the retry budget is used up and no condition failed (only
+        `TransactionConflict`), `SessionRepository` raises a retryable error;
+        a failed condition still returns `Conflict` or replays the receipt.
+  - [x] `/session/` failures now return 503 with a generic message, like
+        `/lobby/`, so the cache client retries them with the same request ID.
+  - [x] Tests: `ExhaustedSessionCountContentionIsRetriedInsteadOfReportedAsAConflict`
+        (eight injected `TransactionConflict` cancellations, then a successful
+        commit) and `SessionCountSumsItsShardsAcrossCreatedAndRemovedSessions`.
 
 ### M4. Due-work index keys sit in one partition each
 
@@ -405,6 +415,7 @@ on load and timing:
   - `/session/` exceptions return 500 with `ex.Message`, which exposes internal
     and AWS error text. `/lobby/` returns 503
     ([Program.cs](../../src/GammonX/GammonX.Lambda/Program.cs)).
+    - [x] Fixed with M3: `/session/` failures return 503 with a generic message.
   - `SessionHandler` treats only some deserialization exceptions as 400. Others
     become 500, which `CacheHttpClient` then retries as ambiguous.
 - **No timeout margin in the handlers:** they cancel at exactly
@@ -469,8 +480,9 @@ on load and timing:
       this repository.
 - [x] Session client timeouts, and `MutateAsync`'s 5xx retry followed by the
       receipt check (M1).
-- [ ] Running out of transaction retries in `LobbyRepository` and
-      `SessionRepository`, including counter contention (M3).
+- [x] Running out of transaction retries in `SessionRepository`, including
+      counter contention (M3). `LobbyRepository` already raised a retryable
+      error and is not covered by a dedicated test.
 - [ ] Unit tests for `LobbyRepository` and `SessionRepository`. Today they are
       only covered end-to-end through the Lambda tests.
 - [ ] Tampered or mismatched cursors for `candidates`, `lobbies` and
