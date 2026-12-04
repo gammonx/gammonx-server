@@ -23,11 +23,13 @@ public sealed partial class LobbyRepository
         {
             return new(CacheOperationOutcome.Invalid);
         }
+        // Queue partitions keep one FIFO order per queue; the lobby expiry index is sharded by match.
         var partition = candidates
             ? QueueTicketItem.QueuePartition(command.Queue!.Variant, command.Queue.Mode, command.Queue.Type)
-            : CacheKeyFactory.LobbyExpiryPartition;
+            : CacheKeyFactory.LobbyExpiryPartitionFormat;
         // An upper-bound sort key includes every id at the requested UTC tick.
         var upper = command.Until.HasValue ? DistCacheItem.IndexUpperBound(command.Until.Value) : null;
+        var firstShard = 0;
         Dictionary<string, AttributeValue>? start = null;
         if (command.Cursor != null)
         {
@@ -41,12 +43,14 @@ public sealed partial class LobbyRepository
                 }
 
                 // Rebuild the exclusive start key from the last evaluated index position and the item key.
+                // A lobby cursor's match selects its expiry shard.
                 var partitionFormat = candidates ? CacheKeyFactory.TicketPartitionFormat : CacheKeyFactory.MatchPartitionFormat;
+                firstShard = candidates ? 0 : CacheKeyFactory.Shard(cursor.Id, CacheKeyFactory.WorkShards);
                 start = new()
                 {
                     [KeyAttributes.PK] = new(string.Format(CultureInfo.InvariantCulture, partitionFormat, cursor.Id)),
                     [KeyAttributes.SK] = new(candidates ? CacheKeyFactory.TicketSortKey : CacheKeyFactory.LobbySortKey),
-                    [KeyAttributes.GSI1PK] = new(partition),
+                    [KeyAttributes.GSI1PK] = new(candidates ? partition : CacheKeyFactory.WorkPartition(partition, firstShard)),
                     [KeyAttributes.GSI1SK] = new(string.Format(CultureInfo.InvariantCulture, CacheKeyFactory.TimeIndexSortFormat, cursor.Ticks, cursor.Id))
                 };
             }
@@ -56,20 +60,33 @@ public sealed partial class LobbyRepository
             }
         }
         const int pageSize = 32;
-        var page = candidates
-            ? await repository.QueryIndexPageAsync<QueueTicketItem>(partition, pageSize, upper, start, token)
-            : await repository.QueryIndexPageAsync<LobbyItem>(partition, pageSize, upper, start, token);
-        string? next = null;
-        // DynamoDB returns the last evaluated key when another page may exist; encode its time/id for the next request.
-        if (page.LastEvaluatedKey?.Count > 0)
+        List<Dictionary<string, AttributeValue>> items;
+        Dictionary<string, AttributeValue>? last;
+        if (candidates)
         {
-            var parts = page.LastEvaluatedKey[KeyAttributes.GSI1SK].S.Split('#');
+            var page = await repository.QueryIndexPageAsync<QueueTicketItem>(partition, pageSize, upper, start, token);
+            items = page.Items ?? [];
+            last = page.LastEvaluatedKey is { Count: > 0 } key ? key : null;
+        }
+        else
+        {
+            var (lobbies, more) = await ShardedQuery.ReadAsync(firstShard, start, pageSize, (shard, from, limit) =>
+                repository.QueryIndexPageAsync<LobbyItem>(CacheKeyFactory.WorkPartition(partition, shard), limit, upper, from, token));
+            items = lobbies;
+            last = more ? lobbies[^1] : null;
+        }
+
+        string? next = null;
+        // Another page may exist after the last evaluated position; encode its time/id for the next request.
+        if (last != null)
+        {
+            var parts = last[KeyAttributes.GSI1SK].S.Split('#');
             var cursor = new PageCursor(partition, upper, Guid.ParseExact(parts[1], "N"),
                 long.Parse(parts[0], System.Globalization.CultureInfo.InvariantCulture));
             next = Convert.ToBase64String(JsonSerializer.SerializeToUtf8Bytes(cursor));
         }
         return candidates
-            ? new(CacheOperationOutcome.Ok, Tickets: page.Items.Select(new QueueTicketItemFactory().CreateItem).Select(Ticket).ToArray(), Cursor: next)
-            : new(CacheOperationOutcome.Ok, Lobbies: page.Items.Select(new LobbyItemFactory().CreateItem).Select(Lobby).ToArray(), Cursor: next);
+            ? new(CacheOperationOutcome.Ok, Tickets: items.Select(new QueueTicketItemFactory().CreateItem).Select(Ticket).ToArray(), Cursor: next)
+            : new(CacheOperationOutcome.Ok, Lobbies: items.Select(new LobbyItemFactory().CreateItem).Select(Lobby).ToArray(), Cursor: next);
     }
 }

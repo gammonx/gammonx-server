@@ -313,7 +313,18 @@ on load and timing:
   index keys. Every move rewrites the `TURN#` row with a new `GSI1SK`.
 - **Result:** once that single index partition is throttled, DynamoDB slows
   writes to the base table, so every session commit slows down.
-- [ ] Shard the partition key (for example `TURN_DUE#{n}`) and query all shards.
+- [x] `TURN_DUE`, `LOBBY_EXPIRY` and `SESSION_RESULTS` are spread over 16
+      shards each (`TURN_DUE#07`). The shard comes from the match ID, or the
+      request ID for results, so a rewritten item stays in its shard.
+- [x] Readers page through the shards in order through one helper
+      (`ShardedQuery`). A cursor names the last returned item, whose ID selects
+      the shard to resume in, so the cursor contracts are unchanged.
+- [x] Queue candidate partitions stay unsharded because matchmaking needs FIFO
+      order per queue; they are already split by variant, mode and type.
+- [x] Tests: `LobbyExpiryDiscoveryPagesAcrossAllShards`,
+      `PendingResultDiscoveryPagesAcrossAllShards`, the existing
+      `DueDiscoveryPagesAcrossRegistrationsWithTheSameCutoff` (34 registrations
+      over several shards), and pinned shard keys in `DistCacheItemTests`.
 
 ### M5. LOCAL: a matched player who never connects is locked out for up to 5 minutes
 

@@ -79,7 +79,7 @@ public sealed record LobbyItem(
     public override string SK => Factory.SKFormat;
 
     /// <inheritdoc />
-    public override string GSI1PK => Factory.GSI1PKFormat;
+    public override string GSI1PK => CacheKeyFactory.WorkPartition(Factory.GSI1PKFormat, MatchId);
 
     /// <inheritdoc />
     public override string GSI1SK => string.Format(CultureInfo.InvariantCulture, Factory.GSI1SKFormat, ExpiresAt.UtcTicks, MatchId);

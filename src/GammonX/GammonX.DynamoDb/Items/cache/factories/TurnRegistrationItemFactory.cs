@@ -15,7 +15,7 @@ public sealed class TurnRegistrationItemFactory() : DistCacheItemFactory<TurnReg
     CacheKeyFactory.TurnPrefix)
 {
     /// <inheritdoc />
-    public override string GSI1PKFormat => CacheKeyFactory.TurnDuePartition;
+    public override string GSI1PKFormat => CacheKeyFactory.TurnDuePartitionFormat;
 
     /// <inheritdoc />
     public override string GSI1SKFormat => CacheKeyFactory.TurnIndexSortFormat;

@@ -23,7 +23,7 @@ public sealed partial class SessionRepository
             return new(CacheOperationOutcome.Invalid);
         }
 
-        const string partition = CacheKeyFactory.TurnDuePartition;
+        var firstShard = 0;
         Dictionary<string, AttributeValue>? start = null;
         if (command.Cursor != null)
         {
@@ -36,8 +36,10 @@ public sealed partial class SessionRepository
                     return new(CacheOperationOutcome.Invalid);
                 }
 
+                // The cursor's match selects its shard; the page resumes after that registration.
+                firstShard = CacheKeyFactory.Shard(cursor.MatchId, CacheKeyFactory.WorkShards);
                 start = CacheKeyFactory.TurnKey(cursor.MatchId, cursor.PlayerId);
-                start[KeyAttributes.GSI1PK] = new(partition);
+                start[KeyAttributes.GSI1PK] = new(CacheKeyFactory.WorkPartition(CacheKeyFactory.TurnDuePartitionFormat, firstShard));
                 start[KeyAttributes.GSI1SK] = new(string.Format(CultureInfo.InvariantCulture, CacheKeyFactory.TurnIndexSortFormat,
                     cursor.Due, cursor.MatchId, cursor.PlayerId));
             }
@@ -49,18 +51,22 @@ public sealed partial class SessionRepository
 
         const int pageSize = 32;
         var upperBound = DistCacheItem.IndexUpperBound(cutoff);
-        var page = await repository.QueryIndexPageAsync<TurnRegistrationItem>(partition, pageSize, upperBound, start, token);
-        string? next = null;
-        if (page.LastEvaluatedKey?.Count > 0)
+        var (items, more) = await ShardedQuery.ReadAsync(firstShard, start, pageSize, (shard, from, limit) =>
         {
-            var parts = page.LastEvaluatedKey[KeyAttributes.GSI1SK].S.Split('#');
+            var partition = CacheKeyFactory.WorkPartition(CacheKeyFactory.TurnDuePartitionFormat, shard);
+            return repository.QueryIndexPageAsync<TurnRegistrationItem>(partition, limit, upperBound, from, token);
+        });
+        string? next = null;
+        if (more)
+        {
+            var parts = items[^1][KeyAttributes.GSI1SK].S.Split('#');
             var cursor = new DueCursor(cutoff.UtcTicks, long.Parse(parts[0], CultureInfo.InvariantCulture),
                 Guid.ParseExact(parts[1], "N"), Guid.ParseExact(parts[2], "N"));
             next = Convert.ToBase64String(JsonSerializer.SerializeToUtf8Bytes(cursor));
         }
 
         var factory = ItemFactoryCreator.Create<TurnRegistrationItem>();
-        var deadlines = page.Items?.Select(factory.CreateItem).Select(ToDeadline).ToArray() ?? [];
+        var deadlines = items.Select(factory.CreateItem).Select(ToDeadline).ToArray();
         return new(CacheOperationOutcome.Ok, Deadlines: deadlines, Cursor: next);
     }
 

@@ -28,7 +28,7 @@ The index projects all attributes and the table uses on-demand billing.
 | `SESSIONPLAYER#<PlayerId:N>` | `<MatchId:N>` | — | Reverse index from player to session |
 | `SESSIONS` | `COUNT#<Shard:D2>` | — | Session count shard (16 shards) |
 | `REQUEST#<RequestId:N>` | `RECEIPT` | `LobbyReceipt` | Matchmaking command idempotency receipt |
-| `SESSION_RESULTS` | `<RequestId:N>` | — | Pending completed-game or match publication |
+| `SESSION_RESULTS#<Shard:D2>` | `<RequestId:N>` | — | Pending completed-game or match publication (16 shards) |
 
 `<MatchId:N>`, `<TicketId:N>`, `<PlayerId:N>`, and `<RequestId:N>` are compact
 32-character GUIDs without hyphens. GUID attributes stored on the items use
@@ -101,7 +101,7 @@ and its stable bot player ID as `SecondPlayerId`.
 {
   "PK": "MATCH#{MatchId:N}",
   "SK": "LOBBY",
-  "GSI1PK": "LOBBY_EXPIRY",
+  "GSI1PK": "LOBBY_EXPIRY#{Shard:D2}",
   "GSI1SK": "{ExpiresAtUtcTicks:D19}#{MatchId:N}",
   "ItemType": "MatchLobby",
   "MatchId": "{guid}",
@@ -219,7 +219,7 @@ a worker holds the warning, and moves to `ExpiresAt` after acknowledgment.
 {
   "PK": "MATCH#{MatchId:N}",
   "SK": "TURN#{PlayerId:N}",
-  "GSI1PK": "TURN_DUE",
+  "GSI1PK": "TURN_DUE#{Shard:D2}",
   "GSI1SK": "{WarnAtUtcTicks:D19}#{MatchId:N}#{PlayerId:N}",
   "ItemType": "TurnRegistration",
   "MatchId": "{guid}",
@@ -293,11 +293,13 @@ a conflict, and the game server retries it with the same request ID. A failed
 condition still returns a conflict or replays the earlier result.
 
 Completed game rounds and terminal matches create publication records in the
-same transaction as the session revision. A worker queries the
-`SESSION_RESULTS` partition and acknowledges each result by deleting its item.
+same transaction as the session revision. They are spread over 16 shards by
+request ID (see [Sharded due-work partitions](#sharded-due-work-partitions)). A
+worker pages through all shards and acknowledges each result by deleting its
+item.
 
 ```text
-PK=SESSION_RESULTS
+PK=SESSION_RESULTS#{Shard:D2}   (shard of the request ID)
 SK={RequestId:N}
 ItemType is not stored
 Publication={serialized TerminalSessionResult JSON}
@@ -316,14 +318,36 @@ The index supports three access patterns:
 - **Queue candidates:** `GSI1PK = QUEUE#<VariantInt>#<ModeInt>#<TypeInt>`.
   `GSI1SK` is `{EnqueuedAtUtcTicks:D19}#{TicketId:N}`. Only pending human
   tickets have these attributes.
-- **Expiring lobbies:** `GSI1PK = LOBBY_EXPIRY`.
+- **Expiring lobbies:** `GSI1PK = LOBBY_EXPIRY#<Shard:D2>`.
   `GSI1SK` is `{ExpiresAtUtcTicks:D19}#{MatchId:N}`.
-- **Due turn deadlines:** `GSI1PK = TURN_DUE`.
+- **Due turn deadlines:** `GSI1PK = TURN_DUE#<Shard:D2>`.
   `GSI1SK` is `{NextDueUtcTicks:D19}#{MatchId:N}#{PlayerId:N}`.
 
 All time-index values use fixed-width decimal ticks so DynamoDB string ordering
 matches chronological ordering. To include every item at a cutoff tick, queries
 use the inclusive upper bound `{CutoffUtcTicks:D19}#~`.
+
+### Sharded Due-Work Partitions
+
+Every turn commit rewrites a `TURN#` row's index key, and every lobby and
+pending result is written by matchmaking or session transactions. A single
+index or base-table partition for this work would cap its write rate, and a
+throttled index partition also slows writes to the base table. The
+`LOBBY_EXPIRY`, `TURN_DUE`, and `SESSION_RESULTS` partitions are therefore
+spread over 16 shards each:
+
+- The shard is the first 4 bytes of the match ID (lobbies, turn registrations)
+  or request ID (pending results), read little-endian, modulo 16, written as
+  two digits (`00` to `15`). An item keeps its shard when it is rewritten.
+- A page reads the shards in ascending order and continues in the next shard
+  until it holds 32 items, so a page is ordered within each shard but not
+  across shards. The workers process every due item up to the cutoff and do
+  not depend on a global order.
+- A page cursor identifies the last returned item. Its match or request ID
+  selects the shard to resume in, so the cursor formats are unchanged.
+
+Queue candidate partitions are not sharded, because matchmaking reads each
+queue in FIFO order.
 
 ## Example Requests
 
@@ -338,8 +362,8 @@ use the inclusive upper bound `{CutoffUtcTicks:D19}#~`.
 
 ### Find Lobbies Expiring by a Cutoff
 
-- Query `GSI1` with `GSI1PK = LOBBY_EXPIRY` and
-  `GSI1SK <= <CutoffUtcTicks:D19>#~`.
+- Query `GSI1` with `GSI1PK = LOBBY_EXPIRY#<Shard:D2>` and
+  `GSI1SK <= <CutoffUtcTicks:D19>#~` for each of the 16 shards.
 
 ### Read Registrations for a Match
 
@@ -348,9 +372,9 @@ use the inclusive upper bound `{CutoffUtcTicks:D19}#~`.
 
 ### Find Due Warnings or Expirations
 
-- Query `GSI1` with `GSI1PK = TURN_DUE` and
-  `GSI1SK <= <NowUtcTicks:D19>#~`.
-- Continue from `LastEvaluatedKey` for subsequent pages. An abandoned warning
+- Query `GSI1` with `GSI1PK = TURN_DUE#<Shard:D2>` and
+  `GSI1SK <= <NowUtcTicks:D19>#~` for each of the 16 shards.
+- Continue from `LastEvaluatedKey` within a shard, then with the next shard. An abandoned warning
   claim becomes due again at the claim end, or becomes eligible for timeout
   processing if the turn has expired.
 
@@ -367,8 +391,9 @@ use the inclusive upper bound `{CutoffUtcTicks:D19}#~`.
 
 ### Read Pending Result Publications
 
-- Query `PK = SESSION_RESULTS`, using the result cursor as the exclusive start
-  key for subsequent pages.
+- Query `PK = SESSION_RESULTS#<Shard:D2>` for each of the 16 shards. The
+  result cursor is the last returned request ID; its shard and key are the
+  exclusive start for the next page.
 - Delete the publication key to acknowledge completed processing.
 
 ## Expiration

@@ -1,3 +1,9 @@
+using System.Text.Json;
+
+using Amazon.DynamoDBv2.Model;
+
+using GammonX.DynamoDb.Items;
+
 using GammonX.Models.Contracts;
 using GammonX.Models.Enums;
 
@@ -293,9 +299,93 @@ public sealed partial class SessionTests
         await Assert.ThrowsAsync<ArgumentException>(() => SendSessionAsync(services, SessionCommands.DueDeadlines, mismatched, token));
     }
 
+    [Fact]
+    public async Task LobbyExpiryDiscoveryPagesAcrossAllShards()
+    {
+        // Arrange
+        var token = TestContext.Current.CancellationToken;
+        await using var fixture = new DistMatchmakingStub();
+        await fixture.StartAsync(token);
+        var expiresAt = fixture.Clock.GetUtcNow();
+        var factory = new LobbyItemFactory();
+        var expected = Enumerable.Range(0, 40).Select(ShardedId).ToArray();
+        var items = new List<Dictionary<string, AttributeValue>>();
+        foreach (var id in expected)
+        {
+            var lobby = new LobbyItem(id, Guid.NewGuid(), Guid.NewGuid(), Normal.Variant, Normal.Mode, Normal.Type, Normal.BotLevel, expiresAt);
+            items.Add(factory.CreateItem(lobby));
+        }
+
+        await fixture.PutCacheItemsAsync(items, token);
+
+        // Act
+        var query = new DistLobbyCommand(Until: expiresAt);
+        var firstPage = await fixture.CommandAsync(LobbyCommands.Lobbies, query, null, token);
+        var found = firstPage.Lobbies!.Select(lobby => lobby.Id).ToList();
+        var cursor = firstPage.Cursor;
+        while (cursor != null)
+        {
+            var next = query with { Cursor = cursor };
+            var page = await fixture.CommandAsync(LobbyCommands.Lobbies, next, null, token);
+            found.AddRange(page.Lobbies!.Select(lobby => lobby.Id));
+            cursor = page.Cursor;
+        }
+
+        // Assert
+        Assert.Equal(32, firstPage.Lobbies!.Length);
+        Assert.Equal(expected.Order(), found.Order());
+    }
+
+    [Fact]
+    public async Task PendingResultDiscoveryPagesAcrossAllShards()
+    {
+        // Arrange
+        var token = TestContext.Current.CancellationToken;
+        await using var fixture = new DistMatchmakingStub();
+        await fixture.StartAsync(token);
+        using var services = Clients(fixture);
+        var repository = Repository(services);
+        var expected = Enumerable.Range(0, 40).Select(ShardedId).ToArray();
+        var items = new List<Dictionary<string, AttributeValue>>();
+        for (var index = 0; index < expected.Length; index++)
+        {
+            var result = new TerminalSessionResult(expected[index], Guid.NewGuid(), 1, 1, false);
+            items.Add(new()
+            {
+                ["PK"] = new($"SESSION_RESULTS#{index % 16:D2}"),
+                ["SK"] = new(expected[index].ToString("N")),
+                ["Publication"] = new(JsonSerializer.Serialize(result, JsonSerializerOptions.Web))
+            });
+        }
+
+        await fixture.PutCacheItemsAsync(items, token);
+
+        // Act
+        var firstPage = await repository.ListPublicationsAsync(Guid.Empty, token);
+        var found = firstPage.Publications!.Select(publication => publication.Id).ToList();
+        var next = firstPage.Next;
+        while (next is { } cursor)
+        {
+            var page = await repository.ListPublicationsAsync(cursor, token);
+            found.AddRange(page.Publications!.Select(publication => publication.Id));
+            next = page.Next;
+        }
+
+        // Assert
+        Assert.Equal(32, firstPage.Publications!.Length);
+        Assert.Equal(expected.Order(), found.Order());
+    }
+
     private static DistTurnDeadlineWorker DeadlineWorker(ServiceProvider services)
     {
         return services.GetServices<IHostedService>().OfType<DistTurnDeadlineWorker>().Single();
+    }
+
+    private static Guid ShardedId(int index)
+    {
+        // The first four bytes (little-endian) of a Guid select its shard, so index n lands in shard n % 16.
+        var random = Guid.NewGuid().ToByteArray();
+        return new Guid(index, 0, 0, random[8..]);
     }
 
     private static async Task<(Guid MatchId, Guid Player, Guid Opponent)> StartTimedGameAsync(

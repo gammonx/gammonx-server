@@ -20,7 +20,7 @@ public sealed class LobbyItemFactory() : DistCacheItemFactory<LobbyItem>(
 {
     /// <inheritdoc />
 
-    public override string GSI1PKFormat => CacheKeyFactory.LobbyExpiryPartition;
+    public override string GSI1PKFormat => CacheKeyFactory.LobbyExpiryPartitionFormat;
 
     /// <inheritdoc />
     public override string GSI1SKFormat => CacheKeyFactory.TimeIndexSortFormat;

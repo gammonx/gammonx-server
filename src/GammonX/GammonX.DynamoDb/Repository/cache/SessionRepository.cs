@@ -28,7 +28,6 @@ public sealed partial class SessionRepository(
     private const int MaxPayloadBytes = 256 * 1024;
     private const string Absent = "attribute_not_exists(PK)";
     private const string Exists = "attribute_exists(PK)";
-    private const string PublicationPartition = "SESSION_RESULTS";
 
     /// <inheritdoc />
     public async Task<TResult> ExecuteAsync<TCommand, TResult>(
@@ -494,17 +493,24 @@ public sealed partial class SessionRepository(
 
     private async Task<DistSessionResult> ReadPublicationsAsync(Guid cursor, CancellationToken token)
     {
-        // The publication partition is queried consistently; the cursor resumes after the last evaluated sort key.
-        var results = await db.QueryAsync(new QueryRequest
+        // Pending results are queried consistently. The cursor is the last returned result; its id selects its shard.
+        var firstShard = cursor == Guid.Empty ? 0 : CacheKeyFactory.Shard(cursor, CacheKeyFactory.WorkShards);
+        var start = cursor == Guid.Empty ? null : PublicationKey(cursor);
+        var (items, more) = await ShardedQuery.ReadAsync(firstShard, start, 32, (shard, from, limit) =>
         {
-            TableName = _table, ConsistentRead = true, Limit = 32,
-            KeyConditionExpression = $"{KeyAttributes.PK} = :pending",
-            ExpressionAttributeValues = new() { [":pending"] = new(PublicationPartition) },
-            ExclusiveStartKey = cursor == Guid.Empty ? null : PublicationKey(cursor)
-        }, token);
-        var publications = results.Items?.Select(row =>
-            JsonSerializer.Deserialize<TerminalSessionResult>(row["Publication"].S, JsonSerializerOptions.Web)!).ToArray() ?? [];
-        Guid? next = results.LastEvaluatedKey is { Count: > 0 } key ? Guid.Parse(key[KeyAttributes.SK].S) : null;
+            var partition = CacheKeyFactory.WorkPartition(CacheKeyFactory.PublicationPartitionFormat, shard);
+            var query = new QueryRequest
+            {
+                TableName = _table, ConsistentRead = true, Limit = limit,
+                KeyConditionExpression = $"{KeyAttributes.PK} = :pending",
+                ExpressionAttributeValues = new() { [":pending"] = new(partition) },
+                ExclusiveStartKey = from
+            };
+            return db.QueryAsync(query, token);
+        });
+        var publications = items.Select(row =>
+            JsonSerializer.Deserialize<TerminalSessionResult>(row["Publication"].S, JsonSerializerOptions.Web)!).ToArray();
+        Guid? next = more ? Guid.Parse(items[^1][KeyAttributes.SK].S) : null;
         return new(CacheOperationOutcome.Ok, Publications: publications, Next: next);
     }
 
@@ -521,7 +527,7 @@ public sealed partial class SessionRepository(
 
     private static Dictionary<string, AttributeValue> PublicationKey(Guid id)
     {
-        return Key(PublicationPartition, id.ToString("N"));
+        return Key(CacheKeyFactory.WorkPartition(CacheKeyFactory.PublicationPartitionFormat, id), id.ToString("N"));
     }
 
     private static Dictionary<string, AttributeValue> Key(string partition, string sort)

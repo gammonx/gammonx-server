@@ -131,6 +131,22 @@ internal sealed class DistMatchmakingStub : IAsyncDisposable
     }
 
     /// <summary>
+    /// Writes raw items into the cache table, bypassing the Lambda's commands.
+    /// </summary>
+    /// <param name="items">The item attributes to write.</param>
+    /// <param name="token">Cancellation token.</param>
+    /// <returns>A task completing when every item is stored.</returns>
+    internal async Task PutCacheItemsAsync(IEnumerable<Dictionary<string, AttributeValue>> items, CancellationToken token)
+    {
+        var dynamoDb = _gateway.Services.GetRequiredService<IAmazonDynamoDB>();
+        foreach (var item in items)
+        {
+            var put = new PutItemRequest { TableName = _table, Item = item };
+            await dynamoDb.PutItemAsync(put, token);
+        }
+    }
+
+    /// <summary>
     /// Makes the next <paramref name="count"/> cache transactions that update the session count fail with
     /// <c>TransactionConflict</c>, as if another session transaction had touched the same item.
     /// </summary>

@@ -31,12 +31,12 @@ public class DistCacheItemTests
     }
 
     [Fact]
-    public void MatchLobbyIsIndexedByStartDeadline()
+    public void MatchLobbyIsIndexedByStartDeadlineInTheShardOfItsMatch()
     {
-        var lobby = new LobbyItem(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), MatchVariant.Tavli,
+        var lobby = new LobbyItem(ShardedId(7), Guid.NewGuid(), Guid.NewGuid(), MatchVariant.Tavli,
             MatchModus.Normal, MatchType.CashGame, BotLevel.Medium, DateTimeOffset.UtcNow);
 
-        AssertMapping(lobby, $"MATCH#{lobby.MatchId:N}", "LOBBY", "LOBBY_EXPIRY", $"{lobby.ExpiresAt.UtcTicks:D19}#{lobby.MatchId:N}");
+        AssertMapping(lobby, $"MATCH#{lobby.MatchId:N}", "LOBBY", "LOBBY_EXPIRY#07", $"{lobby.ExpiresAt.UtcTicks:D19}#{lobby.MatchId:N}");
     }
 
     [Fact]
@@ -56,17 +56,25 @@ public class DistCacheItemTests
     }
 
     [Fact]
-    public void TurnRegistrationMovesFromWarningTimeToExpiry()
+    public void TurnRegistrationMovesFromWarningTimeToExpiryInTheShardOfItsMatch()
     {
         var now = DateTimeOffset.UtcNow;
-        var turn = new TurnRegistrationItem(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), "move", now,
+        // Shards wrap around after 16, so 0x23 selects shard 3.
+        var turn = new TurnRegistrationItem(ShardedId(0x23), Guid.NewGuid(), Guid.NewGuid(), "move", now,
             now.AddSeconds(10), false, Guid.NewGuid(), 7);
         var partition = $"MATCH#{turn.MatchId:N}";
         var sort = $"TURN#{turn.PlayerId:N}";
         var suffix = $"#{turn.MatchId:N}#{turn.PlayerId:N}";
 
-        AssertMapping(turn, partition, sort, "TURN_DUE", $"{turn.WarnAt.UtcTicks:D19}{suffix}");
-        AssertMapping(turn with { WarningSent = true }, partition, sort, "TURN_DUE", $"{turn.ExpiresAt.UtcTicks:D19}{suffix}");
+        AssertMapping(turn, partition, sort, "TURN_DUE#03", $"{turn.WarnAt.UtcTicks:D19}{suffix}");
+        AssertMapping(turn with { WarningSent = true }, partition, sort, "TURN_DUE#03", $"{turn.ExpiresAt.UtcTicks:D19}{suffix}");
+    }
+
+    private static Guid ShardedId(int leadingValue)
+    {
+        // The shard is the Guid's first four bytes, read little-endian, modulo 16.
+        var random = Guid.NewGuid().ToByteArray();
+        return new Guid(leadingValue, 0, 0, random[8..]);
     }
 
     private static void AssertMapping<T>(T item, string partition, string sort, string? indexPartition = null,
