@@ -1,6 +1,8 @@
 using System.Net.Http.Json;
 using System.Text.Json;
 
+using Amazon.Lambda.SQSEvents;
+
 using GammonX.Engine.Extensions;
 using GammonX.Engine.History;
 using GammonX.Engine.Models;
@@ -354,8 +356,9 @@ public sealed partial class SessionTests
     {
         // Arrange
         var token = TestContext.Current.CancellationToken;
-        await using var fixture = new DistMatchmakingStub();
+        await using var fixture = new DistMatchmakingStub(withHistoricalStorage: true);
         await fixture.StartAsync(token);
+        var ranked = Normal with { Mode = MatchModus.Ranked };
         Guid id;
         Guid gameId;
         Guid player;
@@ -363,7 +366,7 @@ public sealed partial class SessionTests
         using (var originalServer = Clients(fixture))
         {
             var writer = Repository(originalServer);
-            (id, player, opponent) = await SaveJoinedMatchAsync(fixture, writer, Normal, token);
+            (id, player, opponent) = await SaveJoinedMatchAsync(fixture, writer, ranked, token);
             await using var lease = await writer.AcquireStateAsync(id, token);
             var match = lease.Get()!;
             match.Player1.AcceptNextGame();
@@ -374,7 +377,26 @@ public sealed partial class SessionTests
             Assert.True(await lease.TryCommitAsync());
         }
 
+        var messages = new SQSEvent { Records = [] };
         var queue = new Mock<IWorkQueueService>();
+        queue.Setup(work => work.EnqueueGameResultAsync(It.IsAny<GameRecordContracts>(), It.IsAny<CancellationToken>()))
+            .Callback((GameRecordContracts records, CancellationToken _) =>
+            {
+                var contract = new GameCompletedWorkContract { Records = [records.Player1, records.Player2] };
+                RecordWork(LambdaFunctions.GameCompletedFunc, contract);
+            });
+        queue.Setup(work => work.EnqueueMatchResultAsync(It.IsAny<MatchRecordContracts>(), It.IsAny<CancellationToken>()))
+            .Callback((MatchRecordContracts records, CancellationToken _) =>
+            {
+                var contract = new MatchCompletedWorkContract { Records = [records.Player1, records.Player2] };
+                RecordWork(LambdaFunctions.MatchCompletedFunc, contract);
+            });
+        queue.Setup(work => work.EnqueueRatingProcessingAsync(It.IsAny<MatchRecordContracts>(), It.IsAny<CancellationToken>()))
+            .Callback((MatchRecordContracts records, CancellationToken _) =>
+            {
+                var contract = new RatingUpdateWorkContract { Records = [records.Player1, records.Player2] };
+                RecordWork(LambdaFunctions.PlayerRatingUpdatedFunc, contract);
+            });
         queue.SetupSequence(work => work.EnqueueStatProcessingAsync(It.IsAny<MatchRecordContracts>(), It.IsAny<CancellationToken>()))
             .ThrowsAsync(new IOException("Simulated queue failure"))
             .Returns(Task.CompletedTask);
@@ -386,8 +408,12 @@ public sealed partial class SessionTests
         var worker = new DistSessionPublicationWorker(reader, queue.Object);
         await worker.PublishPendingAsync(token);
         Assert.Equal(pending, Assert.Single((await reader.ListPublicationsAsync(Guid.Empty, token)).Publications!));
+        Assert.Empty((await fixture.DispatchResultsAsync(messages)).BatchItemFailures);
+        messages.Records.Clear();
         await worker.PublishPendingAsync(token);
         await worker.PublishPendingAsync(token);
+        Assert.Empty((await fixture.DispatchResultsAsync(messages)).BatchItemFailures);
+        Assert.Empty((await fixture.DispatchResultsAsync(messages)).BatchItemFailures);
 
         // Assert
         Assert.Equal(id, pending.MatchId);
@@ -395,13 +421,40 @@ public sealed partial class SessionTests
         Assert.Null(await reader.GetPlayersMatchAsync(player));
         Assert.Null(await reader.GetPlayersMatchAsync(opponent));
         Assert.Null(await reader.GetAsync(id));
-        Assert.NotEqual(id, await CreateLobbyAsync(fixture, Normal, player, opponent, token));
+        Assert.NotEqual(id, await CreateLobbyAsync(fixture, ranked, player, opponent, token));
         Assert.Empty((await reader.ListPublicationsAsync(Guid.Empty, token)).Publications!);
         queue.Verify(work => work.EnqueueGameResultAsync(It.Is<GameRecordContracts>(records =>
             records.Player1.Id == gameId && records.Player2.Id == gameId), It.IsAny<CancellationToken>()), Times.Exactly(2));
         queue.Verify(work => work.EnqueueMatchResultAsync(It.Is<MatchRecordContracts>(records =>
             records.Player1.Id == id && records.Player2.Id == id), It.IsAny<CancellationToken>()), Times.Exactly(2));
         queue.Verify(work => work.EnqueueStatProcessingAsync(It.IsAny<MatchRecordContracts>(), It.IsAny<CancellationToken>()), Times.Exactly(2));
+        queue.Verify(work => work.EnqueueRatingProcessingAsync(It.IsAny<MatchRecordContracts>(), It.IsAny<CancellationToken>()), Times.Once);
+        var game = new GameItem { Id = gameId, MatchId = id, Result = GameResult.Resign };
+        var completedMatch = new MatchItem { Id = id, Result = MatchResult.Won };
+        Assert.Equal(player, (await fixture.ReadAsync<GameItem>(id, game.SK, token))?.PlayerId);
+        Assert.Equal(player, (await fixture.ReadAsync<MatchItem>(id, completedMatch.SK, token))?.PlayerId);
+        await fixture.VerifyHistoricalItemAsync(game.PK, game.SK, token);
+        await fixture.VerifyHistoricalItemAsync(completedMatch.PK, completedMatch.SK, token);
+        foreach (var participant in new[] { player, opponent })
+        {
+            var key = new PlayerRatingItem { PlayerId = participant, Variant = ranked.Variant, Type = ranked.Type };
+            var rating = await fixture.ReadAsync<PlayerRatingItem>(participant, key.SK, token);
+            Assert.NotNull(rating);
+            Assert.Equal(1, rating.MatchesPlayed);
+            Assert.Equal(1, rating.Revision);
+            await fixture.VerifyHistoricalItemAsync(key.PK, key.SK, token);
+        }
+
+        void RecordWork(string type, object contract)
+        {
+            var message = new SQSEvent.SQSMessage
+            {
+                MessageId = type,
+                Body = Newtonsoft.Json.JsonConvert.SerializeObject(contract),
+                MessageAttributes = new() { ["EVENT_TYPE"] = new() { DataType = "String", StringValue = type } }
+            };
+            messages.Records.Add(message);
+        }
     }
 
     [Theory]

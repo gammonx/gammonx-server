@@ -30,9 +30,10 @@ public sealed class MatchmakingConfigurationTests
         services.AddSingleton<IPlayerConnectionRepository, LocalPlayerConnectionRepository>();
         services.AddSingleton<IRepositoryClient, SimpleRepositoryClient>();
         services.AddSingleton<ICancellationTokenService, LocalCancelTokenService>();
+        var endpoint = distributed ? "http://127.0.0.1/" : null;
 
         // Act
-        services.AddMatchmakingServices(Config(selection, "http://127.0.0.1/"));
+        services.AddMatchmakingServices(Config(selection, endpoint));
         using var provider = services.BuildServiceProvider();
 
         // Assert

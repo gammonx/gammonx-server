@@ -2,7 +2,6 @@ using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.IdentityModel.Tokens.Jwt;
 using System.Net;
-using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Net.Sockets;
 using System.Security.Claims;
@@ -11,13 +10,15 @@ using System.Text;
 using System.Text.Json;
 
 using Amazon.DynamoDBv2;
+using Amazon.DynamoDBv2.Model;
 using Amazon.Lambda.APIGatewayEvents;
 using Amazon.Lambda.Core;
+using Amazon.Lambda.SQSEvents;
 using Amazon.Lambda.TestUtilities;
 
 using GammonX.DynamoDb.Extensions;
-using GammonX.DynamoDb.Items;
 using GammonX.DynamoDb.Repository;
+using GammonX.Lambda.Handlers;
 
 using GammonX.Models.Contracts;
 
@@ -41,23 +42,27 @@ namespace GammonX.Lambda.Tests;
 internal sealed class DistMatchmakingStub : IAsyncDisposable
 {
     private readonly string _table = $"test-matchmaking-{Guid.NewGuid():N}";
+    private readonly string? _storageTable;
     private readonly string _signingKey = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
     private readonly WebApplication _gateway;
     private readonly Dictionary<Uri, Process> _servers = new();
     private readonly ILambdaContext _context;
+    private int _cacheRequests;
     private int _dropJoin;
     private string? _dropCommit;
 
     internal ConcurrentDictionary<Guid, double> Ratings { get; } = new();
     internal ConcurrentDictionary<Guid, int> RatingReads { get; } = new();
     internal bool FailStatusReads { get; set; }
+    internal int CacheRequests => Volatile.Read(ref _cacheRequests);
     internal Func<CancellationToken, Task>? BeforeTimeoutCommit { get; set; }
     internal HttpClient Gateway { get; } = new();
     internal Guid? DroppedRequest { get; private set; }
     internal AdjustableClock Clock { get; } = new();
 
-    internal DistMatchmakingStub()
+    internal DistMatchmakingStub(bool withHistoricalStorage = false)
     {
+        _storageTable = withHistoricalStorage ? $"{_table}-storage" : null;
         var builder = WebApplication.CreateBuilder();
         builder.WebHost.UseUrls("http://127.0.0.1:0");
         builder.Logging.ClearProviders();
@@ -65,12 +70,18 @@ internal sealed class DistMatchmakingStub : IAsyncDisposable
         {
             ["AWS:DYNAMODB_CACHE_TABLENAME"] = _table,
             ["AWS:DYNAMODB_SERVICEURL"] = "http://127.0.0.1:8000",
-            ["AWS:DYNAMODB_TABLENAME"] = "",
+            ["AWS:DYNAMODB_TABLENAME"] = _storageTable ?? "",
             ["AWS:AWS_ACCESS_KEY_ID"] = "local",
             ["AWS:AWS_SECRET_ACCESS_KEY"] = "local",
             ["AWS:REGION"] = "",
         });
         Startup.AddLobbyServices(builder.Services, builder.Configuration);
+        if (withHistoricalStorage)
+        {
+            builder.Services.AddKeyedTransient<ISqsLambdaHandler, GameCompletedHandler>(LambdaFunctions.GameCompletedFunc);
+            builder.Services.AddKeyedTransient<ISqsLambdaHandler, MatchCompletedHandler>(LambdaFunctions.MatchCompletedFunc);
+            builder.Services.AddKeyedTransient<ISqsLambdaHandler, PlayerRatingUpdatedHandler>(LambdaFunctions.PlayerRatingUpdatedFunc);
+        }
         builder.Services.AddSingleton<TimeProvider>(Clock);
         builder.Services.AddConditionalDynamoDb(builder.Configuration.GetSection("AWS"));
         _context = new TestLambdaContext { Logger = Mock.Of<ILambdaLogger>(), RemainingTime = TimeSpan.FromMinutes(1) };
@@ -92,10 +103,24 @@ internal sealed class DistMatchmakingStub : IAsyncDisposable
         Gateway.BaseAddress = new Uri(_gateway.Urls.Single());
     }
 
-    internal async Task<T?> ReadAsync<T>(Guid id, string sortKey, CancellationToken token) where T : DistCacheItem
+    internal async Task<T?> ReadAsync<T>(Guid id, string sortKey, CancellationToken token) where T : class
     {
         using var scope = _gateway.Services.CreateScope();
         return await scope.ServiceProvider.GetRequiredService<IDynamoDbRepository>().ReadAsync<T>(id, sortKey, token);
+    }
+
+    internal Task<SQSBatchResponse> DispatchResultsAsync(SQSEvent messages)
+    {
+        return Program.HandleSqsEventAsync(_context, _gateway.Services, messages);
+    }
+
+    internal async Task VerifyHistoricalItemAsync(string partitionKey, string sortKey, CancellationToken token)
+    {
+        var storageTable = Assert.IsType<string>(_storageTable);
+        var dynamoDb = _gateway.Services.GetRequiredService<IAmazonDynamoDB>();
+        var key = new Dictionary<string, AttributeValue> { ["PK"] = new(partitionKey), ["SK"] = new(sortKey) };
+        Assert.True((await dynamoDb.GetItemAsync(storageTable, key, true, token)).IsItemSet);
+        Assert.False((await dynamoDb.GetItemAsync(_table, key, true, token)).IsItemSet);
     }
 
     internal void DropNextJoin()
@@ -203,13 +228,17 @@ internal sealed class DistMatchmakingStub : IAsyncDisposable
         }
         Gateway.Dispose();
         await _gateway.StopAsync();
-        try
+        var dynamoDb = _gateway.Services.GetRequiredService<IAmazonDynamoDB>();
+        foreach (var table in new[] { _table, _storageTable }.OfType<string>())
         {
-            await _gateway.Services.GetRequiredService<IAmazonDynamoDB>().DeleteTableAsync(_table);
-        }
-        catch (Amazon.DynamoDBv2.Model.ResourceNotFoundException)
-        {
-            // Startup can fail before creating this fixture's table.
+            try
+            {
+                await dynamoDb.DeleteTableAsync(table);
+            }
+            catch (ResourceNotFoundException)
+            {
+                // Startup can fail before creating the fixture's tables.
+            }
         }
         await _gateway.DisposeAsync();
     }
@@ -234,6 +263,7 @@ internal sealed class DistMatchmakingStub : IAsyncDisposable
 
     private async Task DispatchAsync(HttpContext http)
     {
+        Interlocked.Increment(ref _cacheRequests);
         if (FailStatusReads && http.Request.Path == $"/lobby/{LobbyCommands.Status}")
         {
             http.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
