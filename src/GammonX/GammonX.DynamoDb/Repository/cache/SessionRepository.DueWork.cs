@@ -50,7 +50,7 @@ public sealed partial class SessionRepository
 
         const int pageSize = 32;
         var upperBound = DistCacheItem.IndexUpperBound(cutoff);
-        var (items, more) = await ShardedQuery.ReadAsync(firstShard, start, pageSize, (shard, from, limit) =>
+        var (items, more) = await ShardedQuery.ReadAsync(firstShard, CacheKeyFactory.WorkShards, start, pageSize, (shard, from, limit) =>
         {
             var partition = CacheKeyFactory.WorkPartition(CacheKeyFactory.TurnDuePartitionFormat, shard);
             return repository.QueryIndexPageAsync<TurnRegistrationItem>(partition, limit, upperBound, from, token);

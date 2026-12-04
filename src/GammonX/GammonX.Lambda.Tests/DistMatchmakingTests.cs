@@ -274,12 +274,24 @@ public sealed class DistMatchmakingTests
             var joined = await Send(LobbyCommands.Join, new(RequestId: Guid.NewGuid(), Queue: Normal), Guid.NewGuid());
             tickets.Add(joined.Ticket!);
         }
-        var page = await Send(LobbyCommands.Candidates, new(Queue: Normal));
+        // A later queue of the same mode continues on the second page; another mode's queue is not listed.
+        var laterQueue = Normal with { Variant = MatchVariant.Tavla, Type = MatchType.FivePointGame };
+        var laterTickets = new List<DistLobbyTicket>();
+        for (var index = 0; index < 2; index++)
+        {
+            var joined = await Send(LobbyCommands.Join, new(RequestId: Guid.NewGuid(), Queue: laterQueue), Guid.NewGuid());
+            laterTickets.Add(joined.Ticket!);
+        }
+        var ranked = Normal with { Mode = MatchModus.Ranked };
+        Assert.Equal(CacheOperationOutcome.Ok, (await Send(LobbyCommands.Join, new(RequestId: Guid.NewGuid(), Queue: ranked, Rating: 1200), Guid.NewGuid())).Outcome);
+        var page = await Send(LobbyCommands.Candidates, new(Mode: MatchModus.Normal));
         Assert.NotNull(page.Cursor);
-        var final = await Send(LobbyCommands.Candidates, new(Queue: Normal, Cursor: page.Cursor));
+        var final = await Send(LobbyCommands.Candidates, new(Mode: MatchModus.Normal, Cursor: page.Cursor));
         Assert.Null(final.Cursor);
-        Assert.Equal(tickets.Select(ticket => ticket.Id), page.Tickets!.Concat(final.Tickets!).Select(ticket => ticket.Id));
-        Assert.Equal(CacheOperationOutcome.Invalid, (await Send(LobbyCommands.Candidates, new(Queue: Normal with { Mode = MatchModus.Ranked }, Cursor: page.Cursor))).Outcome);
+        var expected = tickets.Concat(laterTickets).Select(ticket => ticket.Id);
+        Assert.Equal(expected, page.Tickets!.Concat(final.Tickets!).Select(ticket => ticket.Id));
+        Assert.Equal(CacheOperationOutcome.Invalid, (await Send(LobbyCommands.Candidates, new(Mode: MatchModus.Ranked, Cursor: page.Cursor))).Outcome);
+        Assert.Equal(CacheOperationOutcome.Invalid, (await Send(LobbyCommands.Candidates, new(Queue: Normal, Mode: MatchModus.Normal))).Outcome);
 
         // Act
         fixture.Clock.Advance(TimeSpan.FromSeconds(20));

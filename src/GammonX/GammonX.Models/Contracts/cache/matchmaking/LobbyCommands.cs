@@ -82,8 +82,9 @@ public static class LobbyCommands
     public const string Release = "release";
 
     /// <summary>
-    /// Lists pending tickets for a normalized queue in enqueue order. Copy <see cref="DistLobbyResult.Cursor" /> into the next request
-    /// for the same query. <see cref="Pair" /> rechecks the tickets before claiming them.
+    /// Lists pending tickets of every queue of the normal or ranked <see cref="DistLobbyCommand.Mode" />, queue by queue and each queue
+    /// in enqueue order. Copy <see cref="DistLobbyResult.Cursor" /> into the next request for the same mode.
+    /// <see cref="Pair" /> rechecks the tickets before claiming them.
     /// </summary>
     public const string Candidates = "candidates";
 

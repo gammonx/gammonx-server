@@ -21,8 +21,8 @@ public sealed record DistLobbyQueue(
 /// </summary>
 /// <param name="Id">Ticket, match or player to look up, depending on the operation.</param>
 /// <param name="RequestId">Unique identity retained across retries of a mutation.</param>
-/// <param name="Queue">Queue to join or discover.</param>
-/// <param name="Mode">Mode filter for participant status or cancellation.</param>
+/// <param name="Queue">Queue to join or resume.</param>
+/// <param name="Mode">Mode filter for participant status or cancellation, or the mode whose queues candidate discovery lists.</param>
 /// <param name="OtherId">Second ticket ID for pairing, or the pending ticket or assigned match ID for release.</param>
 /// <param name="BotLevel">Difficulty for a ranked bot pairing.</param>
 /// <param name="Rating">Historical player rating for a ranked join.</param>

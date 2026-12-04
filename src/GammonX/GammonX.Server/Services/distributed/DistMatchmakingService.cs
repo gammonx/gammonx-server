@@ -161,68 +161,46 @@ internal sealed class DistMatchmakingService(
     }
 
     /// <inheritdoc />
-    public async ValueTask ExpireTicketsAsync(TimeSpan timeout, CancellationToken cancellationToken = default)
+    public ValueTask ExpireTicketsAsync(TimeSpan timeout, CancellationToken cancellationToken = default)
     {
-        foreach (var queue in Queues())
-        {
-            var candCommand = new DistLobbyCommand(Queue: queue);
-            await foreach (var page in PagesAsync(LobbyCommands.Candidates, candCommand, cancellationToken))
-            {
-                foreach (var ticket in page.Tickets!.Where(t => clock.GetUtcNow() - t.LastSeenAt > timeout))
-                {
-                    var expireCommand = new DistLobbyCommand(ticket.Id, Guid.NewGuid());
-                    await client.SendAsync<DistLobbyCommand, DistLobbyResult>(LobbyCommands.Expire, expireCommand, null, cancellationToken);
-                }
-            }
-        }
+        // MatchQueuedPlayersAsync expires inactive tickets from the same candidate read, saving a Lambda pass per tick.
+        // Lambda only expires a ticket after LobbyRules.Inactivity, so a different timeout could not take effect anyway.
+        return ValueTask.CompletedTask;
     }
 
     /// <inheritdoc />
     public async Task MatchQueuedPlayersAsync(CancellationToken cancellationToken = default)
     {
-        foreach (var queue in Queues())
+        foreach (var queueMode in new[] { MatchModus.Normal, MatchModus.Ranked }.Where(m => mode == MatchModus.Unknown || mode == m))
         {
-            var waiting = new List<DistLobbyTicket>();
-            var candCommand = new DistLobbyCommand(Queue: queue);
-            await foreach (var page in PagesAsync(LobbyCommands.Candidates, candCommand, cancellationToken))
+            // One candidate read covers every queue of the mode; an idle pass is a single Lambda call.
+            var tickets = new List<DistLobbyTicket>();
+            var candidates = new DistLobbyCommand(Mode: queueMode);
+            await foreach (var page in PagesAsync(LobbyCommands.Candidates, candidates, cancellationToken))
             {
-                waiting.AddRange(page.Tickets!.Where(t => clock.GetUtcNow() - t.LastSeenAt <= LobbyRules.Inactivity));
+                tickets.AddRange(page.Tickets!);
             }
 
-            (BotLevel Level, double Rating)[]? botRatings = null;
-
-            while (waiting.Count > 0)
+            var now = clock.GetUtcNow();
+            var live = new List<DistLobbyTicket>();
+            foreach (var ticket in tickets)
             {
-                var first = waiting[0];
-                waiting.RemoveAt(0);
-
-                var second =
-                    waiting.FirstOrDefault(t => queue.Mode == MatchModus.Normal ||
-                    LobbyRules.Eligible(first.Rating, first.EnqueuedAt, t.Rating, t.EnqueuedAt, clock.GetUtcNow()));
-
-                var level = BotLevel.Unknown;
-
-                if (second != null)
+                var inactive = now - ticket.LastSeenAt > LobbyRules.Inactivity;
+                if (!inactive)
                 {
-                    waiting.Remove(second);
-                }
-                else if (queue.Mode == MatchModus.Ranked)
-                {
-                    botRatings ??= await RankedBotRatings.GetBotRatingsAsync(ratings, queue.Variant, queue.Type, cancellationToken);
-                    level = RankedBotRatings.SelectBotLevel(first.Rating, botRatings);
-                }
-                else
-                {
-                    break;
+                    live.Add(ticket);
+                    continue;
                 }
 
-                var pairCommand = new DistLobbyCommand(first.Id, Guid.NewGuid(), OtherId: second?.Id, BotLevel: level);
-                var paired = await client.SendAsync<DistLobbyCommand, DistLobbyResult>(LobbyCommands.Pair, pairCommand, null, cancellationToken);
-                if (paired.Outcome != CacheOperationOutcome.Ok)
-                {
-                    // Another worker changed this page. Rediscover in FIFO order on the next pass.
-                    break;
-                }
+                // Lambda rechecks the inactivity, so a ticket renewed since the read stays queued.
+                var expire = new DistLobbyCommand(ticket.Id, Guid.NewGuid());
+                await client.SendAsync<DistLobbyCommand, DistLobbyResult>(LobbyCommands.Expire, expire, null, cancellationToken);
+            }
+
+            // Pages list each queue in enqueue order, and grouping keeps that order within a queue.
+            foreach (var queue in live.GroupBy(ticket => ticket.Queue))
+            {
+                await PairQueueAsync(queue.Key, queue.ToList(), cancellationToken);
             }
         }
 
@@ -239,16 +217,41 @@ internal sealed class DistMatchmakingService(
         }
     }
 
-    private IEnumerable<DistLobbyQueue> Queues()
+    private async Task PairQueueAsync(DistLobbyQueue queue, List<DistLobbyTicket> waiting, CancellationToken cancellationToken)
     {
-        foreach (var queueMode in new[] { MatchModus.Normal, MatchModus.Ranked }.Where(m => mode == MatchModus.Unknown || mode == m))
+        (BotLevel Level, double Rating)[]? botRatings = null;
+
+        while (waiting.Count > 0)
         {
-            foreach (var variant in Enum.GetValues<MatchVariant>().Where(v => v != MatchVariant.Unknown))
+            var first = waiting[0];
+            waiting.RemoveAt(0);
+
+            var second =
+                waiting.FirstOrDefault(t => queue.Mode == MatchModus.Normal ||
+                LobbyRules.Eligible(first.Rating, first.EnqueuedAt, t.Rating, t.EnqueuedAt, clock.GetUtcNow()));
+
+            var level = BotLevel.Unknown;
+
+            if (second != null)
             {
-                foreach (var type in Enum.GetValues<MatchType>().Where(t => t != MatchType.Unknown))
-                {
-                    yield return new(variant, queueMode, type);
-                }
+                waiting.Remove(second);
+            }
+            else if (queue.Mode == MatchModus.Ranked)
+            {
+                botRatings ??= await RankedBotRatings.GetBotRatingsAsync(ratings, queue.Variant, queue.Type, cancellationToken);
+                level = RankedBotRatings.SelectBotLevel(first.Rating, botRatings);
+            }
+            else
+            {
+                break;
+            }
+
+            var pairCommand = new DistLobbyCommand(first.Id, Guid.NewGuid(), OtherId: second?.Id, BotLevel: level);
+            var paired = await client.SendAsync<DistLobbyCommand, DistLobbyResult>(LobbyCommands.Pair, pairCommand, null, cancellationToken);
+            if (paired.Outcome != CacheOperationOutcome.Ok)
+            {
+                // Another worker changed this queue. Rediscover in FIFO order on the next pass.
+                break;
             }
         }
     }

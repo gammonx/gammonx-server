@@ -378,8 +378,13 @@ queue in FIFO order.
 
 ### List Matchmaking Candidates
 
-- Query `GSI1` with `GSI1PK = QUEUE#0#1#1`, ordered by `GSI1SK`.
-- Use the `LastEvaluatedKey` as the exclusive start key for the next page.
+- For each queue of the requested mode, ordered by variant and then type,
+  query `GSI1` with `GSI1PK = QUEUE#<VariantInt>#<ModeInt>#<TypeInt>`,
+  ordered by `GSI1SK`. For example, the ranked Backgammon seven-point queue is
+  `QUEUE#0#1#1`.
+- A page continues in the next queue until it holds 32 tickets. The cursor
+  names the queue and index position of the last ticket, and the next page
+  starts after it.
 
 ### Find Lobbies Expiring by a Cutoff
 

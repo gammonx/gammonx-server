@@ -503,7 +503,7 @@ public sealed partial class SessionRepository(
         // Pending results are queried consistently. The cursor is the last returned result; its id selects its shard.
         var firstShard = cursor == Guid.Empty ? 0 : CacheKeyFactory.Shard(cursor, CacheKeyFactory.WorkShards);
         var start = cursor == Guid.Empty ? null : PublicationKey(cursor);
-        var (items, more) = await ShardedQuery.ReadAsync(firstShard, start, 32, (shard, from, limit) =>
+        var (items, more) = await ShardedQuery.ReadAsync(firstShard, CacheKeyFactory.WorkShards, start, 32, (shard, from, limit) =>
         {
             var partition = CacheKeyFactory.WorkPartition(CacheKeyFactory.PublicationPartitionFormat, shard);
             var query = new QueryRequest

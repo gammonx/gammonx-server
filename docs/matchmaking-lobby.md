@@ -149,6 +149,13 @@ Bot-mode admission is immediate, so its worker has no queue-pairing work. In
 distributed mode, the normal-mode service pages the shared lobby-expiry index;
 the other mode services do not repeat that scan.
 
+In distributed mode, steps 1 and 3 share one read. A single `candidates`
+request returns the pending tickets of every queue of the worker's mode, so an
+idle pass costs one Lambda call per mode plus the lobby-expiry scan. The worker
+asks Lambda to expire the inactive tickets it read and pairs the rest. Every
+game server runs its own workers, so the request rate still grows with the
+number of servers.
+
 **Normal matching** pairs live tickets from the same variant/type queue in
 enqueue order. The worker claims two tickets and publishes one lobby.
 
@@ -165,8 +172,8 @@ participation lock. A lobby is published before its pending tickets are
 removed; if publication fails, tickets still pending are returned to their
 queues.
 
-In distributed mode, the worker pages through ordered candidate tickets from
-the Lambda API. The `Pair` operation rechecks ticket activity and queue/rating
+In distributed mode, the worker pages through the candidate tickets of its
+mode from the Lambda API, queue by queue and each queue in enqueue order. The `Pair` operation rechecks ticket activity and queue/rating
 eligibility, then atomically claims the tickets, updates player reservations,
 and creates the lobby. If another worker or a client changed a candidate
 first, the conditional transaction prevents duplicate pairing and the next
