@@ -1,119 +1,63 @@
-﻿using GammonX.Models.Contracts;
 using GammonX.Server.Contracts;
-using GammonX.Server.Models;
+using GammonX.Server.Services;
+
+using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.SignalR.Client;
+using Microsoft.Extensions.DependencyInjection;
 
-using Newtonsoft.Json;
+namespace GammonX.Server.Tests.Integration;
 
-namespace GammonX.Server.Tests.Integration
+public class TurnTimerIntegrationTests : IClassFixture<WebApplicationFactory<Program>>
 {
-    public class TurnTimerIntegrationTests : IClassFixture<WebApplicationFactory<Program>>
+    private readonly WebApplicationFactory<Program> _factory;
+
+    public TurnTimerIntegrationTests(WebApplicationFactory<Program> factory)
     {
-        private readonly WebApplicationFactory<Program> _factory;
+        _factory = factory;
+    }
 
-        public TurnTimerIntegrationTests(WebApplicationFactory<Program> factory)
+    [Fact]
+    public async Task LocalJoinTimerWarnsAndRetiresTheLobbyAtTheOriginalDeadline()
+    {
+        // Arrange
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(30));
+        var token = timeout.Token;
+        var clock = new DeadlineTestClock();
+        await using var server = _factory.WithWebHostBuilder(builder =>
+            builder.ConfigureServices(services => services.AddSingleton<TimeProvider>(clock)));
+        var setup = await TestHelper.SetupIntegrationTest(server);
+        await using var first = setup.Player1Connection;
+        await using var second = setup.Player2Connection;
+        var warning = new TaskCompletionSource<EventTurnTimerPayload>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var retired = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var warningSubscription = first.On<EventResponseContract<EventTurnTimerPayload>>(ServerEventTypes.TurnTimerEvent,
+            response => warning.TrySetResult(response.Payload));
+        using var retirementSubscription = first.On<object>(ServerEventTypes.ForceDisconnectEvent, _ => retired.TrySetResult());
+        var matchId = setup.MatchId!.Value;
+        var timerKey = MatchLifecycleService.ConstructTokenKey(setup.Player1.PlayerId, matchId, CancellationTokenCategory.Turn);
+        var timers = server.Services.GetRequiredService<ICancellationTokenService>();
+        var matchmaking = server.Services.GetRequiredService<IMatchmakingService>();
+        var registeredAt = clock.GetUtcNow();
+        await first.StartAsync(token);
+        while (!timers.TryGet(timerKey, out _))
         {
-            _factory = factory.WithWebHostBuilder(_ =>
-            {
-                // nothing to modify
-            });
+            await Task.Delay(TimeSpan.FromMilliseconds(10), token);
         }
 
-        [Fact(Skip = "takes to long (timeout dependent)")]
-        public async Task TurnTimerTimesOut()
-        {
-            var setup = await TestHelper.SetupIntegrationTest(_factory);
+        // Act
+        clock.SetUtcNow(registeredAt.AddSeconds(30));
+        clock.FireDueTimers();
+        var payload = await warning.Task.WaitAsync(token);
+        clock.SetUtcNow(registeredAt.AddSeconds(60));
+        clock.FireDueTimers();
+        await retired.Task.WaitAsync(token);
 
-            var timeout1Received = false;
-            var timeout2Received = false;
-            setup.Player1Connection.On<object>(ServerEventTypes.TurnTimerEvent, response =>
-            {
-                Assert.NotNull(response);
-                var contract = JsonConvert.DeserializeObject<EventResponseContract<EventTurnTimerPayload>>(response.ToString() ?? "");
-                if (contract?.Payload is EventTurnTimerPayload payload)
-                {
-                    Assert.NotNull(payload);
-                    timeout1Received = true;
-                }
-            });
-
-            setup.Player2Connection.On<object>(ServerEventTypes.TurnTimerEvent, response =>
-            {
-                Assert.NotNull(response);
-                var contract = JsonConvert.DeserializeObject<EventResponseContract<EventTurnTimerPayload>>(response.ToString() ?? "");
-                if (contract?.Payload is EventTurnTimerPayload payload)
-                {
-                    Assert.NotNull(payload);
-                    timeout2Received = true;
-                }
-            });
-
-            var onePlayerResigned = false;
-            setup.Player1Connection.On<object>(ServerEventTypes.GameEndedEvent, response =>
-            {
-                Assert.NotNull(response);
-                var contract = JsonConvert.DeserializeObject<EventResponseContract<EventMatchStatePayload>>(response.ToString() ?? "");
-                if (contract?.Payload is EventMatchStatePayload payload)
-                {
-                    Assert.NotNull(payload);
-                    var firstGame = payload.GameRounds?.FirstOrDefault();
-                    Assert.NotNull(firstGame);
-                    Assert.Equal(GamePhase.GameOver, firstGame.Phase);
-                    onePlayerResigned = true;
-                }
-            });
-
-            setup.Player2Connection.On<object>(ServerEventTypes.GameEndedEvent, response =>
-            {
-                Assert.NotNull(response);
-                var contract = JsonConvert.DeserializeObject<EventResponseContract<EventMatchStatePayload>>(response.ToString() ?? "");
-                if (contract?.Payload is EventMatchStatePayload payload)
-                {
-                    Assert.NotNull(payload);
-                    var firstGame = payload.GameRounds?.FirstOrDefault();
-                    Assert.NotNull(firstGame);
-                    Assert.Equal(GamePhase.GameOver, firstGame.Phase);
-                    onePlayerResigned = true;
-                }
-            });
-
-            await setup.Player1Connection.StartAsync(TestContext.Current.CancellationToken);
-            await setup.Player2Connection.StartAsync(TestContext.Current.CancellationToken);
-
-
-            while (!timeout1Received || !timeout2Received)
-            {
-                await Task.Delay(250, TestContext.Current.CancellationToken);
-            }
-
-            Assert.True(timeout1Received);
-            Assert.True(timeout2Received);
-            timeout1Received = false;
-            timeout2Received = false;
-
-            await setup.Player1Connection.InvokeAsync(ServerCommands.JoinMatchCommand, setup.MatchId, setup.Player1.PlayerId.ToString(), TestContext.Current.CancellationToken);
-            await setup.Player2Connection.InvokeAsync(ServerCommands.JoinMatchCommand, setup.MatchId, setup.Player2.PlayerId.ToString(), TestContext.Current.CancellationToken);
-
-            while (!timeout1Received || !timeout2Received)
-            {
-                await Task.Delay(250, TestContext.Current.CancellationToken);
-            }
-
-            Assert.True(timeout1Received);
-            Assert.True(timeout2Received);
-            timeout1Received = false;
-            timeout2Received = false;
-
-            await setup.Player1Connection.InvokeAsync(ServerCommands.StartMatchCommand, setup.MatchId, TestContext.Current.CancellationToken);
-            await setup.Player2Connection.InvokeAsync(ServerCommands.StartMatchCommand, setup.MatchId, TestContext.Current.CancellationToken);
-
-            while (!onePlayerResigned)
-            {
-                await Task.Delay(250, TestContext.Current.CancellationToken);
-            }
-
-            Assert.True(onePlayerResigned);
-        }
+        // Assert
+        Assert.Equal(setup.Player1.PlayerId, payload.ActivePlayer);
+        Assert.Equal(registeredAt.UtcDateTime.AddSeconds(60), payload.TurnExpiration);
+        Assert.Null(payload.EventId);
+        Assert.Null(await matchmaking.FindLobbyAsync(matchId, token));
     }
 }

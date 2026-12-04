@@ -17,7 +17,7 @@ DynamoDB cache table. See the [cache table schema](dynamodb-cache-table.md) and
 | Matchmaking, lobby, and match session | Process memory | DynamoDB through the Lambda API |
 | Current SignalR connection ID | `LocalPlayerConnectionRepository` in this process | The same process-local repository |
 | Turn deadline registration | In-memory cancellation-token registration | Durable DynamoDB registration, checked by generation |
-| Turn warning/expiry callback | Timer task owned by this process | Timer task still owned by this process |
+| Turn warning and expiry | Timer task owned by this process | Due work scanned by each game server |
 | Connection presence | No-op deadline-provider update | DynamoDB presence snapshot with a connection generation |
 | Disconnect grace timer | In-memory timer | In-memory timer; no durable grace-period schedule |
 | SignalR group and event delivery | `IHubContext<MatchLobbyHub>` | The same `IHubContext<MatchLobbyHub>` path |
@@ -28,14 +28,6 @@ data, but does not persist a SignalR `ConnectionId` or the timer task that
 executes a deadline. The current server registers plain SignalR and does not
 configure a backplane here; shared cache data alone does not route group
 messages or callbacks between game-server processes.
-
-Turn deadlines in distributed mode have durable identity and timestamps, but
-the game server schedules their warning and expiry callbacks locally. Startup
-discovery and cross-host claiming of due deadlines are separate recovery work;
-they are not provided merely by selecting `DISTRIBUTED`. A process restart can
-therefore leave durable deadline or disconnected-presence records without a
-local callback until a later connection or state transition restores one.
-Disconnect grace periods themselves are also process-local in both modes.
 
 ## Turn Timer Policy
 
@@ -167,18 +159,21 @@ The callback must not restart grace handling or be treated as a cleanup failure.
 - Matchmaking and session state are read from and committed to DynamoDB through
   Lambda. Session mutations and their turn-deadline/presence changes are
   conditionally committed together.
-- Turn registrations use a persisted generation. A local callback checks that
-  its token is still current and that DynamoDB still contains the same
-  registration generation; a warning is recorded against that generation.
+- Each game server scans due turn registrations at startup and every second.
+  It claims a due warning when its delivery provider resolves the current
+  recipient. If delivery is interrupted, another attempt can claim the
+  warning when the lease expires. Retries carry the same `eventId` in the
+  `TurnTimerEvent` payload. Warnings are eligible only before turn expiry.
+- A worker can apply an expired turn from the committed state even if the
+  original host is gone. If another command changes the revision, the worker
+  reloads the current state while the same deadline generation remains due.
 - The `TURN_PRESENCE` item stores connected state and connection generations,
   not SignalR socket IDs. The hub's socket map and disconnect grace timer
   remain process-local.
-- Durable registrations survive a process stop, but this code does not scan
-  and schedule all due registrations on startup. A reconnect or later session
-  transition can restore the relevant local timer; unattended recovery after a
-  host failure requires the separate due-work worker.
 
 `MatchEventDelivery` sends to the current process's SignalR client/group APIs.
+The durable timeout is committed before that delivery. A player on another
+host can read the updated state through the hub.
 Deployments with multiple game-server processes must configure and verify
 SignalR scale-out independently of the DynamoDB cache provider.
 
@@ -187,9 +182,11 @@ SignalR scale-out independently of the DynamoDB cache provider.
 - [MatchLobbyHub](../src/GammonX/GammonX.Server/MatchLobbyHub.cs) handles the
   SignalR connect/disconnect callbacks.
 - [MatchLifecycleService.Deadlines](../src/GammonX/GammonX.Server/Services/hub/MatchLifecycleService.Deadlines.cs)
-  owns host timers, grace-period resolution, and reconnect deadline restoration.
+  owns local turn timers, grace-period resolution, and timeout actions.
 - [LocalTurnDeadlineRegistration](../src/GammonX/GammonX.Server/Services/local/LocalTurnDeadlineRegistration.cs)
   and [DistTurnDeadlineRegistration](../src/GammonX/GammonX.Server/Services/distributed/DistTurnDeadlineRegistration.cs)
   implement the two deadline providers.
+- [DistTurnDeadlineWorker](../src/GammonX/GammonX.Server/Services/distributed/DistTurnDeadlineWorker.cs)
+  scans distributed registrations and processes due warnings and expirations.
 - [LocalPlayerConnectionRepository](../src/GammonX/GammonX.Server/Services/local/LocalPlayerConnectionRepository.cs)
   stores the current socket mapping in process memory for either provider.

@@ -210,9 +210,9 @@ Attributes: Fingerprint (SHA-256 hex), Revision (number)
 ## Turn Deadlines and Presence
 
 Each player registration tracks the outstanding action, warning time,
-expiration, and a generation used to reject stale scheduled work. Before a
-warning is sent, its due-index sort key uses `WarnAt`; after delivery, it moves
-to `ExpiresAt`.
+expiration, and a generation used to reject stale scheduled work. Its
+due-index sort key initially uses `WarnAt`, moves to `WarningClaimUntil` while
+a worker holds the warning, and moves to `ExpiresAt` after acknowledgment.
 
 ```json
 {
@@ -238,14 +238,23 @@ Each connection records a generation and connected state. Deadline writers
 compare the observed stamp in their transaction, fencing concurrent presence
 changes, including when the item was absent at read time.
 
-The session API exposes `read-deadlines`, `update-presence`, and
-`record-warning` under `/session/{operation}`. Session commits reconcile the
-per-player rows in the same transaction as the new revision. Removing a lobby
-or retiring a session deletes its deadlines and presence row in the retirement
-transaction. A presence update before the first session revision checks that
-the lobby still exists. An expiry-driven write checks the current registration
-generation and expiry time. See the [connection guide](disconnect.md) for
-timer policy and reconnect behavior.
+| Session API operation | Behavior |
+| --- | --- |
+| `read-deadlines` | Read the current registrations for one match. |
+| `update-presence` | Update a connection generation and reconcile the match's registrations. A pre-session update also checks that the lobby exists. |
+| `due-deadlines` | Page through due work using an inclusive `dueThrough` cutoff. Use the returned opaque `cursor` with the same cutoff for the next page. |
+| `claim-warning` | Check the registration generation, current recipient, lobby or session revision, and owed action. Set `WarningClaimId` and hold the warning for up to five seconds, capped by `ExpiresAt`. |
+| `record-warning` | Acknowledge delivery against the registration generation and claim ID. Clear `WarningClaimUntil` and index the registration at expiry. |
+
+The due index provides candidates and may briefly show old entries. Lambda
+reads current items and checks the claim or expiry against its own clock.
+An expiry mutation uses `commit` or `remove` with the deadline fence. Lambda
+validates the outstanding action against the current lobby or session and
+conditions the same transaction on the expected revision, presence stamp,
+registration generation and expiry. The transaction consumes or replaces the
+registration along with the timeout effect. Removing a lobby or retiring a
+session deletes its deadlines and presence row. See the [connection guide](disconnect.md)
+for timer policy and reconnect behavior.
 
 ## Counters and Publications
 
@@ -286,7 +295,7 @@ The index supports three access patterns:
 - **Expiring lobbies:** `GSI1PK = LOBBY_EXPIRY`.
   `GSI1SK` is `{ExpiresAtUtcTicks:D19}#{MatchId:N}`.
 - **Due turn deadlines:** `GSI1PK = TURN_DUE`.
-  `GSI1SK` is `{WarnAtOrExpiresAtUtcTicks:D19}#{MatchId:N}#{PlayerId:N}`.
+  `GSI1SK` is `{NextDueUtcTicks:D19}#{MatchId:N}#{PlayerId:N}`.
 
 All time-index values use fixed-width decimal ticks so DynamoDB string ordering
 matches chronological ordering. To include every item at a cutoff tick, queries
@@ -313,12 +322,13 @@ use the inclusive upper bound `{CutoffUtcTicks:D19}#~`.
 - Query the base table with `PK = MATCH#<MatchId:N>` and the `TURN#` sort-key
   prefix using a strongly consistent read.
 
-### Find Due Warnings or Expirations in Step 7
+### Find Due Warnings or Expirations
 
 - Query `GSI1` with `GSI1PK = TURN_DUE` and
   `GSI1SK <= <NowUtcTicks:D19>#~`.
-- A warning registration moves to its expiry timestamp after the warning is
-  recorded, so the same index can schedule both warning and expiry work.
+- Continue from `LastEvaluatedKey` for subsequent pages. An abandoned warning
+  claim becomes due again at the claim end, or becomes eligible for timeout
+  processing if the turn has expired.
 
 ### Read the Current Session
 
@@ -340,7 +350,5 @@ use the inclusive upper bound `{CutoffUtcTicks:D19}#~`.
 ## Expiration
 
 The initializer leaves DynamoDB TTL disabled. Repository conditions enforce
-ticket inactivity and lobby expiry. The host scheduler checks durable turn
-deadlines before applying an expiry. The time-ordered turn index supports
-[future due-work discovery](poc/stateless-implementation.md#7-recover-and-execute-due-turn-work).
-Session revisions and history pages have no automatic expiration.
+ticket inactivity, lobby expiry, and turn timeouts. Session revisions and
+history pages have no automatic expiration.

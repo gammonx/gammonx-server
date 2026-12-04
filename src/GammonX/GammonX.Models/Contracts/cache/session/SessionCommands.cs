@@ -52,7 +52,13 @@ public static class SessionCommands
     /// <summary>Updates a participant's connection generation and reconciles the match's deadlines in the same transaction.</summary>
     public const string UpdatePresence = "update-presence";
 
-    /// <summary>Records warning delivery for the supplied deadline generation and advances its next due time to expiry.</summary>
+    /// <summary>Pages through registrations that may need warning delivery or timeout processing by the requested cutoff.</summary>
+    public const string DueDeadlines = "due-deadlines";
+
+    /// <summary>Claims a due warning for its current recipient for a bounded interval.</summary>
+    public const string ClaimWarning = "claim-warning";
+
+    /// <summary>Acknowledges a claimed warning and advances its next due time to expiry.</summary>
     public const string RecordWarning = "record-warning";
 
     /// <summary>
@@ -89,6 +95,19 @@ public static class SessionCommands
 
     /// <summary>Gets the command identifiers registered by the session API.</summary>
     public static IReadOnlyList<string> All { get; } = Array.AsReadOnly([
-        Read, Commit, Remove, ReadMutation, ReadDeadlines, UpdatePresence, RecordWarning,
-        Results, AcknowledgeResult, Player, Count, WriteHistory, ReadHistory]);
+        Read,
+        Commit,
+        Remove,
+        ReadMutation,
+        ReadDeadlines,
+        UpdatePresence,
+        DueDeadlines,
+        ClaimWarning,
+        RecordWarning,
+        Results,
+        AcknowledgeResult,
+        Player,
+        Count,
+        WriteHistory,
+        ReadHistory]);
 }

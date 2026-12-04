@@ -14,6 +14,7 @@ using GammonX.Server.Bot;
 using GammonX.Server.Extensions;
 using GammonX.Server.Models;
 using GammonX.Server.Queue;
+using GammonX.Server.Repository;
 using GammonX.Server.Services;
 
 using Microsoft.AspNetCore.SignalR.Client;
@@ -599,7 +600,7 @@ public sealed partial class SessionTests
         }
     }
 
-    private static ServiceProvider Clients(DistMatchmakingStub fixture)
+    private static ServiceProvider Clients(DistMatchmakingStub fixture, IDeadlineEventDelivery? events = null)
     {
         var services = new ServiceCollection();
         var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
@@ -611,6 +612,19 @@ public sealed partial class SessionTests
         services.AddSingleton<GameSessionFactory>();
         services.AddSingleton<IPlayerConnectionRepository, LocalPlayerConnectionRepository>();
         services.AddMatchmakingServices(configuration);
+        if (events != null)
+        {
+            services.AddSingleton(events);
+            services.AddSingleton<IMatchEventDelivery>(events);
+            services.AddSingleton<TimeProvider>(fixture.Clock);
+            services.AddSingleton<ICancellationTokenService, LocalCancelTokenService>();
+            services.AddSingleton<IRepositoryClient, SimpleRepositoryClient>();
+            services.AddSingleton(Mock.Of<IWorkQueueService>());
+            services.AddSingleton<LobbyCleanupService>();
+            services.AddSingleton<BotTurnRecoveryService>();
+            services.AddSingleton<MatchLifecycleService>();
+        }
+
         return services.BuildServiceProvider();
     }
 

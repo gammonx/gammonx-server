@@ -41,6 +41,14 @@ public sealed class TurnRegistrationItemFactory() : DistCacheItemFactory<TurnReg
         {
             attributes[nameof(item.TurnNumber)] = new() { N = turnNumber.ToString(CultureInfo.InvariantCulture) };
         }
+        if (item.WarningClaimId is { } claimId)
+        {
+            attributes[nameof(item.WarningClaimId)] = new(claimId.ToString("D"));
+        }
+        if (item.WarningClaimUntil is { } claimUntil)
+        {
+            attributes[nameof(item.WarningClaimUntil)] = new(DateTimeHelper.FormatUtc(claimUntil.UtcDateTime));
+        }
     }
 
     /// <inheritdoc />
@@ -54,6 +62,8 @@ public sealed class TurnRegistrationItemFactory() : DistCacheItemFactory<TurnReg
             DateTimeHelper.ParseUtc(attributes[nameof(TurnRegistrationItem.ExpiresAt)].S),
             attributes[nameof(TurnRegistrationItem.WarningSent)].BOOL == true,
             attributes.TryGetValue(nameof(TurnRegistrationItem.GameId), out var gameId) ? Guid.Parse(gameId.S) : null,
-            attributes.TryGetValue(nameof(TurnRegistrationItem.TurnNumber), out var turnNumber) ? int.Parse(turnNumber.N, CultureInfo.InvariantCulture) : null);
+            attributes.TryGetValue(nameof(TurnRegistrationItem.TurnNumber), out var turnNumber) ? int.Parse(turnNumber.N, CultureInfo.InvariantCulture) : null,
+            attributes.TryGetValue(nameof(TurnRegistrationItem.WarningClaimId), out var claimId) ? Guid.Parse(claimId.S) : null,
+            attributes.TryGetValue(nameof(TurnRegistrationItem.WarningClaimUntil), out var claimUntil) ? DateTimeHelper.ParseUtc(claimUntil.S) : null);
     }
 }

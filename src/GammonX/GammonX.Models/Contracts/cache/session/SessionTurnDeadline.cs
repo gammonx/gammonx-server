@@ -64,6 +64,11 @@ public sealed record SessionDeadlineFence(
     Guid PlayerId,
     Guid Generation);
 
+/// <summary>Identifies one attempt to deliver a warning to the current connection.</summary>
+/// <param name="Id">Identity reused when retrying the claim or acknowledging delivery.</param>
+/// <param name="ConnectionGeneration">Generation of the intended live recipient.</param>
+public sealed record SessionWarningClaim(Guid Id, Guid ConnectionGeneration);
+
 /// <summary>
 /// Requires a participant's connection generation to remain disconnected before applying a grace-period outcome.
 /// </summary>

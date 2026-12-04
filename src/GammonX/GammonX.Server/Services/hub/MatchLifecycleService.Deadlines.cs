@@ -302,8 +302,7 @@ namespace GammonX.Server.Services
             try
             {
                 await DelayUntilAsync(deadline.WarnAt, cancellation);
-                if (_timeProvider.GetUtcNow() >= deadline.ExpiresAt || !await _turnRegistrations.IsActiveAsync(deadline, forWarning: true, cancellation) ||
-                    _timeProvider.GetUtcNow() >= deadline.ExpiresAt)
+                if (_timeProvider.GetUtcNow() >= deadline.ExpiresAt || !IsLocalDeadlineCurrent(deadline))
                 {
                     return;
                 }
@@ -322,7 +321,6 @@ namespace GammonX.Server.Services
 
                 var response = new EventResponseContract<EventTurnTimerPayload>(ServerEventTypes.TurnTimerEvent, payload);
                 await _events.SendToClientAsync(deadline.ConnectionId, ServerEventTypes.TurnTimerEvent, response, cancellation);
-                await _turnRegistrations.RecordWarningAsync(deadline, cancellation);
             }
             catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
             {
@@ -393,7 +391,7 @@ namespace GammonX.Server.Services
             using var operation = CancellationTokenSource.CreateLinkedTokenSource(_shutdown.Token);
             await using var matchLock = await AcquireDeadlineMatchAsync(matchId, operation, cancellation);
             cancellation.ThrowIfCancellationRequested();
-            if (_timeProvider.GetUtcNow() < deadline.ExpiresAt || !await _turnRegistrations.IsActiveAsync(deadline, forWarning: false, cancellation))
+            if (_timeProvider.GetUtcNow() < deadline.ExpiresAt || !IsLocalDeadlineCurrent(deadline))
             {
                 return;
             }
@@ -407,33 +405,75 @@ namespace GammonX.Server.Services
                 return;
             }
 
-            if (matchLock is IDistributedMatchSessionLease durable && deadline.Generation is Guid generation)
+            if (deadline.Obligation.Action is TurnDeadlineAction.Join or TurnDeadlineAction.StartMatch)
             {
-                var fence = new SessionDeadlineFence(playerId, generation);
-                durable.RequireDeadline(fence);
+                await _lobbyCleanup.TryCleanupUnstartedAsync(matchId, matchLock);
+                return;
             }
 
-            switch (deadline.Obligation.Action)
+            ApplyGameTimeout(match!, playerId, deadline.Obligation.Action);
+            await matchLock.CommitAsync();
+            await SendTimeoutStateAsync(matchLock, match!);
+        }
+
+        internal async Task<bool> TryHandleDistributedTurnTimeoutAsync(SessionTurnDeadline deadline, CancellationToken token)
+        {
+            using var callback = new ServerMetrics.CallbackScope();
+            await using var matchLock = (IDistributedMatchSessionLease)await _matchRepository.AcquireStateAsync(deadline.MatchId, token);
+            var fence = new SessionDeadlineFence(deadline.PlayerId, deadline.Generation);
+            matchLock.RequireDeadline(fence);
+            if (deadline.Action is TurnDeadlineAction.Join or TurnDeadlineAction.StartMatch)
             {
-                case TurnDeadlineAction.Join:
-                case TurnDeadlineAction.StartMatch:
-                    await _lobbyCleanup.TryCleanupUnstartedAsync(matchId, matchLock);
-                    return;
+                return await _lobbyCleanup.TryCleanupUnstartedAsync(deadline.MatchId, matchLock, token);
+            }
+
+            var match = matchLock.Get();
+            var player = GetDeadlinePlayer(match, deadline.PlayerId);
+            var expected = new TurnObligation(deadline.Action, deadline.GameId, deadline.TurnNumber);
+            if (GetTurnObligation(match, player) != expected)
+            {
+                return true;
+            }
+
+            ApplyGameTimeout(match!, deadline.PlayerId, deadline.Action);
+            if (!await matchLock.TryCommitAsync())
+            {
+                return false;
+            }
+
+            await SendTimeoutStateAsync(matchLock, match!);
+            return true;
+        }
+
+        private bool IsLocalDeadlineCurrent(TurnDeadline deadline)
+        {
+            var current = _cancellationTokenService.TryGet(deadline.Key, out var registered) && ReferenceEquals(registered, deadline.Token);
+            return current && !deadline.Token.IsCancellationRequested;
+        }
+
+        private static void ApplyGameTimeout(IMatchSessionModel match, Guid playerId, TurnDeadlineAction action)
+        {
+            switch (action)
+            {
                 case TurnDeadlineAction.AcceptNextGame:
-                    match!.ResignMatch(playerId);
+                    match.ResignMatch(playerId);
                     break;
                 case TurnDeadlineAction.RespondToCube:
                     // A missed cube response passes at the already accepted cube value.
-                    ((IDoubleCubeMatchSession)match!).DeclineDouble(playerId);
+                    ((IDoubleCubeMatchSession)match).DeclineDouble(playerId);
                     break;
                 case TurnDeadlineAction.PlayTurn:
-                    match!.ResignGame(playerId);
+                    match.ResignGame(playerId);
                     break;
+                default:
+                    throw new ArgumentOutOfRangeException(nameof(action), action, null);
             }
+        }
 
-            await matchLock.CommitAsync();
-            var serverEvent = match!.IsMatchOver() ? ServerEventTypes.MatchEndedEvent : ServerEventTypes.GameEndedEvent;
-            await SendMatchState(matchLock, serverEvent, match);
+        private Task SendTimeoutStateAsync(IMatchSessionLease matchLock, IMatchSessionModel match)
+        {
+            var serverEvent = match.IsMatchOver() ? ServerEventTypes.MatchEndedEvent : ServerEventTypes.GameEndedEvent;
+            return SendMatchState(matchLock, serverEvent, match);
         }
 
         private async Task<IMatchSessionLease> AcquireDeadlineMatchAsync(Guid matchId, CancellationTokenSource operation, CancellationToken deadlineCancellation)

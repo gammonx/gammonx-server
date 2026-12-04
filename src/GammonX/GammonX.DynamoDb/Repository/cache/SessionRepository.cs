@@ -55,6 +55,11 @@ public sealed partial class SessionRepository(
             return (TResult)(DistResultBase)await ReadPublicationsAsync(sessionCommand.Id, token);
         }
 
+        if (operation == SessionCommands.DueDeadlines)
+        {
+            return (TResult)(DistResultBase)await ReadDueDeadlinesAsync(sessionCommand, token);
+        }
+
         // All remaining operations address one match or participant.
         if (sessionCommand.Id == Guid.Empty)
         {
@@ -68,6 +73,7 @@ public sealed partial class SessionRepository(
             SessionCommands.Read => await ReadAsync(sessionCommand, token),
             SessionCommands.ReadMutation => await ReadMutationAsync(sessionCommand, null, token),
             SessionCommands.ReadDeadlines => await ReadDeadlinesAsync(sessionCommand.Id, token),
+            SessionCommands.ClaimWarning => await ClaimWarningAsync(sessionCommand, token),
             SessionCommands.RecordWarning => await RecordWarningAsync(sessionCommand, token),
             SessionCommands.AcknowledgeResult => await AcknowledgeAsync(sessionCommand.Id, token),
             SessionCommands.Commit or SessionCommands.Remove or SessionCommands.UpdatePresence => await MutateAsync(operation, sessionCommand, token),
@@ -271,8 +277,7 @@ public sealed partial class SessionRepository(
 
             // Reconcile deadlines from the resulting state in this transaction; a stale connection generation or
             // invalid deadline/disconnect fence turns the whole mutation into a conflict.
-            var resultingState = state ?? previous;
-            if (!await ReconcileDeadlinesAsync(command, lobby, resultingState, retiring, writes, token))
+            if (!await ReconcileDeadlinesAsync(command, lobby, previous, retiring, writes, token))
             {
                 return await ConflictOrReplayAsync(command, fingerprint, observed, token);
             }

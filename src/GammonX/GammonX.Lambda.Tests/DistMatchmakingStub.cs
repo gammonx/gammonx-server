@@ -51,6 +51,7 @@ internal sealed class DistMatchmakingStub : IAsyncDisposable
     internal ConcurrentDictionary<Guid, double> Ratings { get; } = new();
     internal ConcurrentDictionary<Guid, int> RatingReads { get; } = new();
     internal bool FailStatusReads { get; set; }
+    internal Func<CancellationToken, Task>? BeforeTimeoutCommit { get; set; }
     internal HttpClient Gateway { get; } = new();
     internal Guid? DroppedRequest { get; private set; }
     internal AdjustableClock Clock { get; } = new();
@@ -245,6 +246,12 @@ internal sealed class DistMatchmakingStub : IAsyncDisposable
             Headers = http.Request.Headers.ToDictionary(header => header.Key, header => header.Value.ToString()),
             Body = await reader.ReadToEndAsync(http.RequestAborted)
         };
+        if (BeforeTimeoutCommit is { } beforeTimeout && request.Path == $"/session/{SessionCommands.Commit}" &&
+            JsonSerializer.Deserialize<DistSessionCommand>(request.Body, JsonSerializerOptions.Web)?.Deadline != null)
+        {
+            await beforeTimeout(http.RequestAborted);
+        }
+
         var result = await Program.HandleGatewayRequestAsync(_context, _gateway.Services, request);
         if (Volatile.Read(ref _dropCommit) is { } dropCommit && request.Path == $"/session/{SessionCommands.Commit}" && result.StatusCode == 200 &&
             JsonSerializer.Deserialize<DistSessionCommand>(request.Body, JsonSerializerOptions.Web)!.RequestId.ToString("D") == dropCommit)

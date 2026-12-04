@@ -51,6 +51,7 @@ internal static class MatchmakingServiceExtensions
         services.AddSingleton<IMatchSessionRepository>(provider => provider.GetRequiredService<DistMatchSessionRepository>());
         services.AddSingleton<ITurnDeadlineRegistration, DistTurnDeadlineRegistration>();
         services.AddHostedService<DistSessionPublicationWorker>();
+        services.AddHostedService<DistTurnDeadlineWorker>();
         
         foreach (var mode in new[] { MatchModus.Normal, MatchModus.Ranked, MatchModus.Bot })
         {

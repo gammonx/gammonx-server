@@ -51,4 +51,12 @@ namespace GammonX.Server.Services
             string groupName,
             CancellationToken cancellationToken = default);
     }
+
+    internal interface IDeadlineEventDelivery : IMatchEventDelivery
+    {
+        /// <summary>Resolves the live recipient and connection generation for a distributed turn warning.</summary>
+        /// <param name="playerId">The human participant whose deadline is due.</param>
+        /// <returns>The current delivery address and generation, or null if this delivery provider cannot reach the recipient.</returns>
+        (string ConnectionId, Guid ConnectionGeneration)? FindDeadlineRecipient(Guid playerId);
+    }
 }

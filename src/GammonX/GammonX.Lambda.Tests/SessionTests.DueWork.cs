@@ -1,0 +1,348 @@
+using GammonX.Models.Contracts;
+using GammonX.Models.Enums;
+
+using GammonX.Server;
+using GammonX.Server.Contracts;
+using GammonX.Server.Services;
+
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+
+using Xunit;
+
+namespace GammonX.Lambda.Tests;
+
+public sealed partial class SessionTests
+{
+    [Fact]
+    public async Task JoinDeadlineSurvivesHostStopsBeforeWarningAndBeforeExpiry()
+    {
+        // Arrange
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(45));
+        var token = timeout.Token;
+        await using var fixture = new DistMatchmakingStub();
+        await fixture.StartAsync(token);
+        var player = Guid.NewGuid();
+        var opponent = Guid.NewGuid();
+        var generation = Guid.NewGuid();
+        var id = await CreateLobbyAsync(fixture, Normal, player, opponent, token);
+        using var initialHost = Clients(fixture, new DeadlineDeliveryStub());
+        await ChangePresenceAsync(initialHost, id, player, generation, true, token);
+        var initial = DeadlineWorker(initialHost);
+        await initial.StartAsync(token);
+        var deadline = Assert.Single(await ReadDeadlinesAsync(initialHost, id, token));
+
+        // Act
+        await initial.StopAsync(token);
+        var warning = new TaskCompletionSource<EventTurnTimerPayload>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var events = new DeadlineDeliveryStub(player, generation, warning);
+        using var warningHost = Clients(fixture, events);
+        var warningWorker = DeadlineWorker(warningHost);
+        await warningWorker.StartAsync(token);
+        fixture.Clock.Advance(TimeSpan.FromSeconds(31));
+        var payload = await warning.Task.WaitAsync(token);
+        while (!Assert.Single(await ReadDeadlinesAsync(warningHost, id, token)).WarningSent)
+        {
+            await Task.Delay(TimeSpan.FromMilliseconds(20), token);
+        }
+        await warningWorker.StopAsync(token);
+
+        using var expiryHost = Clients(fixture, new DeadlineDeliveryStub());
+        fixture.Clock.Advance(TimeSpan.FromSeconds(30));
+        await DeadlineWorker(expiryHost).ProcessDueAsync(token);
+
+        // Assert
+        Assert.Equal(deadline.Generation, payload.EventId);
+        Assert.Equal(deadline.ExpiresAt.UtcDateTime, payload.TurnExpiration);
+        Assert.Empty(await ReadDeadlinesAsync(expiryHost, id, token));
+        Assert.Equal(CacheOperationOutcome.Missing, (await fixture.CommandAsync(LobbyCommands.Lobby, new(id), null, token)).Outcome);
+    }
+
+    [Fact]
+    public async Task InterruptedWarningIsReclaimedWithTheSameIdentityAndOriginalJoinExpiry()
+    {
+        // Arrange
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(45));
+        var token = timeout.Token;
+        await using var fixture = new DistMatchmakingStub();
+        await fixture.StartAsync(token);
+        var player = Guid.NewGuid();
+        var opponent = Guid.NewGuid();
+        var generation = Guid.NewGuid();
+        var id = await CreateLobbyAsync(fixture, Normal, player, opponent, token);
+        var firstWarning = new TaskCompletionSource<EventTurnTimerPayload>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var secondWarning = new TaskCompletionSource<EventTurnTimerPayload>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var firstEvents = new DeadlineDeliveryStub(player, generation, firstWarning, interrupt: true);
+        var secondEvents = new DeadlineDeliveryStub(player, generation, secondWarning);
+        using var first = Clients(fixture, firstEvents);
+        using var second = Clients(fixture, secondEvents);
+        await ChangePresenceAsync(first, id, player, generation, true, token);
+        var deadline = Assert.Single(await ReadDeadlinesAsync(second, id, token));
+        var original = DeadlineWorker(first);
+        var recovery = DeadlineWorker(second);
+
+        // Act
+        fixture.Clock.Advance(TimeSpan.FromSeconds(31));
+        await original.StartAsync(token);
+        var interrupted = await firstWarning.Task.WaitAsync(token);
+        await recovery.ProcessDueAsync(token);
+        Assert.False(secondWarning.Task.IsCompleted);
+        await original.StopAsync(token);
+        Assert.False(Assert.Single(await ReadDeadlinesAsync(second, id, token)).WarningSent);
+
+        fixture.Clock.Advance(TimeSpan.FromSeconds(6));
+        await recovery.ProcessDueAsync(token);
+        var delivered = await secondWarning.Task.WaitAsync(token);
+        var acknowledged = Assert.Single(await ReadDeadlinesAsync(second, id, token));
+        Assert.True(acknowledged.WarningSent);
+        fixture.Clock.Advance(TimeSpan.FromSeconds(24));
+        await recovery.ProcessDueAsync(token);
+
+        // Assert
+        Assert.Equal(deadline.Generation, interrupted.EventId);
+        Assert.Equal(interrupted.EventId, delivered.EventId);
+        Assert.Equal(deadline.ExpiresAt.UtcDateTime, interrupted.TurnExpiration);
+        Assert.Equal(interrupted.TurnExpiration, delivered.TurnExpiration);
+        Assert.Equal(deadline.ExpiresAt, acknowledged.ExpiresAt);
+        Assert.Empty(await ReadDeadlinesAsync(second, id, token));
+        Assert.Equal(CacheOperationOutcome.Missing, (await fixture.CommandAsync(LobbyCommands.Lobby, new(id), null, token)).Outcome);
+        Assert.NotEqual(id, await CreateLobbyAsync(fixture, Normal, player, opponent, token));
+    }
+
+    [Fact]
+    public async Task TwoLateWorkersFinishOneGameAfterTheOriginalWorkerStopsDuringCommit()
+    {
+        // Arrange
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(45));
+        var token = timeout.Token;
+        await using var fixture = new DistMatchmakingStub();
+        await fixture.StartAsync(token);
+        var events = new DeadlineDeliveryStub();
+        using var originalHost = Clients(fixture, events);
+        using var leftHost = Clients(fixture, events);
+        using var rightHost = Clients(fixture, events);
+        var (id, _, _) = await StartTimedGameAsync(fixture, originalHost, token);
+        var deadline = Assert.Single(await ReadDeadlinesAsync(leftHost, id, token));
+        var atCommit = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var block = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        fixture.BeforeTimeoutCommit = cancellation =>
+        {
+            atCommit.TrySetResult();
+            return block.Task.WaitAsync(cancellation);
+        };
+
+        // Act
+        fixture.Clock.Advance(TimeSpan.FromSeconds(61));
+        var original = DeadlineWorker(originalHost);
+        await original.StartAsync(token);
+        await atCommit.Task.WaitAsync(token);
+        await original.StopAsync(token);
+        var beforeRecovery = await Repository(leftHost).GetAsync(id);
+        Assert.NotEqual(GamePhase.GameOver, beforeRecovery!.GetGameSession(1)!.Phase);
+        Assert.Equal(deadline, Assert.Single(await ReadDeadlinesAsync(leftHost, id, token)));
+
+        var bothWorkersAtCommit = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var commits = 0;
+        fixture.BeforeTimeoutCommit = cancellation =>
+        {
+            if (Interlocked.Increment(ref commits) == 2)
+            {
+                bothWorkersAtCommit.TrySetResult();
+            }
+            return bothWorkersAtCommit.Task.WaitAsync(cancellation);
+        };
+        await Task.WhenAll(DeadlineWorker(leftHost).ProcessDueAsync(token), DeadlineWorker(rightHost).ProcessDueAsync(token));
+
+        // Assert
+        var finished = await Repository(rightHost).GetAsync(id);
+        Assert.Equal(GamePhase.GameOver, finished!.GetGameSession(1)!.Phase);
+        var remaining = await ReadDeadlinesAsync(rightHost, id, token);
+        Assert.Equal(2, remaining.Length);
+        Assert.All(remaining, next =>
+        {
+            Assert.Equal(TurnDeadlineAction.AcceptNextGame, next.Action);
+            Assert.NotEqual(deadline.Generation, next.Generation);
+        });
+        var resultPage = await Repository(leftHost).ListPublicationsAsync(Guid.Empty, token);
+        var result = Assert.Single(resultPage.Publications!);
+        Assert.Equal(id, result.MatchId);
+        Assert.Equal(1, result.GameRound);
+        Assert.Equal(0, events.WarningLookups);
+    }
+
+    [Theory]
+    [InlineData("end turn")]
+    [InlineData("disconnect")]
+    [InlineData("move")]
+    public async Task TimeoutRetriesOnlyWhileTheCurrentObligationRemains(string concurrentCommand)
+    {
+        // Arrange
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(45));
+        var token = timeout.Token;
+        await using var fixture = new DistMatchmakingStub();
+        await fixture.StartAsync(token);
+        using var first = Clients(fixture, new DeadlineDeliveryStub());
+        using var second = Clients(fixture);
+        var (id, player, opponent) = await StartTimedGameAsync(fixture, first, token);
+        var connection = Guid.NewGuid();
+        await ChangePresenceAsync(second, id, player, connection, true, token);
+        var deadline = Assert.Single(await ReadDeadlinesAsync(first, id, token));
+        var atCommit = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseCommit = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        fixture.BeforeTimeoutCommit = cancellation =>
+        {
+            atCommit.TrySetResult();
+            return releaseCommit.Task.WaitAsync(cancellation);
+        };
+
+        // Act
+        fixture.Clock.Advance(TimeSpan.FromSeconds(61));
+        var stale = DeadlineWorker(first).ProcessDueAsync(token);
+        await atCommit.Task.WaitAsync(token);
+        if (concurrentCommand == "disconnect")
+        {
+            await ChangePresenceAsync(second, id, player, connection, false, token);
+        }
+        else
+        {
+            await using var lease = await Repository(second).AcquireStateAsync(id, token);
+            var match = lease.Get()!;
+            match.RollDices(player);
+            var move = match.GetGameState(player).MoveSequences.First().Moves.First();
+            match.MoveCheckers(player, move.From, move.To);
+            if (concurrentCommand == "end turn")
+            {
+                while (!match.CanEndTurn(player))
+                {
+                    move = match.GetGameState(player).MoveSequences.First().Moves.First();
+                    match.MoveCheckers(player, move.From, move.To);
+                }
+                match.EndTurn(player);
+            }
+            await lease.CommitAsync();
+        }
+        releaseCommit.TrySetResult();
+        await stale;
+
+        // Assert
+        var current = await Repository(second).GetAsync(id);
+        var resultPage = await Repository(second).ListPublicationsAsync(Guid.Empty, token);
+        if (concurrentCommand == "move")
+        {
+            Assert.Equal(GamePhase.GameOver, current!.GetGameSession(1)!.Phase);
+            Assert.Single(resultPage.Publications!);
+            return;
+        }
+
+        Assert.NotEqual(GamePhase.GameOver, current!.GetGameSession(1)!.Phase);
+        var registrations = await ReadDeadlinesAsync(second, id, token);
+        if (concurrentCommand == "disconnect")
+        {
+            Assert.Empty(registrations);
+        }
+        else
+        {
+            var next = Assert.Single(registrations);
+            Assert.Equal(opponent, next.PlayerId);
+            Assert.NotEqual(deadline.Generation, next.Generation);
+        }
+        Assert.Empty(resultPage.Publications!);
+    }
+
+    [Fact]
+    public async Task DueDiscoveryPagesAcrossRegistrationsWithTheSameCutoff()
+    {
+        // Arrange
+        var token = TestContext.Current.CancellationToken;
+        await using var fixture = new DistMatchmakingStub();
+        await fixture.StartAsync(token);
+        using var services = Clients(fixture);
+        var expected = new List<Guid>();
+        for (var index = 0; index < 17; index++)
+        {
+            var first = Guid.NewGuid();
+            var second = Guid.NewGuid();
+            var id = await CreateLobbyAsync(fixture, Normal, first, second, token);
+            await ChangePresenceAsync(services, id, first, Guid.NewGuid(), true, token);
+            await ChangePresenceAsync(services, id, second, Guid.NewGuid(), true, token);
+            expected.Add(first);
+            expected.Add(second);
+        }
+
+        // Act
+        fixture.Clock.Advance(TimeSpan.FromSeconds(31));
+        var query = new DistSessionCommand(DueThrough: fixture.Clock.GetUtcNow());
+        var firstPage = await SendSessionAsync(services, SessionCommands.DueDeadlines, query, token);
+        Assert.NotNull(firstPage.Cursor);
+        var next = query with { Cursor = firstPage.Cursor };
+        var secondPage = await SendSessionAsync(services, SessionCommands.DueDeadlines, next, token);
+
+        // Assert
+        Assert.Equal(32, firstPage.Deadlines!.Length);
+        Assert.Null(secondPage.Cursor);
+        var players = firstPage.Deadlines.Concat(secondPage.Deadlines!).Select(deadline => deadline.PlayerId);
+        Assert.Equal(expected.Order(), players.Order());
+        var mismatched = next with { DueThrough = query.DueThrough!.Value.AddTicks(1) };
+        await Assert.ThrowsAsync<ArgumentException>(() => SendSessionAsync(services, SessionCommands.DueDeadlines, mismatched, token));
+    }
+
+    private static DistTurnDeadlineWorker DeadlineWorker(ServiceProvider services)
+    {
+        return services.GetServices<IHostedService>().OfType<DistTurnDeadlineWorker>().Single();
+    }
+
+    private static async Task<(Guid MatchId, Guid Player, Guid Opponent)> StartTimedGameAsync(
+        DistMatchmakingStub fixture, ServiceProvider services, CancellationToken token)
+    {
+        var repository = Repository(services);
+        var (id, player, opponent) = await SaveJoinedMatchAsync(fixture, repository, Normal, token);
+        await using var lease = await repository.AcquireStateAsync(id, token);
+        var match = lease.Get()!;
+        match.Player1.AcceptNextGame();
+        match.Player2.AcceptNextGame();
+        match.StartMatch(player);
+        await lease.CommitAsync();
+        return (id, player, opponent);
+    }
+
+    private sealed class DeadlineDeliveryStub(Guid? playerId = null, Guid generation = default,
+        TaskCompletionSource<EventTurnTimerPayload>? warning = null, bool interrupt = false) : IDeadlineEventDelivery
+    {
+        private const string Connection = "current-socket";
+        private int _warningLookups;
+
+        internal int WarningLookups => Volatile.Read(ref _warningLookups);
+
+        public (string ConnectionId, Guid ConnectionGeneration)? FindDeadlineRecipient(Guid player)
+        {
+            Interlocked.Increment(ref _warningLookups);
+            return player == playerId ? (Connection, generation) : null;
+        }
+
+        public Task SendToClientAsync<T>(string connectionId, string name, EventResponseContract<T> response,
+            CancellationToken token) where T : EventPayloadBase
+        {
+            if (connectionId == Connection && name == ServerEventTypes.TurnTimerEvent && response.Payload is EventTurnTimerPayload payload)
+            {
+                warning?.TrySetResult(payload);
+                return interrupt ? Task.Delay(Timeout.InfiniteTimeSpan, token) : Task.CompletedTask;
+            }
+
+            return Task.CompletedTask;
+        }
+
+        public Task SendToGroupAsync<T>(string group, string name, EventResponseContract<T> response, CancellationToken token) where T : EventPayloadBase
+        {
+            return Task.CompletedTask;
+        }
+
+        public Task RemoveFromGroupAsync(string connectionId, string group, CancellationToken token)
+        {
+            return Task.CompletedTask;
+        }
+    }
+}

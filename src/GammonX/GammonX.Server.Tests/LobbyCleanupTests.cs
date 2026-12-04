@@ -66,7 +66,8 @@ namespace GammonX.Server.Tests
             var hub = new Mock<IHubContext<MatchLobbyHub>>();
             hub.SetupGet(value => value.Clients).Returns(clients.Object);
             hub.SetupGet(value => value.Groups).Returns(_groups.Object);
-            return (mode, lobby!, new LobbyCleanupService(mode, _matches, _connections, _timers, new MatchEventDelivery(hub.Object)), queueIds);
+            var delivery = new MatchEventDelivery(hub.Object, _connections);
+            return (mode, lobby!, new LobbyCleanupService(mode, _matches, _connections, _timers, delivery), queueIds);
         }
 
         [Theory]

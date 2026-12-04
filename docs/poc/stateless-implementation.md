@@ -64,8 +64,8 @@ The transitions must meet both requirements below.
 
 ### 7. Recover and execute due turn work
 
-- [ ] On startup and periodically, page through due registrations using the lobby client. Lambda queries the index and conditionally claims the current generation and obligation. Use a bounded, recoverable claim for warning delivery, resolve the current recipient through the delivery interface and suppress warnings after expiry. Give retried warning events a stable identity.
-- [ ] At expiry, condition one transaction on the current generation, due time, valid lobby/session revision and outstanding obligation. Apply the existing timeout action and retire or replace the registration together. Retry conflicts against current state. A failed worker leaves due work discoverable. TTL is reserved for eventual record cleanup.
+- [x] On startup and periodically, page through due registrations through the session cache API. Lambda queries the index and conditionally claims the current generation and obligation. Use a bounded, recoverable claim for warning delivery, resolve the current recipient through the delivery interface and suppress warnings after expiry. Give retried warning events a stable identity.
+- [x] At expiry, condition one transaction on the current generation, due time, valid lobby/session revision and outstanding obligation. Apply the existing timeout action and retire or replace the registration together. Retry conflicts against current state. A failed worker leaves due work discoverable. TTL is reserved for eventual record cleanup.
 - **Completion check.** Extend `TurnTimerIntegrationTests` with two workers and a controlled clock. Stop one before warning, between warning and expiry, and during timeout processing. Verify original deadlines, no forfeiture after a superseding move or disconnect, and one timeout effect when both workers wake late. Cover both a pre-session join and an active game.
 
 ### 8. Verify and rehearse provider cutover
@@ -76,11 +76,17 @@ The transitions must meet both requirements below.
 
 ### Agent handover
 
-**Resume at step 7.** `GAME_SERVICE__CACHE_TYPE` selects the session, matchmaking and deadline providers together. Distributed hosts use the session HTTP client to load durable registrations for their existing warning and expiry callbacks.
+**Resume at step 8.** `GAME_SERVICE__CACHE_TYPE` selects the session, matchmaking and deadline providers together. Distributed hosts use the session HTTP client to scan for and process due turn work.
+
+#### Step 7 due turn work
+
+The [connection guide](../disconnect.md#distributed) documents worker recovery and SignalR delivery. The [cache schema](../dynamodb-cache-table.md#turn-deadlines-and-presence) documents discovery, warning claims, and fenced timeout transactions.
+
+[SessionTests.DueWork](../../src/GammonX/GammonX.Lambda.Tests/SessionTests.DueWork.cs) exercises workers through the session HTTP client, Lambda dispatcher, and DynamoDB Local. It covers paging, host stops before warning and during warning or timeout processing, original join expiry, a race between two late workers, and timeout conflicts with a move or disconnect. [TurnTimerIntegrationTests](../../src/GammonX/GammonX.Server.Tests/Integration/TurnTimerIntegrationTests.cs) verifies warning and expiry through SignalR with the local provider and a controlled clock.
 
 #### Step 6 deadline registration
 
-The [cache schema](../dynamodb-cache-table.md#turn-deadlines-and-presence) documents the registration records, transaction conditions and API routes. The [connection guide](../disconnect.md) covers cancellation, reconnect, host shutdown and process-local delivery. Startup discovery, cross-host claims and retries of due work are part of step 7.
+The [cache schema](../dynamodb-cache-table.md#turn-deadlines-and-presence) documents the registration records, transaction conditions and API routes. The [connection guide](../disconnect.md) covers cancellation, reconnect, host shutdown and process-local delivery.
 
 [SessionTests.Deadlines](../../src/GammonX/GammonX.Lambda.Tests/SessionTests.Deadlines.cs) covers the durable lifecycle with a controlled clock and independent readers. [SessionTests](../../src/GammonX/GammonX.Lambda.Tests/SessionTests.cs) exercises a dropped commit response and a game-server restart through SignalR.
 

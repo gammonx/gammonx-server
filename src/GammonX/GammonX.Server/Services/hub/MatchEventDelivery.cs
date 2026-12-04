@@ -10,8 +10,20 @@ using Microsoft.AspNetCore.SignalR;
 namespace GammonX.Server.Services;
 
 /// <inheritdoc />
-internal sealed class MatchEventDelivery(IHubContext<MatchLobbyHub> hubContext) : IMatchEventDelivery
+internal sealed class MatchEventDelivery(IHubContext<MatchLobbyHub> hubContext, IPlayerConnectionRepository connections) : IDeadlineEventDelivery
 {
+    /// <inheritdoc />
+    public (string ConnectionId, Guid ConnectionGeneration)? FindDeadlineRecipient(Guid playerId)
+    {
+        var connection = connections.Get(playerId);
+        if (connection is { IsBot: false, ConnectionId.Length: > 0, DeadlineConnectionGeneration: Guid generation })
+        {
+            return (connection.ConnectionId, generation);
+        }
+
+        return null;
+    }
+
     /// <inheritdoc />
     public async Task SendToClientAsync<T>(
         string connectionId,

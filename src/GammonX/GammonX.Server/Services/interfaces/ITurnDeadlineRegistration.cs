@@ -24,24 +24,6 @@ internal interface ITurnDeadlineRegistration
         DateTimeOffset expiresAt);
 
     /// <summary>
-    /// Determines whether the deadline is still active. In distributed mode the session transaction owns its durable registration.
-    /// </summary>
-    /// <param name="deadline">The turn deadline.</param>
-    /// <param name="forWarning">Indicates whether the check is for a warning.</param>
-    /// <param name="cancellationToken">The cancellation token.</param>
-    /// <returns>A task representing the asynchronous operation.</returns>
-    ValueTask<bool> IsActiveAsync(TurnDeadline deadline, bool forWarning, CancellationToken cancellationToken);
-
-    /// <summary>
-    /// Records that a warning has been sent for the specified deadline.
-    /// In distributed mode the session transaction owns its durable registration.
-    /// </summary>
-    /// <param name="deadline">The turn deadline.</param>
-    /// <param name="cancellationToken">The cancellation token.</param>
-    /// <returns>A task representing the asynchronous operation.</returns>
-    ValueTask RecordWarningAsync(TurnDeadline deadline, CancellationToken cancellationToken);
-
-    /// <summary>
     /// Updates the presence of a player in a match session. In distributed mode the session transaction owns its durable registration.
     /// </summary>
     /// <param name="matchId">The ID of the match session.</param>

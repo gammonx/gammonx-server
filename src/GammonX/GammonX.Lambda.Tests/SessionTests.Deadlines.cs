@@ -166,8 +166,10 @@ public sealed partial class SessionTests
 
         var original = Assert.Single(await ReadDeadlinesAsync(reader, id, token));
         var originalFence = new SessionDeadlineFence(player, original.Generation);
-        var warning = new DistSessionCommand(id, Deadline: originalFence);
+        var claim = new SessionWarningClaim(Guid.NewGuid(), first);
+        var warning = new DistSessionCommand(id, Deadline: originalFence, WarningClaim: claim);
         fixture.Clock.Advance(TimeSpan.FromSeconds(30));
+        Assert.Equal(CacheOperationOutcome.Ok, (await SendSessionAsync(writer, SessionCommands.ClaimWarning, warning, token)).Outcome);
         Assert.Equal(CacheOperationOutcome.Ok, (await SendSessionAsync(writer, SessionCommands.RecordWarning, warning, token)).Outcome);
         Assert.True(Assert.Single(await ReadDeadlinesAsync(reader, id, token)).WarningSent);
         var sort = $"TURN#{player:N}";

@@ -13,17 +13,23 @@ namespace GammonX.DynamoDb.Repository;
 
 public sealed partial class SessionRepository
 {
+    private const string ExpiredDeadlineCondition = "Generation = :generation AND ExpiresAt <= :now";
+
     private sealed record Presence(Guid Generation, bool Connected);
 
     private readonly record struct Obligation(TurnDeadlineAction Action, Guid? GameId = null, int? TurnNumber = null);
 
     private async Task<DistSessionResult> ReadDeadlinesAsync(Guid matchId, CancellationToken token)
     {
-        // Expose persisted registrations as the public deadline contract, parsing the stored action name back to its enum.
         var registrations = await ReadRegistrationsAsync(matchId, token);
-        var deadlines = registrations.Select(item => new SessionTurnDeadline(item.MatchId, item.PlayerId, item.Generation,
-            Enum.Parse<TurnDeadlineAction>(item.Action), item.WarnAt, item.ExpiresAt, item.WarningSent, item.GameId, item.TurnNumber)).ToArray();
+        var deadlines = registrations.Select(ToDeadline).ToArray();
         return new(CacheOperationOutcome.Ok, Deadlines: deadlines);
+    }
+
+    private static SessionTurnDeadline ToDeadline(TurnRegistrationItem item)
+    {
+        return new(item.MatchId, item.PlayerId, item.Generation, Enum.Parse<TurnDeadlineAction>(item.Action),
+            item.WarnAt, item.ExpiresAt, item.WarningSent, item.GameId, item.TurnNumber);
     }
 
     private async Task<TurnRegistrationItem[]> ReadRegistrationsAsync(Guid matchId, CancellationToken token)
@@ -45,17 +51,23 @@ public sealed partial class SessionRepository
         return result.Items?.Select(factory.CreateItem).ToArray() ?? [];
     }
 
-    private async Task<bool> ReconcileDeadlinesAsync(DistSessionCommand command, LobbyItem? lobby, SessionState? state, bool retiring,
-        List<TransactWriteItem> writes, CancellationToken token)
+    private async Task<(Dictionary<string, AttributeValue> Key, AttributeValue? Stamp, Dictionary<Guid, Presence> Players)> ReadPresenceAsync(
+        Guid matchId, CancellationToken token)
     {
-        // Read the connection snapshot and capture its stamp so the transaction can detect any concurrent update.
-        var key = CacheKeyFactory.TurnPresenceKey(command.Id);
+        var key = CacheKeyFactory.TurnPresenceKey(matchId);
         var presenceRequest = new GetItemRequest { TableName = _table, Key = key, ConsistentRead = true };
         var row = (await db.GetItemAsync(presenceRequest, token)).Item;
         var stamp = row?.GetValueOrDefault("Stamp");
+        var players = stamp == null ? new Dictionary<Guid, Presence>() : JsonSerializer.Deserialize<Dictionary<Guid, Presence>>(row!["Connections"].S)!;
+        return (key, stamp, players);
+    }
+
+    private async Task<bool> ReconcileDeadlinesAsync(DistSessionCommand command, LobbyItem? lobby, SessionState? previous, bool retiring,
+        List<TransactWriteItem> writes, CancellationToken token)
+    {
+        var (key, stamp, players) = await ReadPresenceAsync(command.Id, token);
         var condition = stamp == null ? Absent : "Stamp = :stamp";
         var values = stamp == null ? null : new Dictionary<string, AttributeValue> { [":stamp"] = stamp };
-        var players = stamp == null ? new Dictionary<Guid, Presence>() : JsonSerializer.Deserialize<Dictionary<Guid, Presence>>(row!["Connections"].S)!;
         // A disconnect fence is valid only for the same connection generation that is still marked disconnected.
         if (command.Disconnects != null && command.Disconnects.Any(fence => !players.TryGetValue(fence.PlayerId, out var connection) ||
                 connection.Connected || connection.Generation != fence.ConnectionGeneration))
@@ -65,11 +77,20 @@ public sealed partial class SessionRepository
 
         var registrations = await ReadRegistrationsAsync(command.Id, token);
         var now = clock.GetUtcNow();
-        // Deadline-triggered mutations must still match an expired registration, not a renewed/replaced generation.
-        if (command.Deadline is { } fence && !registrations.Any(item => item.PlayerId == fence.PlayerId &&
-                item.Generation == fence.Generation && item.ExpiresAt <= now))
+        var state = command.State ?? previous;
+        if (command.Deadline is { } fence)
         {
-            return false;
+            var deadline = registrations.SingleOrDefault(item => item.PlayerId == fence.PlayerId && item.Generation == fence.Generation);
+            if (deadline == null || deadline.ExpiresAt > now || !StillOwes(deadline, lobby, previous, players))
+            {
+                return false;
+            }
+
+            var abandonLobby = Enum.Parse<TurnDeadlineAction>(deadline.Action) is TurnDeadlineAction.Join or TurnDeadlineAction.StartMatch;
+            if (abandonLobby != command.UnstartedOnly || (!abandonLobby && command.State == null))
+            {
+                return false;
+            }
         }
 
         // Every writer that changes the registrations advances or deletes the stamp. This also fences reads of absent rows.
@@ -81,7 +102,7 @@ public sealed partial class SessionRepository
             writes.Add(presenceDelete);
             foreach (var player in Humans(lobby, state).Union(registrations.Select(item => item.PlayerId)))
             {
-                writes.Add(Delete(CacheKeyFactory.TurnKey(command.Id, player), null));
+                writes.Add(DeleteDeadline(command, player, now));
             }
 
             return true;
@@ -119,6 +140,11 @@ public sealed partial class SessionRepository
                 // Keep an unchanged obligation's original deadline unless this event explicitly requires a fresh window.
                 if (!replace && registration?.Action == action && registration.GameId == owed.GameId && registration.TurnNumber == owed.TurnNumber)
                 {
+                    // A timeout must consume its obligation in the same transaction as the state change.
+                    if (command.Deadline?.PlayerId == player)
+                    {
+                        return false;
+                    }
                     continue;
                 }
 
@@ -126,12 +152,18 @@ public sealed partial class SessionRepository
                 // Warn halfway through the action window and expire at its end.
                 var item = new TurnRegistrationItem(command.Id, player, Guid.NewGuid(), action, now + duration / 2,
                     now + duration, false, owed.GameId, owed.TurnNumber);
-                writes.Add(Put(item, null));
+                var write = Put(item, null);
+                if (command.Deadline is { } timeout && timeout.PlayerId == player)
+                {
+                    write.Put.ConditionExpression = ExpiredDeadlineCondition;
+                    write.Put.ExpressionAttributeValues = ExpiredDeadlineValues(timeout, now);
+                }
+                writes.Add(write);
                 changed = true;
             }
             else if (registration != null)
             {
-                writes.Add(Delete(CacheKeyFactory.TurnKey(command.Id, player), null));
+                writes.Add(DeleteDeadline(command, player, now));
                 changed = true;
             }
         }
@@ -139,7 +171,7 @@ public sealed partial class SessionRepository
         // Any registrations left over belong to players no longer holding an obligation.
         foreach (var player in existing.Keys)
         {
-            writes.Add(Delete(CacheKeyFactory.TurnKey(command.Id, player), null));
+            writes.Add(DeleteDeadline(command, player, now));
             changed = true;
         }
 
@@ -157,6 +189,39 @@ public sealed partial class SessionRepository
         }
 
         return true;
+    }
+
+    private TransactWriteItem DeleteDeadline(DistSessionCommand command, Guid player, DateTimeOffset now)
+    {
+        var key = CacheKeyFactory.TurnKey(command.Id, player);
+        if (command.Deadline is { } fence && fence.PlayerId == player)
+        {
+            var write = Delete(key, ExpiredDeadlineCondition);
+            write.Delete.ExpressionAttributeValues = ExpiredDeadlineValues(fence, now);
+            return write;
+        }
+
+        return Delete(key, null);
+    }
+
+    private static Dictionary<string, AttributeValue> ExpiredDeadlineValues(SessionDeadlineFence fence, DateTimeOffset now)
+    {
+        return new()
+        {
+            [":generation"] = new(fence.Generation.ToString("D")),
+            [":now"] = new(DateTimeHelper.FormatUtc(now.UtcDateTime))
+        };
+    }
+
+    private static bool StillOwes(TurnRegistrationItem item, LobbyItem? lobby, SessionState? state, Dictionary<Guid, Presence> players)
+    {
+        if (state?.EndedAt != null || !Humans(lobby, state).Contains(item.PlayerId) || players.Values.Any(presence => !presence.Connected))
+        {
+            return false;
+        }
+
+        var obligation = GetObligation(lobby, state, item.PlayerId, players.ContainsKey(item.PlayerId));
+        return obligation is { } owed && owed.Action.ToString() == item.Action && owed.GameId == item.GameId && owed.TurnNumber == item.TurnNumber;
     }
 
     private static Obligation? GetObligation(LobbyItem? lobby, SessionState? state, Guid player, bool connected)
@@ -191,54 +256,5 @@ public sealed partial class SessionRepository
     {
         return state?.Player1?.StartDiceRoll is int roll && state.Player2?.StartDiceRoll == roll &&
             state.First.NextGameAccepted && state.Second.NextGameAccepted;
-    }
-
-    private async Task<DistSessionResult> RecordWarningAsync(DistSessionCommand command, CancellationToken token)
-    {
-        // Require a generation fence so an old scheduler delivery cannot warn for a replacement deadline.
-        if (command.Deadline is not { } fence || fence.PlayerId == Guid.Empty || fence.Generation == Guid.Empty)
-        {
-            return new(CacheOperationOutcome.Invalid);
-        }
-
-        var sort = string.Format(CultureInfo.InvariantCulture, CacheKeyFactory.TurnSortFormat, fence.PlayerId);
-        var registration = await repository.ReadAsync<TurnRegistrationItem>(command.Id, sort, token);
-        if (registration == null || registration.Generation != fence.Generation)
-        {
-            return new(CacheOperationOutcome.Conflict);
-        }
-
-        if (registration.WarningSent)
-        {
-            // Warning delivery is idempotent for a registration generation.
-            return new(CacheOperationOutcome.Ok);
-        }
-
-        var delivered = registration with { WarningSent = true };
-        var update = new UpdateItemRequest
-        {
-            TableName = _table,
-            Key = CacheKeyFactory.TurnKey(command.Id, fence.PlayerId),
-            // Advance the due-index sort key from WarnAt to ExpiresAt, and only if the warning is due but not expired.
-            ConditionExpression = "Generation = :generation AND WarnAt <= :now AND ExpiresAt > :now",
-            UpdateExpression = $"SET WarningSent = :sent, {KeyAttributes.GSI1SK} = :due",
-            ExpressionAttributeValues = new()
-            {
-                [":generation"] = new(fence.Generation.ToString("D")),
-                [":now"] = new(DateTimeHelper.FormatUtc(clock.GetUtcNow().UtcDateTime)),
-                [":sent"] = new() { BOOL = true },
-                [":due"] = new(delivered.GSI1SK)
-            }
-        };
-
-        try
-        {
-            await db.UpdateItemAsync(update, token);
-            return new(CacheOperationOutcome.Ok);
-        }
-        catch (ConditionalCheckFailedException)
-        {
-            return new(CacheOperationOutcome.Conflict);
-        }
     }
 }

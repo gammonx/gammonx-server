@@ -32,8 +32,11 @@ public sealed record GameHistoryChunk(BoardEvent[] Events, string? Next)
 /// <param name="UnstartedOnly">Whether removal must target a lobby that has yet to start.</param>
 /// <param name="ExpiredAtUtc">Optional inclusive expiry cutoff for pre-start abandonment.</param>
 /// <param name="Presence">Connection change for the participant whose deadlines need to pause or resume.</param>
-/// <param name="Deadline">Expected generation when a mutation is triggered by a deadline or acknowledges a warning.</param>
+/// <param name="Deadline">Expected generation when claiming or acknowledging a warning or applying a timeout.</param>
 /// <param name="Disconnects">Expected disconnected generations when resolving expired grace periods.</param>
+/// <param name="DueThrough">Inclusive UTC cutoff for a page of due turn work.</param>
+/// <param name="Cursor">Opaque continuation token for the same due-work query.</param>
+/// <param name="WarningClaim">Warning delivery attempt and recipient connection generation.</param>
 public sealed record DistSessionCommand(
     Guid Id = default,
     long Revision = 0,
@@ -45,7 +48,10 @@ public sealed record DistSessionCommand(
     DateTime? ExpiredAtUtc = null,
     SessionPresenceChange? Presence = null,
     SessionDeadlineFence? Deadline = null,
-    SessionDisconnectFence[]? Disconnects = null);
+    SessionDisconnectFence[]? Disconnects = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DateTimeOffset? DueThrough = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Cursor = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] SessionWarningClaim? WarningClaim = null);
 
 /// <summary>
 /// Records pending publication work when a game round or the entire match ends.
@@ -71,7 +77,9 @@ public sealed record TerminalSessionResult(Guid Id, Guid MatchId, long Revision,
 /// <param name="Count">Number of active sessions.</param>
 /// <param name="Publications">Completed game or match results awaiting publication.</param>
 /// <param name="Next">Cursor for the next page of results.</param>
-/// <param name="Deadlines">The requested match's current deadline registrations.</param>
+/// <param name="Deadlines">Current deadlines for a match or a page of due registrations.</param>
+/// <param name="Cursor">Opaque continuation token for the next page of due work.</param>
+/// <param name="WarningClaimUntil">UTC instant when the warning delivery claim expires.</param>
 public sealed record DistSessionResult(
     CacheOperationOutcome Outcome,
     long Revision = 0,
@@ -81,5 +89,7 @@ public sealed record DistSessionResult(
     int Count = 0,
     TerminalSessionResult[]? Publications = null,
     Guid? Next = null,
-    SessionTurnDeadline[]? Deadlines = null)
+    SessionTurnDeadline[]? Deadlines = null,
+    string? Cursor = null,
+    DateTimeOffset? WarningClaimUntil = null)
     : DistResultBase(Outcome);
