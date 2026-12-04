@@ -411,9 +411,12 @@ public sealed partial class SessionTests
         var pending = Assert.Single((await reader.ListPublicationsAsync(Guid.Empty, token)).Publications!);
         var worker = new DistSessionPublicationWorker(reader, queue.Object);
         await worker.PublishPendingAsync(token);
+        // The failed attempt keeps its claim until it lapses, so an immediate pass sends nothing.
+        await worker.PublishPendingAsync(token);
         Assert.Equal(pending, Assert.Single((await reader.ListPublicationsAsync(Guid.Empty, token)).Publications!));
         Assert.Empty((await fixture.DispatchResultsAsync(messages)).BatchItemFailures);
         messages.Records.Clear();
+        fixture.Clock.Advance(TimeSpan.FromMinutes(1));
         await worker.PublishPendingAsync(token);
         await worker.PublishPendingAsync(token);
         Assert.Empty((await fixture.DispatchResultsAsync(messages)).BatchItemFailures);
@@ -459,6 +462,52 @@ public sealed partial class SessionTests
             };
             messages.Records.Add(message);
         }
+    }
+
+    [Fact]
+    public async Task WorkerDropsAResultAfterItsLastFailedAttempt()
+    {
+        // Arrange
+        var token = TestContext.Current.CancellationToken;
+        await using var fixture = new DistMatchmakingStub();
+        await fixture.StartAsync(token);
+        using var server = Clients(fixture);
+        var repository = Repository(server);
+        var (id, player, opponent) = await SaveJoinedMatchAsync(fixture, repository, Normal, token);
+        await using (var lease = await repository.AcquireStateAsync(id, token))
+        {
+            var match = lease.Get()!;
+            match.Player1.AcceptNextGame();
+            match.Player2.AcceptNextGame();
+            match.StartMatch(player);
+            Assert.True(await lease.TryCommitAsync());
+            match.ResignMatch(opponent);
+            Assert.True(await lease.TryCommitAsync());
+        }
+
+        var queue = new Mock<IWorkQueueService>();
+        queue.Setup(work => work.EnqueueGameResultAsync(It.IsAny<GameRecordContracts>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new IOException("Simulated queue failure"));
+        var worker = new DistSessionPublicationWorker(repository, queue.Object);
+
+        // Act
+        for (var attempt = 1; attempt < DistSessionPublicationWorker.MaxAttempts; attempt++)
+        {
+            await worker.PublishPendingAsync(token);
+            // A second pass while the claim is held must not add an attempt.
+            await worker.PublishPendingAsync(token);
+            fixture.Clock.Advance(TimeSpan.FromMinutes(1));
+        }
+
+        var beforeLastAttempt = (await repository.ListPublicationsAsync(Guid.Empty, token)).Publications!;
+        await worker.PublishPendingAsync(token);
+
+        // Assert
+        Assert.Equal(id, Assert.Single(beforeLastAttempt).MatchId);
+        Assert.Empty((await repository.ListPublicationsAsync(Guid.Empty, token)).Publications!);
+        queue.Verify(work => work.EnqueueGameResultAsync(It.IsAny<GameRecordContracts>(), It.IsAny<CancellationToken>()),
+            Times.Exactly(DistSessionPublicationWorker.MaxAttempts));
+        queue.Verify(work => work.EnqueueMatchResultAsync(It.IsAny<MatchRecordContracts>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
     [Fact]

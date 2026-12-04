@@ -79,6 +79,7 @@ public sealed record TerminalSessionResult(Guid Id, Guid MatchId, long Revision,
 /// <param name="Cursor">Opaque continuation token for the next page of due work.</param>
 /// <param name="WarningClaimUntil">UTC instant when the warning delivery claim expires.</param>
 /// <param name="AsOf">Repository UTC cutoff for a due page, or the UTC time used to grant a warning claim.</param>
+/// <param name="Attempt">One-based publication attempt granted by a result claim.</param>
 public sealed record DistSessionResult(
     CacheOperationOutcome Outcome,
     long Revision = 0,
@@ -91,5 +92,6 @@ public sealed record DistSessionResult(
     SessionTurnDeadline[]? Deadlines = null,
     string? Cursor = null,
     DateTimeOffset? WarningClaimUntil = null,
-    DateTimeOffset? AsOf = null)
+    DateTimeOffset? AsOf = null,
+    int? Attempt = null)
     : DistResultBase(Outcome);

@@ -16,8 +16,9 @@ namespace GammonX.Models.Contracts;
 /// If the response is lost, retry the same commit or use <see cref="ReadMutation" /> with the match ID and request ID to check its receipt.
 /// </para>
 /// <para>
-/// If that move ends a game or match, a publisher finds its result through <see cref="Results" /> and calls <see cref="Read" /> with the result's
-/// exact revision. It calls <see cref="AcknowledgeResult" /> after sending the required history, statistics and rating work.
+/// If that move ends a game or match, a publisher finds its result through <see cref="Results" />, claims it with <see cref="ClaimResult" />
+/// and calls <see cref="Read" /> with the result's exact revision. It calls <see cref="AcknowledgeResult" /> after sending the required
+/// history, statistics and rating work, or after giving up on a result that keeps failing.
 /// </para>
 /// </example>
 public static class SessionCommands
@@ -74,6 +75,12 @@ public static class SessionCommands
     public const string Results = "results";
 
     /// <summary>
+    /// Claims a pending result by <see cref="TerminalSessionResult.Id" /> for one publication attempt and returns the attempt number in
+    /// <see cref="DistSessionResult.Attempt" />. Another worker can claim the result again once the claim lapses after one minute.
+    /// </summary>
+    public const string ClaimResult = "claim-result";
+
+    /// <summary>
     /// Removes a pending result by <see cref="TerminalSessionResult.Id" /> after all required work has been sent.
     /// </summary>
     public const string AcknowledgeResult = "acknowledge-result";
@@ -113,6 +120,7 @@ public static class SessionCommands
         ClaimWarning,
         RecordWarning,
         Results,
+        ClaimResult,
         AcknowledgeResult,
         Player,
         Count,

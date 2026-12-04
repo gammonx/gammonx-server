@@ -300,15 +300,30 @@ condition still returns a conflict or replays the earlier result.
 
 Completed game rounds and terminal matches create publication records in the
 same transaction as the session revision. They are spread over 16 shards by
-request ID (see [Sharded due-work partitions](#sharded-due-work-partitions)). A
-worker pages through all shards and acknowledges each result by deleting its
-item.
+request ID (see [Sharded due-work partitions](#sharded-due-work-partitions)).
+Every game server pages through all shards every five seconds. Before it
+publishes a result, a server claims it with `claim-result`, so only one server
+publishes the result at a time. The claim sets `ClaimedUntil` one minute ahead
+and increments `Attempts`. A failed attempt keeps its claim until it lapses,
+which spaces retries one minute apart. A server that stops during an attempt is
+replaced once the claim lapses.
+
+The server acknowledges a result with `acknowledge-result`, which deletes its
+item after the game, match, statistics, and rating work has been sent. There is
+no dead-letter queue. If the tenth attempt fails, the server logs an error with
+the match ID, result ID, revision, game round, and match-ended flag, and then
+deletes the result. These values identify the immutable revision from which the
+records can be rebuilt. A slow attempt can outlast its claim, so records can be
+sent more than once. The historical, statistics, and rating handlers drop
+duplicates.
 
 ```text
 PK=SESSION_RESULTS#{Shard:D2}   (shard of the request ID)
 SK={RequestId:N}
 ItemType is not stored
 Publication={serialized TerminalSessionResult JSON}
+ClaimedUntil={UTC instant}      (set by the first claim)
+Attempts={number}               (set by the first claim)
 ```
 
 ## Global Secondary Index
@@ -401,7 +416,11 @@ queue in FIFO order.
 - Query `PK = SESSION_RESULTS#<Shard:D2>` for each of the 16 shards. The
   result cursor is the last returned request ID; its shard and key are the
   exclusive start for the next page.
-- Delete the publication key to acknowledge completed processing.
+- Update the publication key, conditioned on the item existing and on
+  `ClaimedUntil` being absent or not after now. The update sets a new
+  `ClaimedUntil` and adds one to `Attempts`.
+- Delete the publication key to acknowledge completed processing or to drop a
+  result after its last attempt.
 
 ## Expiration
 

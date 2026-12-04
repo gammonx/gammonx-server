@@ -9,6 +9,7 @@ using GammonX.DynamoDb.Items;
 
 using GammonX.Models.Contracts;
 using GammonX.Models.Enums;
+using GammonX.Models.Helpers;
 
 using Microsoft.Extensions.Options;
 
@@ -28,6 +29,8 @@ public sealed partial class SessionRepository(
     private const int MaxPayloadBytes = 256 * 1024;
     private const string Absent = "attribute_not_exists(PK)";
     private const string Exists = "attribute_exists(PK)";
+
+    private static readonly TimeSpan PublicationClaimDuration = TimeSpan.FromMinutes(1);
 
     /// <inheritdoc />
     public async Task<TResult> ExecuteAsync<TCommand, TResult>(
@@ -74,6 +77,7 @@ public sealed partial class SessionRepository(
             SessionCommands.ReleaseExpiry => await ReleaseExpiryAsync(sessionCommand, token),
             SessionCommands.ClaimWarning => await ClaimWarningAsync(sessionCommand, token),
             SessionCommands.RecordWarning => await RecordWarningAsync(sessionCommand, token),
+            SessionCommands.ClaimResult => await ClaimPublicationAsync(sessionCommand.Id, token),
             SessionCommands.AcknowledgeResult => await AcknowledgeAsync(sessionCommand.Id, token),
             SessionCommands.Commit or SessionCommands.Remove or SessionCommands.UpdatePresence => await MutateAsync(operation, sessionCommand, token),
             _ => new DistSessionResult(CacheOperationOutcome.Invalid)
@@ -515,6 +519,37 @@ public sealed partial class SessionRepository(
             JsonSerializer.Deserialize<TerminalSessionResult>(row["Publication"].S, JsonSerializerOptions.Web)!).ToArray();
         Guid? next = more ? Guid.Parse(items[^1][KeyAttributes.SK].S) : null;
         return new(CacheOperationOutcome.Ok, Publications: publications, Next: next);
+    }
+
+    private async Task<DistSessionResult> ClaimPublicationAsync(Guid id, CancellationToken token)
+    {
+        // One claim per attempt keeps game servers from publishing the same result concurrently. The lapse also spaces out retries.
+        var now = clock.GetUtcNow();
+        var until = now + PublicationClaimDuration;
+        var update = new UpdateItemRequest
+        {
+            TableName = _table,
+            Key = PublicationKey(id),
+            ConditionExpression = "attribute_exists(Publication) AND (attribute_not_exists(ClaimedUntil) OR ClaimedUntil <= :now)",
+            UpdateExpression = "SET ClaimedUntil = :until ADD Attempts :one",
+            ExpressionAttributeValues = new()
+            {
+                [":now"] = new(DateTimeHelper.FormatUtc(now.UtcDateTime)),
+                [":until"] = new(DateTimeHelper.FormatUtc(until.UtcDateTime)),
+                [":one"] = new() { N = "1" }
+            },
+            ReturnValues = ReturnValue.UPDATED_NEW
+        };
+        try
+        {
+            var response = await db.UpdateItemAsync(update, token);
+            var attempt = int.Parse(response.Attributes["Attempts"].N, CultureInfo.InvariantCulture);
+            return new(CacheOperationOutcome.Ok, Attempt: attempt);
+        }
+        catch (ConditionalCheckFailedException)
+        {
+            return new(CacheOperationOutcome.Conflict);
+        }
     }
 
     private async Task<DistSessionResult> AcknowledgeAsync(Guid id, CancellationToken token)

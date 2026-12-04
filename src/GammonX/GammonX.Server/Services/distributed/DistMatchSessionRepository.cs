@@ -91,6 +91,12 @@ internal sealed class DistMatchSessionRepository(
         return SendAsync(SessionCommands.Results, new(cursor), token);
     }
 
+    internal async Task<int?> ClaimPublicationAsync(Guid id, CancellationToken token)
+    {
+        var result = await SendAsync(SessionCommands.ClaimResult, new(id), token);
+        return result.Outcome == CacheOperationOutcome.Ok ? result.Attempt : null;
+    }
+
     internal async Task<MatchSession> LoadPublicationAsync(TerminalSessionResult publication, CancellationToken token)
     {
         var (match, _, _) = await LoadAsync(publication.MatchId, token, publication.Revision);
