@@ -342,9 +342,20 @@ on load and timing:
   `MatchedPlayerCannotJoinAnotherMode`.
 - [matchmaking-lobby.md](../matchmaking-lobby.md) documents this as intended.
   It is still the largest user-facing change in LOCAL mode.
-- [ ] Decide whether this is wanted. If not, allow cancelling an unstarted lobby
-      that has no match session yet, or let a new join replace an unconnected,
-      unstarted reservation.
+- [x] Decided: a participant may cancel an unstarted match.
+      `POST queues/{id}/cancel` accepts the ticket or match ID. Before the
+      start, it abandons the lobby for both players through
+      `LobbyCleanupService.TryCancelUnstartedAsync`, the same cleanup as
+      expiry. It works in both modes and retries from fresh state when another
+      server committed first. After the start, cancel is still rejected.
+- [x] Tests: `MatchedPlayerCanCancelBeforeConnectingAndJoinAnotherMode` (bot
+      join, cancel, then a Normal join over HTTP),
+      `CancelBeforeStartAbandonsTheLobbyAndReleasesBothPlayers` (all three
+      LOCAL modes), `CancelAfterStartIsRejectedAndKeepsTheMatch`, and
+      `CancelBeforeStartAbandonsTheDistributedLobbyAndReleasesBothPlayers`
+      (lobby only, and both seats claimed). The lookup-race test
+      `QueueRequestObservesLobbyPublishedDuringLookup` now expects the cancel
+      to succeed.
 
 ### M6. Simultaneous re-rolls after a tied opening roll fail
 

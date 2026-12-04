@@ -83,9 +83,18 @@ namespace GammonX.Server.Controllers
                     var response = new ResponseContract<RequestTicketPayload>("OK", payload);
                     return Ok(response);
                 }
-                if (await matchMakingService.FindParticipantMatchAsync(req.PlayerId, queueId, HttpContext?.RequestAborted ?? default) != null)
+                if (await matchMakingService.FindParticipantMatchAsync(req.PlayerId, queueId, HttpContext?.RequestAborted ?? default) is Guid matchId)
                 {
-                    var payloadError = new RequestErrorPayload("QUEUE_ERROR", "Unable to cancel the ticket. Matchlobby was already created");
+                    // Before the start, cancelling abandons the lobby for both players so neither stays reserved.
+                    var lobbyCleanup = _serviceProvider.GetRequiredService<LobbyCleanupService>();
+                    if (await lobbyCleanup.TryCancelUnstartedAsync(matchId, HttpContext?.RequestAborted ?? default))
+                    {
+                        var payload = new RequestTicketPayload { QueueId = queueId, MatchId = matchId, Status = TicketStatus.Discarded };
+                        var response = new ResponseContract<RequestTicketPayload>("OK", payload);
+                        return Ok(response);
+                    }
+
+                    var payloadError = new RequestErrorPayload("QUEUE_ERROR", "Unable to cancel the ticket. The match has already started.");
                     var responseError = new ResponseContract<RequestErrorPayload>("ERROR", payloadError);
                     return BadRequest(responseError);
                 }

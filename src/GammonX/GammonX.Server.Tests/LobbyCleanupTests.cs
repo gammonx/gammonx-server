@@ -146,6 +146,68 @@ namespace GammonX.Server.Tests
             _groups.Verify(value => value.RemoveFromGroupAsync("two", lobby.GroupName, It.IsAny<CancellationToken>()), Times.Once);
         }
 
+        [Theory]
+        [InlineData(MatchModus.Normal)]
+        [InlineData(MatchModus.Ranked)]
+        [InlineData(MatchModus.Bot)]
+        public async Task CancelBeforeStartAbandonsTheLobbyAndReleasesBothPlayers(MatchModus modus)
+        {
+            // Arrange
+            var fixture = await CreateLobby(modus);
+            var lobby = fixture.Lobby;
+            var token = TestContext.Current.CancellationToken;
+
+            // Act
+            var cancelled = await fixture.Cleanup.TryCancelUnstartedAsync(lobby.MatchId, token);
+            var repeated = await fixture.Cleanup.TryCancelUnstartedAsync(lobby.MatchId, token);
+
+            // Assert
+            Assert.True(cancelled);
+            Assert.True(repeated);
+            Assert.Empty(fixture.Mode.GetMatchLobbies());
+            Assert.Null(_matches.Get(lobby.MatchId));
+            _client.Verify(value => value.SendCoreAsync(ServerEventTypes.ForceDisconnectEvent,
+                It.IsAny<object[]>(), It.IsAny<CancellationToken>()), Times.Once);
+            var next = await fixture.Mode.JoinQueueAsync(lobby.Player1.Id, lobby.QueueKey, token);
+            Assert.DoesNotContain(next.Id, fixture.QueueIds);
+            if (lobby.Player2 is { IsBot: false } opponent)
+            {
+                var opponentNext = await fixture.Mode.JoinQueueAsync(opponent.Id, lobby.QueueKey, token);
+                Assert.DoesNotContain(opponentNext.Id, fixture.QueueIds);
+            }
+        }
+
+        [Fact]
+        public async Task CancelAfterStartIsRejectedAndKeepsTheMatch()
+        {
+            // Arrange
+            var fixture = await CreateLobby(MatchModus.Normal);
+            var lobby = fixture.Lobby;
+            var token = TestContext.Current.CancellationToken;
+            lobby.Player1.SetConnectionId("one");
+            lobby.Player2!.SetConnectionId("two");
+            await using (var lease = await _matches.AcquireStateAsync(lobby.MatchId, token))
+            {
+                var session = lease.Create(lobby.QueueKey);
+                session.JoinSession(lobby.Player1);
+                session.JoinSession(lobby.Player2);
+                session.Player1.SetStartDiceRoll(6);
+                session.Player2.SetStartDiceRoll(1);
+                session.Player1.AcceptNextGame();
+                session.Player2.AcceptNextGame();
+                session.StartMatch(session.Player1.Id);
+                Assert.True(lease.Commit());
+            }
+
+            // Act
+            var cancelled = await fixture.Cleanup.TryCancelUnstartedAsync(lobby.MatchId, token);
+
+            // Assert
+            Assert.False(cancelled);
+            Assert.NotNull(_matches.Get(lobby.MatchId)?.StartedAt);
+            _client.Verify(value => value.SendCoreAsync(It.IsAny<string>(), It.IsAny<object[]>(), It.IsAny<CancellationToken>()), Times.Never);
+        }
+
         [Fact]
         public async Task MatchStartingWhileExpiryWaitsForLeaseIsPreserved()
         {

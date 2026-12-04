@@ -19,6 +19,8 @@ namespace GammonX.Server.Services
     {
         private static readonly TimeSpan CleanupTimeout = TimeSpan.FromSeconds(1);
 
+        private const int CancelAttempts = 3;
+
         /// <summary>
         /// Expires old lobbies within one time budget per pass. Busy lobbies are retried on the next pass.
         /// </summary>
@@ -74,6 +76,44 @@ namespace GammonX.Server.Services
         public Task<bool> TryCleanupUnstartedAsync(Guid matchId, IMatchSessionLease lease)
         {
             return TryCleanupUnstartedAsync(matchId, lease, CancellationToken.None);
+        }
+
+        /// <summary>
+        /// Abandons an unstarted match because one of its participants cancelled before the start. Like lobby expiry,
+        /// this releases both players' reservations and force-disconnects connected participants.
+        /// </summary>
+        /// <param name="matchId">The match to abandon.</param>
+        /// <param name="cancellationToken">Cancellation token.</param>
+        /// <returns>
+        /// True if the match was abandoned or was already gone; false if it has started and must be resigned instead.
+        /// </returns>
+        /// <exception cref="InvalidOperationException">The lobby kept changing concurrently and could not be removed.</exception>
+        public async Task<bool> TryCancelUnstartedAsync(Guid matchId, CancellationToken cancellationToken = default)
+        {
+            for (var attempt = 0; attempt < CancelAttempts; attempt++)
+            {
+                await using var lease = await matches.AcquireStateAsync(matchId, cancellationToken);
+                if (lease.HasStarted())
+                {
+                    return false;
+                }
+
+                if (await TryCleanupUnstartedAsync(matchId, lease, cancellationToken))
+                {
+                    return true;
+                }
+
+                // Expiry or the opponent's cancel may have removed everything in the meantime.
+                var alreadyRemoved = lease.Get() == null && await matchmaking.FindLobbyAsync(matchId, cancellationToken) == null;
+                if (alreadyRemoved)
+                {
+                    return true;
+                }
+
+                // A distributed removal fails when another server committed first; retry from fresh state.
+            }
+
+            throw new InvalidOperationException("The match lobby changed concurrently. Try cancelling again.");
         }
 
         internal async Task<bool> TryCleanupUnstartedAsync(Guid matchId, IMatchSessionLease lease, CancellationToken cancellationToken, DateTime? expiredAtUtc = null)

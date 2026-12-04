@@ -1,4 +1,6 @@
 ﻿using GammonX.Models.Contracts;
+using GammonX.Engine.Services;
+
 using GammonX.Models.Enums;
 
 using GammonX.Server.Contracts;
@@ -12,6 +14,8 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.Extensions.DependencyInjection;
+
+using Moq;
 
 using Newtonsoft.Json;
 
@@ -267,7 +271,17 @@ namespace GammonX.Server.Tests
 		{
 			// Arrange
 			var mode = new MatchDuringQueueLookup(publishAfterRead: cancel);
-			using var provider = new ServiceCollection().AddKeyedSingleton<IMatchmakingService>(MatchModus.Normal, mode).BuildServiceProvider();
+			var games = new GameSessionFactory(new DiceServiceFactory());
+			var sessions = new LocalMatchSessionRepository(new MatchSessionFactory(games));
+			var services = new ServiceCollection()
+				.AddKeyedSingleton<IMatchmakingService>(MatchModus.Normal, mode)
+				.AddSingleton<IMatchmakingService>(mode)
+				.AddSingleton<IMatchSessionRepository>(sessions)
+				.AddSingleton<IPlayerConnectionRepository, LocalPlayerConnectionRepository>()
+				.AddSingleton<ICancellationTokenService, LocalCancelTokenService>()
+				.AddSingleton(Mock.Of<IMatchEventDelivery>())
+				.AddSingleton<LobbyCleanupService>();
+			using var provider = services.BuildServiceProvider();
 			var controller = new MatchesController(provider);
 			var key = new QueueKey(MatchVariant.Backgammon, MatchModus.Normal, MatchType.CashGame);
 			var first = await mode.JoinQueueAsync(Guid.NewGuid(), key, TestContext.Current.CancellationToken);
@@ -278,18 +292,19 @@ namespace GammonX.Server.Tests
 			var result = cancel ? await controller.CancelAsync(first.Id, request) : await controller.GetStatusAsync(first.Id, request);
 
 			// Assert
-			Assert.True(mode.TryFindMatchLobby(second.Id, out var lobby));
-			Assert.NotNull(lobby);
+			var status = Assert.IsType<ResponseContract<RequestTicketPayload>>(Assert.IsType<OkObjectResult>(result).Value);
+			Assert.NotNull(status.Payload.MatchId);
 			if (cancel)
 			{
-				var error = Assert.IsType<ResponseContract<RequestErrorPayload>>(Assert.IsType<BadRequestObjectResult>(result).Value);
-				Assert.Contains("already created", error.Payload.Message);
+				// The ticket was claimed during the lookup; cancelling abandons the unstarted lobby instead.
+				Assert.Equal(TicketStatus.Discarded, status.Payload.Status);
+				Assert.Empty(mode.GetMatchLobbies());
 			}
 			else
 			{
-				var status = Assert.IsType<ResponseContract<RequestTicketPayload>>(Assert.IsType<OkObjectResult>(result).Value);
+				Assert.True(mode.TryFindMatchLobby(second.Id, out var lobby));
 				Assert.Equal(TicketStatus.OpponentFound, status.Payload.Status);
-				Assert.Equal(lobby.MatchId, status.Payload.MatchId);
+				Assert.Equal(lobby!.MatchId, status.Payload.MatchId);
 			}
 		}
 
@@ -329,6 +344,39 @@ namespace GammonX.Server.Tests
             var matchId = await JoinBotAsync();
             Assert.NotNull(matchId);
             Assert.Equal(matchId, await JoinBotAsync());
+        }
+
+        [Fact]
+        public async Task MatchedPlayerCanCancelBeforeConnectingAndJoinAnotherMode()
+        {
+            // Arrange
+            var token = TestContext.Current.CancellationToken;
+            using var client = _factory.CreateClient();
+            var playerId = Guid.NewGuid();
+            var botJoin = new JoinRequest(playerId, MatchVariant.Backgammon, MatchModus.Bot, MatchType.CashGame, BotLevel.Hard);
+            var normalJoin = new JoinRequest(playerId, MatchVariant.Backgammon, MatchModus.Normal, MatchType.CashGame);
+            using var botResponse = await client.PostAsJsonAsync("/game/api/matches/join", botJoin, token);
+            botResponse.EnsureSuccessStatusCode();
+            var botBody = await botResponse.Content.ReadAsStringAsync(token);
+            var botTicket = JsonConvert.DeserializeObject<ResponseContract<RequestTicketPayload>>(botBody)!.Payload;
+            using var blocked = await client.PostAsJsonAsync("/game/api/matches/join", normalJoin, token);
+
+            // Act
+            // A bot join returns the match ID directly, which the cancel route accepts in place of a ticket ID.
+            var cancelRequest = new StatusRequest(playerId, MatchModus.Bot);
+            using var cancelled = await client.PostAsJsonAsync($"/game/api/matches/queues/{botTicket.MatchId}/cancel", cancelRequest, token);
+            using var joined = await client.PostAsJsonAsync("/game/api/matches/join", normalJoin, token);
+
+            // Assert
+            // The bot lobby is published at once; without cancelling, the reservation would hold until the lobby expires.
+            Assert.NotNull(botTicket.MatchId);
+            Assert.Equal(HttpStatusCode.BadRequest, blocked.StatusCode);
+            Assert.Equal(HttpStatusCode.OK, cancelled.StatusCode);
+            var cancelBody = await cancelled.Content.ReadAsStringAsync(token);
+            var discarded = JsonConvert.DeserializeObject<ResponseContract<RequestTicketPayload>>(cancelBody)!.Payload;
+            Assert.Equal(TicketStatus.Discarded, discarded.Status);
+            Assert.Equal(botTicket.MatchId, discarded.MatchId);
+            Assert.Equal(HttpStatusCode.OK, joined.StatusCode);
         }
 
 		private sealed class MatchDuringQueueLookup(bool publishAfterRead) : LocalNormalMatchmakingService(new LocalPlayerConnectionRepository())

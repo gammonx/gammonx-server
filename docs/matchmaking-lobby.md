@@ -100,7 +100,8 @@ Each player may have only one pending ticket or match reservation at a time,
 across all modes. Pairing changes the reservation from the ticket to the match;
 the match reservation remains through play until match cleanup releases it.
 Joining the same queue again returns the existing admission; trying to join a
-different queue while reserved is rejected.
+different queue while reserved is rejected. To switch before the match starts,
+the client [cancels](#2-poll-or-cancel) first.
 
 In distributed mode, a ranked admission first tries to resume an existing
 ticket for that queue. The subsequent join operation also checks the player
@@ -116,10 +117,19 @@ time. If the ticket has been paired, status instead returns the assigned match
 ID and `OpponentFound`.
 
 The client may cancel through
-`POST /api/matches/queues/{queueId}/cancel`. Cancellation removes only a still
-pending ticket and releases its reservation. If pairing has already claimed
-the ticket, cancellation is rejected and the client should continue with the
-assigned match.
+`POST /api/matches/queues/{queueId}/cancel`, using its ticket ID or, after
+pairing or a bot join, the match ID:
+
+- A still pending ticket is removed and its reservation released.
+- If pairing has already claimed the ticket and the match has not started, the
+  pre-start lobby is abandoned for both players, as in
+  [lobby expiry](#5-expire-an-abandoned-lobby): both human reservations are
+  released and connected participants receive `ForceDisconnectEvent`. This
+  lets a player who never connects queue again at once instead of waiting for
+  the five-minute start deadline.
+- Both cases return `OK` with status `Discarded`. Once the match has started,
+  cancellation is rejected with `QUEUE_ERROR`; the player resigns through the
+  match hub instead.
 
 Both providers treat a pending ticket as inactive after 30 seconds without a
 successful poll. Polling does not renew a matched ticket or extend a lobby's
