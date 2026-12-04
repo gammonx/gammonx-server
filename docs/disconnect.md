@@ -19,7 +19,7 @@ DynamoDB cache table. See the [cache table schema](dynamodb-cache-table.md) and
 | Turn deadline registration | In-memory cancellation-token registration | Durable DynamoDB registration, checked by generation |
 | Turn warning and expiry | Timer task owned by this process | Due work scanned by each game server |
 | Connection presence | No-op deadline-provider update | DynamoDB presence snapshot with a connection generation |
-| Disconnect grace timer | In-memory timer | In-memory timer plus a durable reconnect deadline that any game server resolves |
+| Disconnect grace timer | In-memory timer that resolves the absence | In-memory marker only; a durable reconnect deadline that any game server's worker resolves |
 | SignalR group and event delivery | `IHubContext<MatchLobbyHub>` | The same `IHubContext<MatchLobbyHub>` path |
 
 `PlayerConnection` records and `ICancellationTokenService` are local in both
@@ -54,11 +54,11 @@ the connection flow.
    participant in this match. A connection without a valid participant
    reservation receives `ForceDisconnectEvent`.
 2. Check for an outstanding disconnect timer for this player. If the grace
-   period has already elapsed, resolve that disconnect before replacing the
-   socket and send `ForceDisconnectEvent` to the new connection. Otherwise,
-   subtract the completed absence from the remaining grace period and cancel the
-   old timer. This prevents a quick reconnect from resetting the full grace
-   period.
+   period has already elapsed, send `ForceDisconnectEvent` to the new
+   connection; `LOCAL` mode first resolves that disconnect, while in
+   `DISTRIBUTED` mode the deadline worker resolves it. Otherwise, subtract the
+   completed absence from the remaining grace period and cancel the old timer.
+   This prevents a quick reconnect from resetting the full grace period.
 3. In `DISTRIBUTED` mode, create a fresh connection generation and persist
    `Connected = true` through the session/deadline operation before registering
    the local socket. Keep the generation on the hub connection so its later
@@ -119,19 +119,17 @@ existing disconnect timer.
 
 ## Grace-Period Resolution and Cleanup
 
-When a disconnect timer fires, the lifecycle service acquires the match lease
-and rechecks that both the connection ID and timer generation are still
-current. In distributed mode, the resulting session mutation also carries the
-disconnected connection generation, preventing an old timeout from changing a
-session after a reconnect.
+In `LOCAL` mode, when a disconnect timer fires, the lifecycle service acquires
+the match lease and rechecks that both the connection ID and timer generation
+are still current.
 
 - If one participant's grace period expires in a started match while the
   opponent remains available, the disconnected player resigns. The match state
   is committed and the available opponent receives the resulting game/match state.
-- If both participants' timers are visible to the same host and both grace
-  periods expire, the match is cleaned up without selecting a winner or
-  producing a rated result. The first expired timer remains registered locally
-  until the other participant returns or their grace period also expires.
+- If both participants' grace periods expire, the match is cleaned up without
+  selecting a winner or producing a rated result. The first expired timer
+  remains registered locally until the other participant returns or their
+  grace period also expires.
 - If the match has not started, expiry abandons the lobby and releases its
   reservations instead of recording a game result.
 - When a match ends, cleanup sends `ForceDisconnectEvent`, removes current
@@ -140,10 +138,15 @@ session after a reconnect.
   Distributed mode retires the durable session and releases its reservations
   through the cache transaction.
 
-In `DISTRIBUTED` mode the in-memory timer is only the fast path on the host
-that saw the disconnect. The durable `Reconnect` deadline makes the outcome
-independent of that host: if it stops, crashes, or loses a commit race, the
-deadline worker on any game server resolves the absence once it is due.
+In `DISTRIBUTED` mode only the deadline worker resolves an absence, from the
+durable `Reconnect` deadline, on whichever game server finds it due. The
+outcome does not depend on the host that saw the disconnect, even if it stops,
+crashes, or loses a commit race, or if the two players are connected to
+different hosts. The in-memory timer only marks the player as away on that
+host: it deducts the absence from the grace period on a quick reconnect and
+drives the disconnect notifications, then ends when the grace period does
+without changing the match. Resolution can therefore lag the grace period by
+up to one worker scan (one second).
 
 - An unstarted lobby or session is abandoned.
 - In a started match, the absent player resigns and the opponent wins.
@@ -151,7 +154,9 @@ deadline worker on any game server resolves the absence once it is due.
   deadline expires too, then ends the match without a winner or rated result.
   If the opponent reconnects first, the absent player resigns.
 - A reconnect after the deadline has expired is rejected and receives
-  `ForceDisconnectEvent`; the worker resolves the absence instead.
+  `ForceDisconnectEvent`; the worker resolves the absence instead. The hub
+  sends the same event when its local marker already shows the absence as
+  expired.
 
 Every resolution is fenced by the deadline generation, so it fails if the player
 reconnected in the meantime, and a resolution that loses a race is retried
@@ -202,8 +207,8 @@ The callback must not restart grace handling or be treated as a cleanup failure.
   reloads the current state while the same deadline generation remains due.
 - The `TURN_PRESENCE` item stores connected state and connection generations,
   not SignalR socket IDs. The hub's socket map and in-memory grace timer remain
-  process-local; the durable `Reconnect` deadline resolves an absence on any
-  game server.
+  process-local; only the durable `Reconnect` deadline resolves an absence,
+  on any game server.
 
 `MatchEventDelivery` sends to the current process's SignalR client/group APIs.
 The durable timeout is committed before that delivery. A player on another

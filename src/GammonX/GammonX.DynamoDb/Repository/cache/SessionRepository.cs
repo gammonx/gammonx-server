@@ -129,10 +129,8 @@ public sealed partial class SessionRepository(
             (committing ? !ValidState(command.Id, state) : state != null) ||
             (operation != SessionCommands.Remove && command.UnstartedOnly) ||
             (command.ExpiredAtUtc.HasValue && !command.UnstartedOnly) ||
-            (updatingPresence && (command.Deadline != null || command.Disconnects != null || command.Presence!.PlayerId == Guid.Empty ||
+            (updatingPresence && (command.Deadline != null || command.Presence!.PlayerId == Guid.Empty ||
                 command.Presence.ConnectionGeneration == Guid.Empty || !ValidGracePeriod(command.Presence))) ||
-            (command.Disconnects != null && (command.Disconnects.Length is < 1 or > 2 || command.Disconnects.Any(fence =>
-                fence == null || fence.PlayerId == Guid.Empty || fence.ConnectionGeneration == Guid.Empty))) ||
             (command.Deadline is { } fence && (fence.PlayerId == Guid.Empty || fence.Generation == Guid.Empty)))
         {
             return new(CacheOperationOutcome.Invalid);
@@ -276,7 +274,7 @@ public sealed partial class SessionRepository(
             }
 
             // Reconcile deadlines from the resulting state in this transaction; a stale connection generation or
-            // invalid deadline/disconnect fence turns the whole mutation into a conflict.
+            // invalid deadline fence turns the whole mutation into a conflict.
             if (!await ReconcileDeadlinesAsync(command, lobby, previous, retiring, writes, token))
             {
                 return await ConflictOrReplayAsync(command, fingerprint, observed, token);

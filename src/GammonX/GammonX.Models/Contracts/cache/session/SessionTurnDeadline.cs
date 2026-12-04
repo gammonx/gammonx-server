@@ -77,15 +77,6 @@ public sealed record SessionDeadlineFence(
 /// <param name="ConnectionGeneration">Generation of the intended live recipient.</param>
 public sealed record SessionWarningClaim(Guid Id, Guid ConnectionGeneration);
 
-/// <summary>
-/// Requires a participant's connection generation to remain disconnected before applying a grace-period outcome.
-/// </summary>
-/// <param name="PlayerId">Participant whose absence is being resolved.</param>
-/// <param name="ConnectionGeneration">Generation of the connection that was closed.</param>
-public sealed record SessionDisconnectFence(
-    Guid PlayerId,
-    Guid ConnectionGeneration);
-
 /// <summary>Defines the turn and join intervals shared by both cache providers.</summary>
 public static class TurnDeadlineRules
 {

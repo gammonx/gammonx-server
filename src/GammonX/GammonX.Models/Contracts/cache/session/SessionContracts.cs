@@ -33,7 +33,6 @@ public sealed record GameHistoryChunk(BoardEvent[] Events, string? Next)
 /// <param name="ExpiredAtUtc">Optional inclusive expiry cutoff for pre-start abandonment.</param>
 /// <param name="Presence">Connection change for the participant whose deadlines need to pause or resume.</param>
 /// <param name="Deadline">Expected generation when claiming or acknowledging a warning or applying a timeout.</param>
-/// <param name="Disconnects">Expected disconnected generations when resolving expired grace periods.</param>
 /// <param name="DueThrough">Inclusive UTC cutoff for a page of due turn work.</param>
 /// <param name="Cursor">Opaque continuation token for the same due-work query.</param>
 /// <param name="WarningClaim">Warning delivery attempt and recipient connection generation.</param>
@@ -48,7 +47,6 @@ public sealed record DistSessionCommand(
     DateTime? ExpiredAtUtc = null,
     SessionPresenceChange? Presence = null,
     SessionDeadlineFence? Deadline = null,
-    SessionDisconnectFence[]? Disconnects = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DateTimeOffset? DueThrough = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Cursor = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] SessionWarningClaim? WarningClaim = null);

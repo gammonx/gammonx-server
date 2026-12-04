@@ -113,3 +113,9 @@ boundary; a namespace name alone does not determine the assembly. For example,
 
 ## Implementation Strategies
 - do not introduce backward compatibility when introducing breaking changes. Always ask first before doing it.
+
+## Removing obsolete code
+- when a change makes code unused or obsolete, remove it in the same change. This includes types, members, parameters, contract fields, configuration, and branches that can no longer be reached.
+- remove the tests that only exercise the removed code. Adapt tests that also cover remaining behavior so they keep verifying it.
+- before finishing, search code, tests, scripts, and documentation for remaining references, and update documentation that describes the removed behavior.
+- do not keep obsolete code for compatibility; follow the backward-compatibility rule under Implementation Strategies.

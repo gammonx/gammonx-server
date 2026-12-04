@@ -199,9 +199,19 @@ on load and timing:
         both absences end the match without a result; the remaining grace,
         a timely reconnect and a rejected late reconnect. Three existing tests
         now expect the `Reconnect` registration after a disconnect.
-  - The in-memory grace timer still runs as the fast path on the host that saw
-    the disconnect. Both paths are fenced, so the first one wins and the other
-    has no effect.
+  - [x] Only the worker resolves absences in `DISTRIBUTED` mode
+        (`ResolveDisconnectExpiryAsync` returns early for a distributed lease).
+        The in-memory grace timer only marks the player as away on its host,
+        for grace accounting and notifications. Resolution can lag the grace
+        period by up to one worker scan (one second).
+  - [x] Removed the disconnect fence that only the in-memory path used
+        (`SessionDisconnectFence`, `DistSessionCommand.Disconnects`,
+        `IDistributedMatchSessionLease.RequireDisconnected`), together with the
+        distributed branches of `ResolveDisconnectExpiryAsync` that can no
+        longer run. The deadline fence covers the worker's resolution.
+  - [x] Test: `ExpiredGraceTimerLeavesTheDistributedAbsenceToTheDeadlineWorker`
+        (split from `ConsumingExpiredTimerDoesNotCancelItsDistributedWrite`,
+        which expected the in-memory timer to resign the player).
 - **Found while testing:** the H2 per-match lock made two Lambda tests hold two
   leases of one match on the same simulated game server, which now waits
   forever. `StartSurvivesLostResponsesAndOnlyOneOfTwoCompetingMovesCommits`
@@ -334,17 +344,16 @@ on load and timing:
 - **Different outcome when both players disconnect on different instances:**
   each instance sees only its own grace timer. Whichever expires first loses a
   rated match, where LOCAL mode ends the match without a result.
-  - Partly addressed by H3: the durable worker waits for both absences and ends
-    the match without a result. The in-memory fast path on the first host can
-    still resign its player first, because it cannot see the other host's
-    timer.
-  - [ ] In `DISTRIBUTED` mode, let only the durable worker resolve absences, or
-        make the in-memory path check the durable registrations first.
+  - [x] Fixed with H3: only the worker resolves absences, from the durable
+        `Reconnect` registrations of both players, so it waits for both and
+        ends the match without a result.
 - **429 backoff is too short:** retries wait 25 ms and then 50 ms, which does not
   help against API Gateway throttling.
 - **A failed expiry commit aborts reconnect:** if the disconnect-expiry commit
   fails inside `OnConnectedAsync`, the client is registered and marked
   connected but gets neither a state event nor `ForceDisconnectEvent`.
+  - [x] No longer applies in `DISTRIBUTED` mode: since H3, `OnConnectedAsync`
+        does not commit an expiry there; the deadline worker resolves it.
 - **Polling cost:** each instance runs 3 matchmaking workers that call the
   Lambda every 2 s ([MatchmakingWorker.cs](../../src/GammonX/GammonX.Server/Services/matchmaking/MatchmakingWorker.cs)).
   Total traffic grows with the number of instances.

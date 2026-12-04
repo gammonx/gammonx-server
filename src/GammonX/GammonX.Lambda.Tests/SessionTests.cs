@@ -53,8 +53,8 @@ public sealed partial class SessionTests
         await using var fixture = new DistMatchmakingStub();
         await fixture.StartAsync(token);
         using var services = Clients(fixture);
-        var dice = Moq.Mock.Of<IDiceService>(service => service.Roll(2, 6) == new[] { 1, 2 });
-        var games = new GameSessionFactory(Moq.Mock.Of<IDiceServiceFactory>(factory => factory.Create(DiceServiceType.Crypto) == dice));
+        var dice = Mock.Of<IDiceService>(service => service.Roll(2, 6) == new[] { 1, 2 });
+        var games = new GameSessionFactory(Mock.Of<IDiceServiceFactory>(factory => factory.Create(DiceServiceType.Crypto) == dice));
         var memory = new LocalMatchSessionRepository(new MatchSessionFactory(games));
         var human = new PlayerConnection(Guid.NewGuid(), "private-handle");
         var bot = new PlayerConnection(WellKnownBotPlayers.GetBotPlayerId(BotLevel.Easy), WellKnownBotPlayers.ConnectionId);
@@ -461,10 +461,8 @@ public sealed partial class SessionTests
         }
     }
 
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task ConsumingExpiredTimerDoesNotCancelItsDistributedWrite(bool disconnected)
+    [Fact]
+    public async Task ConsumingExpiredTimerDoesNotCancelItsDistributedWrite()
     {
         // Arrange
         var token = TestContext.Current.CancellationToken;
@@ -472,55 +470,84 @@ public sealed partial class SessionTests
         await fixture.StartAsync(token);
         using var services = Clients(fixture);
         var repository = Repository(services);
+        var (id, player, _) = await StartLocalTimerMatchAsync(fixture, services, repository, token);
+        using var lifecycle = LocalTimerLifecycle(fixture, services, repository, out _, out var botRecovery);
+        using var recovery = botRecovery;
+        var current = await repository.GetAsync(id);
+        var deadline = await lifecycle.RegisterTurnDeadlineAsync(current!, player);
+        Assert.NotNull(deadline);
+        using var generation = deadline.Token;
+        fixture.Clock.Advance(TimeSpan.FromMinutes(2));
+
+        // Act
+        await lifecycle.HandleTurnTimeoutAsync(deadline, generation.Token);
+
+        // Assert
+        Assert.True(generation.IsCancellationRequested);
+        var updated = await repository.GetAsync(id);
+        Assert.Equal(GamePhase.GameOver, updated?.GetGameSession(1)?.Phase);
+        await lifecycle.StopAsync(token);
+    }
+
+    [Fact]
+    public async Task ExpiredGraceTimerLeavesTheDistributedAbsenceToTheDeadlineWorker()
+    {
+        // Arrange
+        var token = TestContext.Current.CancellationToken;
+        await using var fixture = new DistMatchmakingStub();
+        await fixture.StartAsync(token);
+        using var services = Clients(fixture);
+        var repository = Repository(services);
+        var (id, player, _) = await StartLocalTimerMatchAsync(fixture, services, repository, token);
+        using var lifecycle = LocalTimerLifecycle(fixture, services, repository, out var timers, out var botRecovery);
+        using var recovery = botRecovery;
+        using var generation = new CancellationTokenSource();
+        var key = MatchLifecycleService.ConstructTokenKey(player, id, CancellationTokenCategory.Disconnect);
+        timers.Store(key, generation);
+
+        // Act
+        var retained = await lifecycle.HandlePermanentDisconnectAsync(player, id, PlayerConnectionId, generation, generation.Token);
+
+        // Assert
+        // The in-memory timer only marks the absence; it neither keeps waiting nor changes the match.
+        Assert.False(retained);
+        var unchanged = await repository.GetAsync(id);
+        Assert.NotNull(unchanged);
+        Assert.Null(unchanged.EndedAt);
+        await lifecycle.StopAsync(token);
+    }
+
+    private const string PlayerConnectionId = "one";
+
+    private static async Task<(Guid MatchId, Guid Player, Guid Opponent)> StartLocalTimerMatchAsync(
+        DistMatchmakingStub fixture, ServiceProvider services, DistMatchSessionRepository repository, CancellationToken token)
+    {
         var (id, player, opponent) = await SaveJoinedMatchAsync(fixture, repository, Normal, token);
         var connections = services.GetRequiredService<IPlayerConnectionRepository>();
-        const string playerConnection = "one";
-        connections.AddOrUpdate(player, playerConnection);
+        connections.AddOrUpdate(player, PlayerConnectionId);
         connections.AddOrUpdate(opponent, "two");
-        await using (var lease = await repository.AcquireStateAsync(id, token))
-        {
-            var match = lease.Get()!;
-            match.Player1.AcceptNextGame();
-            match.Player2.AcceptNextGame();
-            match.StartMatch(player);
-            Assert.True(await lease.TryCommitAsync());
-        }
+        await using var lease = await repository.AcquireStateAsync(id, token);
+        var match = lease.Get()!;
+        match.Player1.AcceptNextGame();
+        match.Player2.AcceptNextGame();
+        match.StartMatch(player);
+        Assert.True(await lease.TryCommitAsync());
+        return (id, player, opponent);
+    }
 
-        var timers = new LocalCancelTokenService();
+    private static MatchLifecycleService LocalTimerLifecycle(DistMatchmakingStub fixture, ServiceProvider services,
+        DistMatchSessionRepository repository, out LocalCancelTokenService timers, out BotTurnRecoveryService botRecovery)
+    {
+        // A lifecycle with in-memory timers over the distributed repository, as a game server runs it.
+        timers = new LocalCancelTokenService();
+        var connections = services.GetRequiredService<IPlayerConnectionRepository>();
         var registrations = new LocalTurnDeadlineRegistration(timers);
         var matchmaking = Mock.Of<IMatchmakingService>();
         var events = Mock.Of<IMatchEventDelivery>();
         var work = Mock.Of<IWorkQueueService>();
         var cleanup = new LobbyCleanupService(matchmaking, repository, connections, timers, events);
-        using var botRecovery = new BotTurnRecoveryService(timers, fixture.Clock);
-        using var lifecycle = new MatchLifecycleService(timers, registrations, matchmaking, repository, cleanup, connections, work, events, fixture.Clock, botRecovery);
-
-        // Act and assert
-        if (disconnected)
-        {
-            using var generation = new CancellationTokenSource();
-            var key = MatchLifecycleService.ConstructTokenKey(player, id, CancellationTokenCategory.Disconnect);
-            timers.Store(key, generation);
-            await lifecycle.HandlePermanentDisconnectAsync(player, id, playerConnection, generation, generation.Token);
-
-            Assert.True(generation.IsCancellationRequested);
-            Assert.Null(await repository.GetAsync(id));
-        }
-        else
-        {
-            var current = await repository.GetAsync(id);
-            var deadline = await lifecycle.RegisterTurnDeadlineAsync(current!, player);
-            Assert.NotNull(deadline);
-            using var generation = deadline.Token;
-            fixture.Clock.Advance(TimeSpan.FromMinutes(2));
-            await lifecycle.HandleTurnTimeoutAsync(deadline, generation.Token);
-
-            Assert.True(generation.IsCancellationRequested);
-            var updated = await repository.GetAsync(id);
-            Assert.Equal(GamePhase.GameOver, updated?.GetGameSession(1)?.Phase);
-        }
-
-        await lifecycle.StopAsync(token);
+        botRecovery = new BotTurnRecoveryService(timers, fixture.Clock);
+        return new MatchLifecycleService(timers, registrations, matchmaking, repository, cleanup, connections, work, events, fixture.Clock, botRecovery);
     }
 
     [Fact]

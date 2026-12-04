@@ -192,20 +192,16 @@ public sealed partial class SessionTests
         var staleCommand = new DistSessionCommand(id, RequestId: Guid.NewGuid(), Presence: stalePresence);
         var rejected = await SendSessionAsync(writer, SessionCommands.UpdatePresence, staleCommand, token);
         fixture.Clock.Advance(TimeSpan.FromMinutes(2));
-        // Leases of one match are exclusive per game server, so each concurrent lease uses its own server.
+        // Leases of one match are exclusive per game server, so the concurrent lease below uses another server.
         using var thirdServer = Clients(fixture);
         await using var oldTurn = (IDistributedMatchSessionLease)await repository.AcquireStateAsync(id, token);
         oldTurn.RequireDeadline(originalFence);
-        await using var oldDisconnect = (IDistributedMatchSessionLease)await Repository(reader).AcquireStateAsync(id, token);
-        var disconnectFence = new SessionDisconnectFence(player, first);
-        oldDisconnect.RequireDisconnected(disconnectFence);
 
         // Assert
         Assert.NotEqual(original.Generation, resumed.Generation);
         Assert.False(resumed.WarningSent);
         Assert.Equal(CacheOperationOutcome.Conflict, rejected.Outcome);
         Assert.False(await oldTurn.TryRemoveAsync());
-        Assert.False(await oldDisconnect.TryRemoveAsync());
         Assert.Equal(resumed, Assert.Single(await ReadDeadlinesAsync(reader, id, token)));
 
         await using var current = (IDistributedMatchSessionLease)await Repository(thirdServer).AcquireStateAsync(id, token);

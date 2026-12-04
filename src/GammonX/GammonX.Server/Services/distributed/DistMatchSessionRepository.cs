@@ -107,8 +107,7 @@ internal sealed class DistMatchSessionRepository(
         long revision,
         Guid requestId,
         CancellationToken token,
-        SessionDeadlineFence? deadline = null,
-        SessionDisconnectFence[]? disconnects = null)
+        SessionDeadlineFence? deadline = null)
     {
         if (match.StartedAt != null)
         {
@@ -131,7 +130,7 @@ internal sealed class DistMatchSessionRepository(
             }
             game.Events = [];
         }
-        var command = new DistSessionCommand(match.Id, revision, state, RequestId: requestId, Deadline: deadline, Disconnects: disconnects);
+        var command = new DistSessionCommand(match.Id, revision, state, RequestId: requestId, Deadline: deadline);
         var result = await MutateAsync(SessionCommands.Commit, command, token);
         if (result.Outcome == CacheOperationOutcome.Missing)
         {
@@ -191,7 +190,6 @@ internal sealed class DistMatchSessionRepository(
         private bool _retired;
         private bool _committed;
         private SessionDeadlineFence? _deadline;
-        private List<SessionDisconnectFence>? _disconnects;
 
         /// <inheritdoc />
         public IMatchSessionModel? Get()
@@ -249,13 +247,6 @@ internal sealed class DistMatchSessionRepository(
             _deadline = deadline;
         }
 
-        /// <inheritdoc />
-        public void RequireDisconnected(SessionDisconnectFence disconnect)
-        {
-            _disconnects ??= [];
-            _disconnects.Add(disconnect);
-        }
-
         private async ValueTask<bool> RemoveAsync(bool unstartedOnly, DateTime? expiredAtUtc)
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
@@ -265,7 +256,7 @@ internal sealed class DistMatchSessionRepository(
             }
 
             var command = new DistSessionCommand(id, revision, RequestId: Guid.NewGuid(), UnstartedOnly: unstartedOnly,
-                ExpiredAtUtc: expiredAtUtc, Deadline: _deadline, Disconnects: _disconnects?.ToArray());
+                ExpiredAtUtc: expiredAtUtc, Deadline: _deadline);
             var result = await owner.MutateAsync(SessionCommands.Remove, command, token);
             if (result.Outcome != CacheOperationOutcome.Ok)
             {
@@ -337,7 +328,7 @@ internal sealed class DistMatchSessionRepository(
                 return null;
             }
 
-            var result = await owner.PublishAsync(match!, revision, Guid.NewGuid(), token, _deadline, _disconnects?.ToArray());
+            var result = await owner.PublishAsync(match!, revision, Guid.NewGuid(), token, _deadline);
             if (result.Outcome != CacheOperationOutcome.Ok)
             {
                 return result.Outcome;
@@ -347,7 +338,6 @@ internal sealed class DistMatchSessionRepository(
             _committed = true;
             _retired = match!.EndedAt.HasValue;
             _deadline = null;
-            _disconnects = null;
             return CacheOperationOutcome.Ok;
         }
 

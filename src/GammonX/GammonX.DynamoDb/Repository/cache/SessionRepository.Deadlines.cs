@@ -68,13 +68,6 @@ public sealed partial class SessionRepository
         var (key, stamp, players) = await ReadPresenceAsync(command.Id, token);
         var condition = stamp == null ? Absent : "Stamp = :stamp";
         var values = stamp == null ? null : new Dictionary<string, AttributeValue> { [":stamp"] = stamp };
-        // A disconnect fence is valid only for the same connection generation that is still marked disconnected.
-        if (command.Disconnects != null && command.Disconnects.Any(fence => !players.TryGetValue(fence.PlayerId, out var connection) ||
-                connection.Connected || connection.Generation != fence.ConnectionGeneration))
-        {
-            return false;
-        }
-
         var registrations = await ReadRegistrationsAsync(command.Id, token);
         var now = clock.GetUtcNow();
         var state = command.State ?? previous;

@@ -20,10 +20,4 @@ internal interface IDistributedMatchSessionLease : IMatchSessionLease
     /// </summary>
     /// <param name="deadline">Player and generation that triggered expiry.</param>
     void RequireDeadline(SessionDeadlineFence deadline);
-
-    /// <summary>
-    /// Requires the specified connection still to be disconnected when committing or abandoning the match.
-    /// </summary>
-    /// <param name="disconnect">Player and connection generation whose grace period elapsed.</param>
-    void RequireDisconnected(SessionDisconnectFence disconnect);
 }

@@ -146,6 +146,13 @@ namespace GammonX.Server.Services
             string connectionId, 
             CancellationTokenSource timer)
         {
+            // In distributed mode only the deadline worker resolves an absence, from the durable reconnect deadline.
+            // This host cannot see absences tracked on other hosts, so resolving here could contradict that outcome.
+            if (matchLock is IDistributedMatchSessionLease)
+            {
+                return false;
+            }
+
             var tokenKey = ConstructTokenKey(playerId, matchId, CancellationTokenCategory.Disconnect);
             var connection = _playerConnectionRepository.Get(playerId);
             // Expiry may have queued behind a reconnect or a new disconnect. Validate its generation
@@ -164,7 +171,6 @@ namespace GammonX.Server.Services
                 return false;
             }
 
-            RequireDisconnected(matchLock, connection);
             connection.DisconnectGracePeriod = TimeSpan.Zero;
 
             if (matchToResignClone != null)
@@ -178,7 +184,6 @@ namespace GammonX.Server.Services
                     if (otherConnection != null && UtcNow - otherConnection.LastSeenUtc >= otherConnection.DisconnectGracePeriod)
                     {
                         // Both deadlines elapsed, no winner or rated result, regardless of callback order.
-                        RequireDisconnected(matchLock, otherConnection);
                         await CleanUpMatchAsync(matchLock, matchToResignClone, ConstructGroupName(matchId), _shutdown.Token);
                         return false;
                     }
@@ -194,7 +199,7 @@ namespace GammonX.Server.Services
             }
 
             if (matchToResignClone?.StartedAt == null &&
-                (await _lobbyCleanup.TryCleanupUnstartedAsync(matchId, matchLock, _shutdown.Token) || matchLock is IDistributedMatchSessionLease))
+                await _lobbyCleanup.TryCleanupUnstartedAsync(matchId, matchLock, _shutdown.Token))
             {
                 return false;
             }
@@ -202,11 +207,8 @@ namespace GammonX.Server.Services
             {
                 matchToResignClone.ResignMatch(playerId);
                 await matchLock.CommitAsync();
-                if (matchLock is not IDistributedMatchSessionLease)
-                {
-                    _playerConnectionRepository.TryRemove(playerId);
-                    await matchLock.TryRemoveAsync();
-                }
+                _playerConnectionRepository.TryRemove(playerId);
+                await matchLock.TryRemoveAsync();
 
                 await SendMatchState(matchLock, ServerEventTypes.MatchEndedEvent, matchToResignClone);
             }
@@ -374,15 +376,6 @@ namespace GammonX.Server.Services
             }
 
             return match.PendingObligation(player.Id);
-        }
-
-        private static void RequireDisconnected(IMatchSessionLease lease, PlayerConnection player)
-        {
-            if (lease is IDistributedMatchSessionLease distributed && player.DeadlineConnectionGeneration is Guid generation)
-            {
-                var fence = new SessionDisconnectFence(player.Id, generation);
-                distributed.RequireDisconnected(fence);
-            }
         }
 
         internal async Task HandleTurnTimeoutAsync(TurnDeadline deadline, CancellationToken cancellation = default)
