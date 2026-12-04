@@ -7,7 +7,20 @@ namespace GammonX.Server.Extensions;
 
 internal static class MatchmakingServiceExtensions
 {
-    internal static void AddMatchmakingServices(this IServiceCollection services, IConfiguration configuration)
+    /// <summary>
+    /// Registers the matchmaking, match session and turn deadline services selected by
+    /// <c>GAME_SERVICE:CACHE_TYPE</c>.
+    /// </summary>
+    /// <param name="services">The service collection to register the services in.</param>
+    /// <param name="configuration">The configuration providing the cache type and repository base URL.</param>
+    /// <param name="allowHttp">
+    /// <c>true</c> to accept a plain HTTP <c>REPOSITORY:BASEURL</c> on any host (e.g. LocalStack in Docker Compose);
+    /// <c>false</c> to accept plain HTTP on loopback hosts only.
+    /// </param>
+    /// <exception cref="InvalidOperationException">
+    /// Thrown if the cache type is unknown or the distributed repository base URL is missing or not allowed.
+    /// </exception>
+    internal static void AddMatchmakingServices(this IServiceCollection services, IConfiguration configuration, bool allowHttp)
     {
         var selection = configuration["GAME_SERVICE:CACHE_TYPE"] ?? "LOCAL";
         
@@ -32,10 +45,11 @@ internal static class MatchmakingServiceExtensions
         }
 
         if (!Uri.TryCreate(configuration["REPOSITORY:BASEURL"], UriKind.Absolute, out var endpoint) ||
-            (endpoint.Scheme != Uri.UriSchemeHttps && !(endpoint.IsLoopback && endpoint.Scheme == Uri.UriSchemeHttp)) ||
+            (endpoint.Scheme != Uri.UriSchemeHttps && !(endpoint.Scheme == Uri.UriSchemeHttp && (allowHttp || endpoint.IsLoopback))) ||
             endpoint.UserInfo.Length != 0 || endpoint.Query.Length != 0 || endpoint.Fragment.Length != 0)
         {
-            throw new InvalidOperationException("DISTRIBUTED requires an HTTPS REPOSITORY__BASEURL (HTTP is supported on loopback).");
+            throw new InvalidOperationException(
+                "DISTRIBUTED requires an HTTPS REPOSITORY__BASEURL (HTTP is supported on loopback and in the Development environment).");
         }
 
         services.AddHttpClient(nameof(LobbyClient), client =>

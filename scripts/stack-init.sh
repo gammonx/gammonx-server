@@ -119,9 +119,11 @@ create_api_gateway_zip_lambda() {
 create_rest_api() {
   local api_name=$1
 
+  # the _custom_id_ tag pins the LocalStack API ID so REPOSITORY__BASEURL in docker-compose.yml stays stable
   awslocal apigateway create-rest-api \
     --name "$api_name" \
     --region us-east-1 \
+    --tags "_custom_id_=$api_name" \
     --endpoint-configuration types=EDGE >/dev/null
 
   # return the API ID

@@ -15,6 +15,12 @@ services:
       - DOTNET_ENVIRONMENT=Development
       - DOTNET_RUNNING_IN_CONTAINER=true
       - GAME_SERVICE__BASEPATH=/game
+      # LOCAL = in-memory cache
+      # DISTRIBUTED = dynamodb cache
+      - GAME_SERVICE__CACHE_TYPE=DISTRIBUTED
+      # Required for CACHE_TYPE=DISTRIBUTED; scripts/stack-init.sh pins the API ID to "gammonx"
+      # Plain HTTP to a non-loopback host is accepted only because DOTNET_ENVIRONMENT=Development
+      - REPOSITORY__BASEURL=http://aws-stack-local:4566/restapis/gammonx/dev/_user_request_/
       - BOT_SERVICE__MARS=http://mars-service:8083/bot/mars/
       - BOT_SERVICE__TIMEOUT_SECONDS=5
       - BOT_SERVICE__MAX_RETRY_ATTEMPTS=1
@@ -35,7 +41,6 @@ services:
       # - WORK_QUEUE__RATING_UPDATED_QUEUE_URL=http://sqs.us-east-1.localhost.localstack.cloud:4566/000000000000/RATING_UPDATED_QUEUE
       # - WORK_QUEUE__MAX_RETRY_ATTEMPTS=3
       # - WORK_QUEUE__RETRY_BASE_DELAY_MILLISECONDS=100
-      # - REPOSITORY__BASEURL=http://aws-stack-local:4566/restapis/{api-id}/dev/_user_request_
       # - COGNITO_USER_POOL_ID=
       # - COGNITO_CLIENT_ID=
       # - COGNITO_REGION=

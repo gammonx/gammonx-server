@@ -52,11 +52,12 @@ Self-trained neural net AI for supported game modi. Feature extraction converts 
 - run `git clone gammonx-server`
 - run `cd gammonx-server`
 - enable `WORK_QUEUE__*` env variables for `game-service` container
-- run `./lambda-zip.sh` in WSL/git bash shell
+- run `./scripts/lambda-zip.sh` in WSL/git bash shell (uses `zip`, or `python` when `zip` is unavailable)
 - run `docker compose up game-service aws-stack-local --build`
 - run `docker compose up dynamodb-admin` for db access
 - use GammonX API `http://localhost:8080/game/matches/join`
 - mars bot API `http://localhost:8083/bot/mars/`
+- `GAME_SERVICE__CACHE_TYPE=DISTRIBUTED` uses the LocalStack API Gateway configured in `REPOSITORY__BASEURL`; see [matchmaking and lobby lifecycle](docs/matchmaking-lobby.md) for the URL rules
 
 ### Run the Mars vs. WildBG Benchmark (optional)
 The game server always plays the mars bot; wildbg is kept only as an external

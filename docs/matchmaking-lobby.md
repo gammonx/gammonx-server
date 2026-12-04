@@ -13,6 +13,15 @@ not make SignalR connections or group delivery distributed; see the
 [cache-table schema](./dynamodb-cache-table.md), and the
 [stateless implementation notes](./poc/stateless-implementation.md).
 
+`DISTRIBUTED` requires `REPOSITORY__BASEURL` to point at the API Gateway stage
+that serves the `lobby` and `session` routes. Startup rejects the URL unless it
+uses HTTPS. Plain HTTP is accepted only on a loopback host or when the host
+environment is `Development`. The local Docker Compose setup depends on that
+`Development` exception to reach LocalStack at
+`http://aws-stack-local:4566/restapis/gammonx/dev/_user_request_/`, because
+[`scripts/stack-init.sh`](../scripts/stack-init.sh) pins the REST API ID to
+`gammonx`.
+
 ## State Ownership
 
 | State or behavior | `LOCAL` | `DISTRIBUTED` |

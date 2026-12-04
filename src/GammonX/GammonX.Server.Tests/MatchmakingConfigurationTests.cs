@@ -33,7 +33,7 @@ public sealed class MatchmakingConfigurationTests
         var endpoint = distributed ? "http://127.0.0.1/" : null;
 
         // Act
-        services.AddMatchmakingServices(Config(selection, endpoint));
+        services.AddMatchmakingServices(Config(selection, endpoint), allowHttp: false);
         using var provider = services.BuildServiceProvider();
 
         // Assert
@@ -62,7 +62,32 @@ public sealed class MatchmakingConfigurationTests
         var configuration = Config(mode, endpoint);
 
         // Act / Assert
-        Assert.Throws<InvalidOperationException>(() => new ServiceCollection().AddMatchmakingServices(configuration));
+        Assert.Throws<InvalidOperationException>(() => new ServiceCollection().AddMatchmakingServices(configuration, allowHttp: false));
+    }
+
+    [Theory]
+    [InlineData("http://aws-stack-local:4566/restapis/gammonx/dev/_user_request_/", true, true)]
+    [InlineData("http://aws-stack-local:4566/restapis/gammonx/dev/_user_request_/", false, false)]
+    [InlineData("https://gateway.example/dev/", false, true)]
+    [InlineData("http://127.0.0.1:4566/", false, true)]
+    [InlineData("ftp://aws-stack-local:4566/", true, false)]
+    [InlineData("http://user:secret@aws-stack-local:4566/", true, false)]
+    public void AcceptsHttpOnNonLoopbackHostOnlyWhenAllowed(string endpoint, bool allowHttp, bool accepted)
+    {
+        // Arrange
+        var configuration = Config("DISTRIBUTED", endpoint);
+        var services = new ServiceCollection();
+
+        // Act
+        var exception = Record.Exception(() => services.AddMatchmakingServices(configuration, allowHttp));
+
+        // Assert
+        var succeeded = exception == null;
+        Assert.Equal(accepted, succeeded);
+        if (!accepted)
+        {
+            Assert.IsType<InvalidOperationException>(exception);
+        }
     }
 
     private static IConfiguration Config(string? mode, string? endpoint)

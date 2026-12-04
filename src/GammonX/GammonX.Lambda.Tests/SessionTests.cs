@@ -664,7 +664,7 @@ public sealed partial class SessionTests
         services.AddSingleton<IDiceServiceFactory, DiceServiceFactory>();
         services.AddSingleton<GameSessionFactory>();
         services.AddSingleton<IPlayerConnectionRepository, LocalPlayerConnectionRepository>();
-        services.AddMatchmakingServices(configuration);
+        services.AddMatchmakingServices(configuration, allowHttp: false);
         if (events != null)
         {
             services.AddSingleton(events);
