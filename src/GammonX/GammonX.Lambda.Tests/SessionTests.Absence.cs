@@ -18,9 +18,9 @@ public sealed partial class SessionTests
         using var originalHost = Clients(fixture);
         using var otherHost = Clients(fixture, new DeadlineDeliveryStub());
         var (id, player, opponent) = await StartTimedGameAsync(fixture, originalHost, token);
-        var connection = Guid.NewGuid();
+        var connection = Guid.CreateVersion7();
         await ChangePresenceAsync(originalHost, id, player, connection, true, token);
-        await ChangePresenceAsync(originalHost, id, opponent, Guid.NewGuid(), true, token);
+        await ChangePresenceAsync(originalHost, id, opponent, Guid.CreateVersion7(), true, token);
         // The original host records the disconnect and then stops; no in-memory grace timer survives it.
         await ChangePresenceAsync(originalHost, id, player, connection, false, token);
         var worker = DeadlineWorker(otherHost);
@@ -53,9 +53,9 @@ public sealed partial class SessionTests
         using var competingHost = Clients(fixture);
         using var workerHost = Clients(fixture, new DeadlineDeliveryStub());
         var (id, player, opponent) = await StartTimedGameAsync(fixture, originalHost, token);
-        var connection = Guid.NewGuid();
+        var connection = Guid.CreateVersion7();
         await ChangePresenceAsync(originalHost, id, player, connection, true, token);
-        await ChangePresenceAsync(originalHost, id, opponent, Guid.NewGuid(), true, token);
+        await ChangePresenceAsync(originalHost, id, opponent, Guid.CreateVersion7(), true, token);
         await ChangePresenceAsync(originalHost, id, player, connection, false, token);
         var competingCommits = 0;
         // Another server commits the player's late roll while the first resolution attempt is in flight.
@@ -92,8 +92,8 @@ public sealed partial class SessionTests
         using var host = Clients(fixture);
         using var workerHost = Clients(fixture, new DeadlineDeliveryStub());
         var (id, player, opponent) = await StartTimedGameAsync(fixture, host, token);
-        var playerConnection = Guid.NewGuid();
-        var opponentConnection = Guid.NewGuid();
+        var playerConnection = Guid.CreateVersion7();
+        var opponentConnection = Guid.CreateVersion7();
         await ChangePresenceAsync(host, id, player, playerConnection, true, token);
         await ChangePresenceAsync(host, id, opponent, opponentConnection, true, token);
         await ChangePresenceAsync(host, id, player, playerConnection, false, token);
@@ -131,14 +131,14 @@ public sealed partial class SessionTests
         await fixture.StartAsync(token);
         using var host = Clients(fixture);
         var (id, player, opponent) = await StartTimedGameAsync(fixture, host, token);
-        var first = Guid.NewGuid();
+        var first = Guid.CreateVersion7();
         await ChangePresenceAsync(host, id, player, first, true, token);
-        await ChangePresenceAsync(host, id, opponent, Guid.NewGuid(), true, token);
+        await ChangePresenceAsync(host, id, opponent, Guid.CreateVersion7(), true, token);
         var remainingGrace = TimeSpan.FromSeconds(10);
 
         // Act
         // Lambda answers invalid input with HTTP 400, which the cache client raises as an ArgumentException.
-        var connectWithGrace = new SessionPresenceChange(player, Guid.NewGuid(), true, remainingGrace);
+        var connectWithGrace = new SessionPresenceChange(player, Guid.CreateVersion7(), true, remainingGrace);
         var invalidConnect = await Record.ExceptionAsync(() => SendPresenceAsync(host, id, connectWithGrace, token));
         var tooLong = TurnDeadlineRules.DisconnectGrace + TimeSpan.FromSeconds(1);
         var disconnectWithTooMuchGrace = new SessionPresenceChange(player, first, false, tooLong);
@@ -148,12 +148,12 @@ public sealed partial class SessionTests
         var afterDisconnect = fixture.Clock.GetUtcNow();
         var shortAbsence = Assert.Single(await ReadDeadlinesAsync(host, id, token));
         fixture.Clock.Advance(TimeSpan.FromSeconds(5));
-        var second = Guid.NewGuid();
+        var second = Guid.CreateVersion7();
         var timelyReconnect = await SendPresenceAsync(host, id, new SessionPresenceChange(player, second, true), token);
         var afterReconnect = Assert.Single(await ReadDeadlinesAsync(host, id, token));
         await ChangePresenceAsync(host, id, player, second, false, token);
         fixture.Clock.Advance(TurnDeadlineRules.DisconnectGrace + TimeSpan.FromSeconds(1));
-        var lateReconnect = await SendPresenceAsync(host, id, new SessionPresenceChange(player, Guid.NewGuid(), true), token);
+        var lateReconnect = await SendPresenceAsync(host, id, new SessionPresenceChange(player, Guid.CreateVersion7(), true), token);
 
         // Assert
         Assert.IsType<ArgumentException>(invalidConnect);
@@ -165,6 +165,34 @@ public sealed partial class SessionTests
         Assert.Equal(CacheOperationOutcome.Conflict, lateReconnect.Outcome);
         var stillAbsent = Assert.Single(await ReadDeadlinesAsync(host, id, token));
         Assert.Equal(TurnDeadlineAction.Reconnect, stillAbsent.Action);
+    }
+
+    [Fact]
+    public async Task DelayedConnectFromAReplacedSocketIsRejected()
+    {
+        // Arrange
+        var token = TestContext.Current.CancellationToken;
+        await using var fixture = new DistMatchmakingStub();
+        await fixture.StartAsync(token);
+        using var host = Clients(fixture);
+        var player = Guid.NewGuid();
+        var id = await CreateLobbyAsync(fixture, Normal, player, Guid.NewGuid(), token);
+        var replacedAt = DateTimeOffset.UtcNow;
+        var replaced = Guid.CreateVersion7(replacedAt);
+        var current = Guid.CreateVersion7(replacedAt.AddSeconds(1));
+        await ChangePresenceAsync(host, id, player, current, true, token);
+
+        // Act
+        var delayedConnect = await SendPresenceAsync(host, id, new SessionPresenceChange(player, replaced, true), token);
+        // Lambda answers invalid input with HTTP 400, which the cache client raises as an ArgumentException.
+        var unorderedConnect = await Record.ExceptionAsync(() => SendPresenceAsync(host, id, new SessionPresenceChange(player, Guid.NewGuid(), true), token));
+        var currentDisconnect = await SendPresenceAsync(host, id, new SessionPresenceChange(player, current, false), token);
+
+        // Assert
+        Assert.Equal(CacheOperationOutcome.Conflict, delayedConnect.Outcome);
+        Assert.IsType<ArgumentException>(unorderedConnect);
+        Assert.Equal(CacheOperationOutcome.Ok, currentDisconnect.Outcome);
+        Assert.Equal(TurnDeadlineAction.Reconnect, Assert.Single(await ReadDeadlinesAsync(host, id, token)).Action);
     }
 
     private static Task<DistSessionResult> SendPresenceAsync(ServiceProvider services, Guid matchId, SessionPresenceChange presence,

@@ -64,7 +64,9 @@ the connection flow.
    This prevents a quick reconnect from resetting the full grace period.
 3. In `DISTRIBUTED` mode, create a fresh connection generation and persist
    `Connected = true` through the session/deadline operation before registering
-   the local socket. Keep the generation on the hub connection so its later
+   the local socket. The generation is a version 7 GUID, so its timestamp orders
+   the player's connections across game servers. A delayed connect from a
+   socket that a newer connection already replaced is rejected. Keep the generation on the hub connection so its later
    disconnect callback can be fenced. If the durable update is rejected, send
    `ForceDisconnectEvent` to the socket. In `LOCAL` mode the presence update is
    a no-op.

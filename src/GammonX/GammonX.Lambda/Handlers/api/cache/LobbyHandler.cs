@@ -1,6 +1,3 @@
-using System.Text;
-using System.Text.Json;
-
 using Amazon.Lambda.APIGatewayEvents;
 using Amazon.Lambda.Core;
 
@@ -34,25 +31,13 @@ internal sealed class LobbyHandler([FromKeyedServices(typeof(LobbyCommands))] IC
             actor = player;
         }
         
-        DistLobbyCommand? command;
-        
-        try
-        {
-            var body = request.IsBase64Encoded ? Encoding.UTF8.GetString(Convert.FromBase64String(request.Body)) : request.Body;
-            command = JsonSerializer.Deserialize<DistLobbyCommand>(body ?? "", JsonSerializerOptions.Web);
-        }
-        catch (Exception ex) when (ex is JsonException or FormatException or ArgumentNullException)
-        {
-            return new CacheGatewayResult(new DistLobbyResult(CacheOperationOutcome.Invalid), CacheOperationOutcome.Invalid);
-        }
-
+        var command = CacheRequest.Read<DistLobbyCommand>(request);
         if (command == null)
         {
             return new CacheGatewayResult(new DistLobbyResult(CacheOperationOutcome.Invalid), CacheOperationOutcome.Invalid);
         }
 
-        using var deadline = new CancellationTokenSource(context.RemainingTime > TimeSpan.Zero ? context.RemainingTime : TimeSpan.FromSeconds(30));
-        
+        using var deadline = CacheRequest.CreateDeadline(context);
         var result = await repository.ExecuteAsync<DistLobbyCommand, DistLobbyResult>(operation, actor, command, deadline.Token);
         return new CacheGatewayResult(result, result.Outcome);
     }

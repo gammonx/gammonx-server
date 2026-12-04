@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.Globalization;
 using System.Text.Json;
 
@@ -119,6 +120,15 @@ public sealed partial class SessionRepository
         {
             // A disconnect must belong to the currently observed connection; a reconnect may establish a new generation.
             if (!update.Connected && (!players.TryGetValue(update.PlayerId, out var current) || current.Generation != update.ConnectionGeneration))
+            {
+                return false;
+            }
+
+            // A connect can arrive after a newer connection of the same player, for example a delayed request from a
+            // replaced socket. Accepting it would make the newer socket's disconnect look stale.
+            var staleConnect = update.Connected && players.TryGetValue(update.PlayerId, out var recorded) &&
+                ConnectedAt(update.ConnectionGeneration) < ConnectedAt(recorded.Generation);
+            if (staleConnect)
             {
                 return false;
             }
@@ -246,6 +256,14 @@ public sealed partial class SessionRepository
             [":claim"] = new(fence.ExpiryClaimId!.Value.ToString("D")),
             [":now"] = new(DateTimeHelper.FormatUtc(now.UtcDateTime))
         };
+    }
+
+    private static long ConnectedAt(Guid generation)
+    {
+        // Generations are version 7 GUIDs; their first 48 bits are the Unix time in milliseconds of the connect.
+        Span<byte> bytes = stackalloc byte[16];
+        generation.TryWriteBytes(bytes, bigEndian: true, out _);
+        return (long)(BinaryPrimitives.ReadUInt64BigEndian(bytes) >> 16);
     }
 
     private static TurnRegistrationItem AbsenceRegistration(DistSessionCommand command, Guid player, DateTimeOffset now)

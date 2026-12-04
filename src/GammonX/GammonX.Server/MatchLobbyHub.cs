@@ -110,7 +110,8 @@ namespace GammonX.Server
                     Guid? deadlineGeneration = null;
                     if (matchLock is IDistributedMatchSessionLease)
                     {
-                        deadlineGeneration = Guid.NewGuid();
+                        // The version 7 timestamp lets Lambda reject a delayed connect from a socket this one replaced.
+                        deadlineGeneration = Guid.CreateVersion7();
                         if (!await Lifecycle.UpdateDeadlinePresenceAsync(matchId.Value, playerId.Value, deadlineGeneration.Value, true, cancellationToken: Context.ConnectionAborted))
                         {
                             var emptyResponse = new EventResponseContract<EmptyEventPayload>(ServerEventTypes.ForceDisconnectEvent, new EmptyEventPayload());

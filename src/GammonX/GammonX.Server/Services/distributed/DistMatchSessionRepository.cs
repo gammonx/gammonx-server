@@ -135,6 +135,12 @@ internal sealed class DistMatchSessionRepository(
                 {
                     var write = new DistSessionCommand(match.Id, Hash: hash, History: chunk);
                     var staged = await client.SendAsync<DistSessionCommand, DistSessionResult>(SessionCommands.WriteHistory, write, null, token);
+                    // Another writer retired the session. The commit would lose the same race, so report it as one.
+                    if (staged.Outcome == CacheOperationOutcome.Conflict)
+                    {
+                        return staged;
+                    }
+
                     if (staged.Outcome != CacheOperationOutcome.Ok)
                     {
                         throw new InvalidDataException("Could not persist game history.");

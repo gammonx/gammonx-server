@@ -213,6 +213,43 @@ public sealed partial class SessionTests
     }
 
     [Fact]
+    public async Task HistoryIsOnlyStagedForALobbyOrLiveSession()
+    {
+        // Arrange
+        var token = TestContext.Current.CancellationToken;
+        await using var fixture = new DistMatchmakingStub();
+        await fixture.StartAsync(token);
+        using var services = Clients(fixture);
+        var client = services.GetRequiredKeyedService<IDistCacheClient>(typeof(SessionCommands));
+        var repository = Repository(services);
+        var chunk = new GameHistoryChunk([new(HistoryEventType.Roll, true, [1, 2])], null);
+        var (id, _, _) = await SaveJoinedMatchAsync(fixture, repository, Normal, token);
+        var lobbyOnly = await CreateLobbyAsync(fixture, Normal, Guid.NewGuid(), Guid.NewGuid(), token);
+
+        // Act
+        var unknownMatch = await StageAsync(Guid.NewGuid());
+        var pendingLobby = await StageAsync(lobbyOnly);
+        var liveSession = await StageAsync(id);
+        await using (var lease = await repository.AcquireStateAsync(id, token))
+        {
+            Assert.True(await lease.TryRemoveAsync());
+        }
+        var retiredSession = await StageAsync(id);
+
+        // Assert
+        Assert.Equal(CacheOperationOutcome.Conflict, unknownMatch.Outcome);
+        Assert.Equal(CacheOperationOutcome.Ok, pendingLobby.Outcome);
+        Assert.Equal(CacheOperationOutcome.Ok, liveSession.Outcome);
+        Assert.Equal(CacheOperationOutcome.Conflict, retiredSession.Outcome);
+
+        Task<DistSessionResult> StageAsync(Guid matchId)
+        {
+            var write = new DistSessionCommand(matchId, Hash: chunk.Address(), History: chunk);
+            return client.SendAsync<DistSessionCommand, DistSessionResult>(SessionCommands.WriteHistory, write, null, token);
+        }
+    }
+
+    [Fact]
     public async Task RemovalRacesAStaleCommitAndItsReceiptSurvivesNewParticipation()
     {
         // Arrange

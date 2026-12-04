@@ -181,7 +181,10 @@ marks a retired session; its absolute value is the logical revision.
 Large game histories are stored separately as immutable, content-addressed
 pages. The uppercase SHA-256 hash is part of the sort key and includes the
 serialized chunk, including its `Next` reference. The session snapshot refers
-to the head page; each page can link to the next page.
+to the head page; each page can link to the next page. `write-history` stores a
+page only while the match has a live session head, or a lobby whose first
+session commit is still pending. Otherwise it returns a conflict, which the game
+server handles like a lost commit race.
 
 ```json
 {
@@ -254,7 +257,7 @@ changes, including when the item was absent at read time.
 | Session API operation | Behavior |
 | --- | --- |
 | `read-deadlines` | Read the current registrations for one match. |
-| `update-presence` | Update a connection generation and reconcile the match's registrations. A pre-session update also checks that the lobby exists. A disconnect may carry `gracePeriod`; a reconnect is rejected once the player's `Reconnect` registration has expired. |
+| `update-presence` | Update a connection generation and reconcile the match's registrations. Generations must be version 7 GUIDs. A connect is rejected if its generation's timestamp is older than the recorded one. A pre-session update also checks that the lobby exists. A disconnect may carry `gracePeriod`; a reconnect is rejected once the player's `Reconnect` registration has expired. |
 | `due-deadlines` | Page through work due by Lambda UTC time. An optional `dueThrough` can request an earlier cutoff. Continue with the returned `cursor` and `asOf` cutoff. |
 | `claim-expiry` | Conditionally claim the current, expired generation using `deadline.expiryClaimId`. The owner can renew the claim on a revision conflict. Another worker can take over after 30 seconds. When both players are absent, one registration becomes eligible once both grace periods expire. |
 | `release-expiry` | Remove `ExpiryClaimId` and `ExpiryClaimUntil` if the registration generation and `deadline.expiryClaimId` still match. A worker releases a claim it could not resolve, making the expiry due for the next scan. |

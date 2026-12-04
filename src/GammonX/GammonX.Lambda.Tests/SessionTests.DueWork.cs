@@ -31,7 +31,7 @@ public sealed partial class SessionTests
         await fixture.StartAsync(token);
         var player = Guid.NewGuid();
         var opponent = Guid.NewGuid();
-        var generation = Guid.NewGuid();
+        var generation = Guid.CreateVersion7();
         var id = await CreateLobbyAsync(fixture, Normal, player, opponent, token);
         using var initialHost = Clients(fixture, new DeadlineDeliveryStub());
         await ChangePresenceAsync(initialHost, id, player, generation, true, token);
@@ -76,7 +76,7 @@ public sealed partial class SessionTests
         await fixture.StartAsync(token);
         var player = Guid.NewGuid();
         var opponent = Guid.NewGuid();
-        var generation = Guid.NewGuid();
+        var generation = Guid.CreateVersion7();
         var id = await CreateLobbyAsync(fixture, Normal, player, opponent, token);
         var firstWarning = new TaskCompletionSource<EventTurnTimerPayload>(TaskCreationOptions.RunContinuationsAsynchronously);
         var secondWarning = new TaskCompletionSource<EventTurnTimerPayload>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -252,7 +252,7 @@ public sealed partial class SessionTests
         using var first = Clients(fixture, new DeadlineDeliveryStub());
         using var second = Clients(fixture);
         var (id, player, opponent) = await StartTimedGameAsync(fixture, first, token);
-        var connection = Guid.NewGuid();
+        var connection = Guid.CreateVersion7();
         await ChangePresenceAsync(second, id, player, connection, true, token);
         var deadline = Assert.Single(await ReadDeadlinesAsync(first, id, token));
         var atCommit = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -330,7 +330,7 @@ public sealed partial class SessionTests
         await using var fixture = new DistMatchmakingStub();
         await fixture.StartAsync(token);
         var player = Guid.NewGuid();
-        var connection = Guid.NewGuid();
+        var connection = Guid.CreateVersion7();
         var warning = new TaskCompletionSource<EventTurnTimerPayload>(TaskCreationOptions.RunContinuationsAsynchronously);
         var events = new DeadlineDeliveryStub(player, connection, warning);
         using var host = Clients(fixture, events);
@@ -373,8 +373,8 @@ public sealed partial class SessionTests
             var first = Guid.NewGuid();
             var second = Guid.NewGuid();
             var id = await CreateLobbyAsync(fixture, Normal, first, second, token);
-            await ChangePresenceAsync(services, id, first, Guid.NewGuid(), true, token);
-            await ChangePresenceAsync(services, id, second, Guid.NewGuid(), true, token);
+            await ChangePresenceAsync(services, id, first, Guid.CreateVersion7(), true, token);
+            await ChangePresenceAsync(services, id, second, Guid.CreateVersion7(), true, token);
             expected.Add(first);
             expected.Add(second);
         }

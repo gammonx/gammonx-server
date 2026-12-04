@@ -51,7 +51,10 @@ public sealed record SessionTurnDeadline(
 /// A change to the server's current connection generation for a participant.
 /// </summary>
 /// <param name="PlayerId">Human participant connecting or disconnecting.</param>
-/// <param name="ConnectionGeneration">Opaque identity assigned to the connection, independent of its transport address.</param>
+/// <param name="ConnectionGeneration">
+/// Version 7 GUID created when the connection opens, independent of its transport address. Its timestamp orders the player's
+/// connections: opening a connection older than the recorded one is rejected.
+/// </param>
 /// <param name="Connected">Whether the connection is being opened. Closing requires the current generation.</param>
 /// <param name="GracePeriod">
 /// Remaining disconnect grace period when closing a connection; <c>null</c> uses <see cref="TurnDeadlineRules.DisconnectGrace"/>.

@@ -30,10 +30,10 @@ public sealed partial class SessionTests
         var opponent = new PlayerConnection(Guid.NewGuid(), "second");
         var queue = Normal with { Mode = mode };
         var id = await CreateLobbyAsync(fixture, queue, player.Id, opponent.Id, token);
-        await ChangePresenceAsync(writer, id, player.Id, Guid.NewGuid(), true, token);
+        await ChangePresenceAsync(writer, id, player.Id, Guid.CreateVersion7(), true, token);
         var firstJoin = Assert.Single(await ReadDeadlinesAsync(reader, id, token));
         fixture.Clock.Advance(TimeSpan.FromSeconds(5));
-        await ChangePresenceAsync(writer, id, opponent.Id, Guid.NewGuid(), true, token);
+        await ChangePresenceAsync(writer, id, opponent.Id, Guid.CreateVersion7(), true, token);
         var joins = await ReadDeadlinesAsync(reader, id, token);
         Assert.Equal(2, joins.Length);
         Assert.Contains(firstJoin, joins);
@@ -116,7 +116,7 @@ public sealed partial class SessionTests
         var player = Guid.NewGuid();
         var opponent = Guid.NewGuid();
         var id = await CreateLobbyAsync(fixture, Normal, player, opponent, token);
-        await ChangePresenceAsync(writer, id, player, Guid.NewGuid(), true, token);
+        await ChangePresenceAsync(writer, id, player, Guid.CreateVersion7(), true, token);
         var join = Assert.Single(await ReadDeadlinesAsync(reader, id, token));
         Assert.Equal(TurnDeadlineAction.Join, join.Action);
         Assert.Null(await Repository(reader).GetAsync(id));
@@ -156,9 +156,9 @@ public sealed partial class SessionTests
         using var reader = Clients(fixture);
         var repository = Repository(writer);
         var (id, player, opponent) = await SaveJoinedMatchAsync(fixture, repository, Normal, token);
-        var first = Guid.NewGuid();
+        var first = Guid.CreateVersion7();
         await ChangePresenceAsync(writer, id, player, first, true, token);
-        await ChangePresenceAsync(reader, id, opponent, Guid.NewGuid(), true, token);
+        await ChangePresenceAsync(reader, id, opponent, Guid.CreateVersion7(), true, token);
         await using (var lease = await repository.AcquireStateAsync(id, token))
         {
             var match = lease.Get()!;
@@ -187,10 +187,10 @@ public sealed partial class SessionTests
         var absence = Assert.Single(await ReadDeadlinesAsync(reader, id, token));
         AssertAbsence(absence, player, beforeDisconnect + TurnDeadlineRules.DisconnectGrace, afterDisconnect + TurnDeadlineRules.DisconnectGrace);
         fixture.Clock.Advance(TimeSpan.FromSeconds(5));
-        await ChangePresenceAsync(reader, id, opponent, Guid.NewGuid(), true, token);
+        await ChangePresenceAsync(reader, id, opponent, Guid.CreateVersion7(), true, token);
         // The opponent's reconnect neither resumes the paused turn nor extends the absence.
         Assert.Equal(absence, Assert.Single(await ReadDeadlinesAsync(writer, id, token)));
-        await ChangePresenceAsync(reader, id, player, Guid.NewGuid(), true, token);
+        await ChangePresenceAsync(reader, id, player, Guid.CreateVersion7(), true, token);
         var resumed = Assert.Single(await ReadDeadlinesAsync(writer, id, token));
         var stalePresence = new SessionPresenceChange(player, first, false);
         var staleCommand = new DistSessionCommand(id, RequestId: Guid.NewGuid(), Presence: stalePresence);
@@ -229,7 +229,7 @@ public sealed partial class SessionTests
         using var second = Clients(fixture);
         var player = Guid.NewGuid();
         var id = await CreateLobbyAsync(fixture, Normal, player, Guid.NewGuid(), token);
-        await ChangePresenceAsync(first, id, player, Guid.NewGuid(), true, token);
+        await ChangePresenceAsync(first, id, player, Guid.CreateVersion7(), true, token);
         var join = Assert.Single(await ReadDeadlinesAsync(first, id, token));
         fixture.Clock.Advance(TimeSpan.FromSeconds(61));
         var original = await ClaimExpiryAsync(first, join, token);

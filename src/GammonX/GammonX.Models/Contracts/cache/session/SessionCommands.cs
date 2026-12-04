@@ -97,7 +97,8 @@ public static class SessionCommands
 
     /// <summary>
     /// Stages an immutable <see cref="GameHistoryChunk" /> under its content hash. Stage a fragment's successor first so
-    /// that <see cref="Commit" /> can reference a complete chain.
+    /// that <see cref="Commit" /> can reference a complete chain. Returns a conflict unless the match has a live session or a
+    /// lobby whose first session commit is still pending.
     /// </summary>
     public const string WriteHistory = "write-history";
 

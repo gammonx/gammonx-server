@@ -133,7 +133,7 @@ public sealed partial class SessionRepository(
             (operation != SessionCommands.Remove && command.UnstartedOnly) ||
             (command.ExpiredAtUtc.HasValue && !command.UnstartedOnly) ||
             (updatingPresence && (command.Deadline != null || command.Presence!.PlayerId == Guid.Empty ||
-                command.Presence.ConnectionGeneration == Guid.Empty || !ValidGracePeriod(command.Presence))) ||
+                command.Presence.ConnectionGeneration.Version != 7 || !ValidGracePeriod(command.Presence))) ||
             (command.Deadline is { } fence && (fence.PlayerId == Guid.Empty || fence.Generation == Guid.Empty ||
                 !fence.ExpiryClaimId.HasValue || fence.ExpiryClaimId == Guid.Empty)))
         {
@@ -612,6 +612,11 @@ public sealed partial class SessionRepository(
             return new(CacheOperationOutcome.Invalid);
         }
         
+        if (!await AcceptsHistoryAsync(request.Id, token))
+        {
+            return new(CacheOperationOutcome.Conflict);
+        }
+
         if (chunk.Next != null && await ReadChunkAsync(request.Id, chunk.Next, token) == null)
         {
             return new(CacheOperationOutcome.Missing);
@@ -623,6 +628,20 @@ public sealed partial class SessionRepository(
         var pageWrite = Put(page, null).ExpireAfter(clock.GetUtcNow(), CacheRetention.Sessions);
         await repository.TransactWriteAsync(DynamoDbTableType.DistCache, [pageWrite], token);
         return new(CacheOperationOutcome.Ok);
+    }
+
+    private async Task<bool> AcceptsHistoryAsync(Guid id, CancellationToken token)
+    {
+        // Pages belong to a live session, or to a lobby whose first session commit is still pending.
+        // A retirement racing this check only leaves an orphaned page, which expires with the session.
+        var head = await repository.ReadAsync<MatchSessionHeadItem>(id, CacheKeyFactory.SessionSortKey, token);
+        if (head != null)
+        {
+            // A negative revision marks a retired session.
+            return head.CurrentRevision > 0;
+        }
+
+        return await repository.ReadAsync<LobbyItem>(id, CacheKeyFactory.LobbySortKey, token) != null;
     }
 
     private Task<SessionPageItem?> ReadChunkAsync(Guid id, string hash, CancellationToken token)
