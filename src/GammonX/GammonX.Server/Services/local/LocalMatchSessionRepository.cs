@@ -132,10 +132,10 @@ namespace GammonX.Server.Services
         }
 
         /// <inheritdoc />
-        public ValueTask<IMatchSessionModel?> GetAsync(Guid matchId) => ValueTask.FromResult(Get(matchId));
+        public ValueTask<IMatchSessionModel?> GetAsync(Guid matchId, CancellationToken cancellationToken = default) => ValueTask.FromResult(Get(matchId));
 
         /// <inheritdoc />
-        public ValueTask<IMatchSessionModel?> GetPlayersMatchAsync(Guid playerId) => ValueTask.FromResult(GetPlayersMatch(playerId));
+        public ValueTask<IMatchSessionModel?> GetPlayersMatchAsync(Guid playerId, CancellationToken cancellationToken = default) => ValueTask.FromResult(GetPlayersMatch(playerId));
 
         internal sealed class MatchLock
         {

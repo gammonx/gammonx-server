@@ -26,24 +26,24 @@ internal sealed class DistMatchSessionRepository(
     public int Count => Volatile.Read(ref _count);
 
     /// <inheritdoc />
-    public async ValueTask<IMatchSessionModel?> GetAsync(Guid matchId)
+    public async ValueTask<IMatchSessionModel?> GetAsync(Guid matchId, CancellationToken cancellationToken = default)
     {
-        return (await LoadAsync(matchId, CancellationToken.None)).Match;
+        return (await LoadAsync(matchId, cancellationToken)).Match;
     }
 
     /// <inheritdoc />
-    public async ValueTask<IMatchSessionModel?> GetPlayersMatchAsync(Guid playerId)
+    public async ValueTask<IMatchSessionModel?> GetPlayersMatchAsync(Guid playerId, CancellationToken cancellationToken = default)
     {
         if (playerId == Guid.Empty)
         {
             return null;
         }
-        var result = await client.SendAsync<DistSessionCommand, DistSessionResult>(SessionCommands.Player, new(playerId), null, CancellationToken.None);
+        var result = await client.SendAsync<DistSessionCommand, DistSessionResult>(SessionCommands.Player, new(playerId), null, cancellationToken);
         if (result.MatchId is not Guid id)
         {
             return null;
         }
-        var match = await GetAsync(id);
+        var match = await GetAsync(id, cancellationToken);
         return match?.Player1.Id == playerId || match?.Player2.Id == playerId ? match : null;
     }
 

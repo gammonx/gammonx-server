@@ -232,8 +232,24 @@ on load and timing:
 - **Scenario:** one hung API Gateway or Lambda call blocks a hub invocation for
   about 5 minutes. Later commands from that client queue behind it. The same
   hang stalls the sequential loop of `DistTurnDeadlineWorker` on that instance.
-- [ ] Set a per-attempt timeout of a few seconds and an overall budget.
-- [ ] Pass cancellation tokens through all calls.
+- **Resolution:**
+  - [x] The named cache client has a per-attempt timeout
+        (`GAME_SERVICE__CACHE_TIMEOUT_SECONDS`, default 5 s).
+  - [x] `CacheHttpClient` uses the shared `ResilientExecutor` instead of its own
+        loop: `GAME_SERVICE__CACHE_MAX_RETRY_ATTEMPTS` (default 3) attempts with
+        exponential backoff from `GAME_SERVICE__CACHE_RETRY_BASE_DELAY_MILLISECONDS`
+        (default 100 ms). The overall budget is bounded by attempts x timeout
+        plus the backoff, about 15.3 s with the defaults. Startup rejects
+        out-of-range values.
+  - [x] `IMatchSessionRepository.GetAsync` and `GetPlayersMatchAsync` take a
+        cancellation token, and the bot-turn recovery and lobby cleanup callers
+        pass theirs.
+  - [x] Settings documented in [matchmaking-lobby.md](../matchmaking-lobby.md#cache-request-timeouts-and-retries);
+        Docker Compose uses a 10 s timeout for LocalStack cold starts.
+  - [x] Tests: a gateway that never answers fails after the configured attempts
+        and timeouts, out-of-range settings are rejected
+        (`MatchmakingConfigurationTests`), and an ambiguous commit failure is
+        reconciled from the mutation receipt (`DistMatchSessionRepositoryTests`).
 
 ### M2. The cache table only grows
 
@@ -349,6 +365,8 @@ on load and timing:
         ends the match without a result.
 - **429 backoff is too short:** retries wait 25 ms and then 50 ms, which does not
   help against API Gateway throttling.
+  - [x] Addressed by M1: the backoff is exponential and configurable
+        (100 ms, then 200 ms by default).
 - **A failed expiry commit aborts reconnect:** if the disconnect-expiry commit
   fails inside `OnConnectedAsync`, the client is registered and marked
   connected but gets neither a state event nor `ForceDisconnectEvent`.
@@ -433,7 +451,7 @@ on load and timing:
 - [x] Request signing and the startup rules that require it (H1). API Gateway
       rejects missing or forged signatures, so that part is not testable in
       this repository.
-- [ ] Session client timeouts, and `MutateAsync`'s 5xx retry followed by the
+- [x] Session client timeouts, and `MutateAsync`'s 5xx retry followed by the
       receipt check (M1).
 - [ ] Running out of transaction retries in `LobbyRepository` and
       `SessionRepository`, including counter contention (M3).

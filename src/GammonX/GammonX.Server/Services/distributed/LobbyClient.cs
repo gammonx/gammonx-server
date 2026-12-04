@@ -5,10 +5,8 @@ using GammonX.Models.Contracts;
 namespace GammonX.Server.Services;
 
 /// <inheritdoc />
-internal sealed class LobbyClient(IHttpClientFactory clients) : IDistCacheClient
+internal sealed class LobbyClient(CacheHttpClient http) : IDistCacheClient
 {
-    private readonly CacheHttpClient _http = new(clients);
-
     /// <inheritdoc />
     public async Task<TResult> SendAsync<TCommand, TResult>(
         string operation, 
@@ -17,7 +15,7 @@ internal sealed class LobbyClient(IHttpClientFactory clients) : IDistCacheClient
         CancellationToken token) 
         where TResult : DistResultBase
     {
-        return await _http.SendAsync<TCommand, TResult>(
+        return await http.SendAsync<TCommand, TResult>(
             $"lobby/{operation}", 
             command, 
             actor,

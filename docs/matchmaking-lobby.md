@@ -41,6 +41,25 @@ that header; it never forwards the client's token.
 - Docker Compose sets `REPOSITORY__REGION=us-east-1` and dummy `local`
   credentials, and `stack-init.sh` creates both routes with `AWS_IAM`.
 
+### Cache request timeouts and retries
+
+Every cache request is safe to repeat: mutations carry a request ID that Lambda
+deduplicates, and reads have no effect. The game service therefore retries a
+request after a timeout, a transport or payload error, throttling (429), or a
+server error (5xx). Rejected input (400) and domain outcomes such as a conflict
+are not retried.
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `GAME_SERVICE__CACHE_TIMEOUT_SECONDS` | `5` | Timeout of a single attempt. |
+| `GAME_SERVICE__CACHE_MAX_RETRY_ATTEMPTS` | `3` | Total attempts, including the first one. |
+| `GAME_SERVICE__CACHE_RETRY_BASE_DELAY_MILLISECONDS` | `100` | Delay before the second attempt; it doubles for each further attempt. |
+
+With the defaults, a request that never gets an answer fails after about
+15.3 seconds. Startup rejects a timeout or attempt count below 1 and a negative
+delay. Docker Compose raises the timeout to 10 seconds because LocalStack Lambda
+cold starts can take several seconds.
+
 ## State Ownership
 
 | State or behavior | `LOCAL` | `DISTRIBUTED` |

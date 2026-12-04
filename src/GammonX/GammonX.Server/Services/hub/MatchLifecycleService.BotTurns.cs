@@ -169,7 +169,7 @@ namespace GammonX.Server.Services
             }
             catch (Exception ex)
             {
-                if (GetActiveBotGame(await _matchRepository.GetAsync(turn.MatchId), turn) != null)
+                if (GetActiveBotGame(await _matchRepository.GetAsync(turn.MatchId, _shutdown.Token), turn) != null)
                 {
                     // we schedule a bot retry once, if this fails to we close the match as inconclusive (no rating change)
                     _botRecovery.Schedule(turn, disconnected, RecoverBotTurnAsync);
@@ -382,7 +382,7 @@ namespace GammonX.Server.Services
             {
                 Log.Error(ex, "Automatic bot turn recovery failed for match {MatchId}, game {GameId}, turn {TurnNumber}.", turn.MatchId, turn.GameId, turn.TurnNumber);
 
-                var committed = await _matchRepository.GetAsync(turn.MatchId);
+                var committed = await _matchRepository.GetAsync(turn.MatchId, _shutdown.Token);
                 if (committed == null || GetActiveBotGame(committed, turn) == null)
                 {
                     return;

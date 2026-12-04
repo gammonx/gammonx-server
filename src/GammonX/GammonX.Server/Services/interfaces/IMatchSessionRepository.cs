@@ -16,15 +16,17 @@ public interface IMatchSessionRepository
     /// Reads a detached snapshot for the specified match.
     /// </summary>
     /// <param name="matchId">The match id to find.</param>
+    /// <param name="cancellationToken">Cancels reading the match.</param>
     /// <returns>The match session model, or null if not found.</returns>
-    ValueTask<IMatchSessionModel?> GetAsync(Guid matchId);
+    ValueTask<IMatchSessionModel?> GetAsync(Guid matchId, CancellationToken cancellationToken = default);
 
     /// <summary>
     /// Reads a detached snapshot for the specified participant.
     /// </summary>
     /// <param name="playerId">The player id to find.</param>
+    /// <param name="cancellationToken">Cancels reading the match.</param>
     /// <returns>The match session model, or null if not found.</returns>
-    ValueTask<IMatchSessionModel?> GetPlayersMatchAsync(Guid playerId);
+    ValueTask<IMatchSessionModel?> GetPlayersMatchAsync(Guid playerId, CancellationToken cancellationToken = default);
 
     /// <summary>
     /// Acquires a working snapshot with concurrency checks when it is committed or removed.

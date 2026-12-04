@@ -1,3 +1,5 @@
+using System.Net;
+
 using GammonX.Engine.Services;
 
 using GammonX.Models.Contracts;
@@ -114,6 +116,34 @@ public sealed class DistMatchSessionRepositoryTests
         Assert.False(conflict.BeforeFirstCommit);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AmbiguousCommitFailureIsReconciledFromTheMutationReceipt(bool committedBeforeFailure)
+    {
+        // Arrange
+        var token = TestContext.Current.CancellationToken;
+        var client = new SessionClient { FailNextCommitAfterApplying = committedBeforeFailure, FailNextCommitBeforeApplying = !committedBeforeFailure };
+        var repository = CreateRepository(client);
+        await using var lease = await repository.AcquireStateAsync(Guid.NewGuid(), token);
+        await JoinPlayersAsync(lease);
+
+        // Act
+        var failure = await Record.ExceptionAsync(async () => await lease.CommitAsync());
+
+        // Assert
+        // A lost response after the commit landed is a success; a failure before it reached storage stays a failure.
+        if (committedBeforeFailure)
+        {
+            Assert.Null(failure);
+        }
+        else
+        {
+            Assert.IsType<HttpRequestException>(failure);
+        }
+        Assert.Equal(1, client.ReceiptReads);
+    }
+
     private static DistMatchSessionRepository CreateRepository(SessionClient client)
     {
         var diceServices = new DiceServiceFactory();
@@ -145,6 +175,23 @@ public sealed class DistMatchSessionRepositoryTests
         /// </summary>
         public bool FailNextRead { get; set; }
 
+        /// <summary>
+        /// Gets or sets a value indicating whether the next commit is stored but its response is lost (HTTP 503).
+        /// </summary>
+        public bool FailNextCommitAfterApplying { get; set; }
+
+        /// <summary>
+        /// Gets or sets a value indicating whether the next commit fails with HTTP 503 before it is stored.
+        /// </summary>
+        public bool FailNextCommitBeforeApplying { get; set; }
+
+        /// <summary>
+        /// Gets the number of mutation receipt reads.
+        /// </summary>
+        public int ReceiptReads { get; private set; }
+
+        private long? _appliedRevision;
+
         public Task<TResult> SendAsync<TCommand, TResult>(string operation, TCommand command, Guid? actor, CancellationToken token)
             where TResult : DistResultBase
         {
@@ -152,6 +199,27 @@ public sealed class DistMatchSessionRepositoryTests
             {
                 FailNextRead = false;
                 throw new HttpRequestException("Simulated cache failure.");
+            }
+
+            if (operation == SessionCommands.Commit && (FailNextCommitAfterApplying || FailNextCommitBeforeApplying))
+            {
+                if (FailNextCommitAfterApplying)
+                {
+                    _appliedRevision = ++_revision;
+                }
+
+                FailNextCommitAfterApplying = false;
+                FailNextCommitBeforeApplying = false;
+                throw new HttpRequestException("Simulated lost response.", null, HttpStatusCode.ServiceUnavailable);
+            }
+
+            if (operation == SessionCommands.ReadMutation)
+            {
+                ReceiptReads++;
+                DistSessionResult receipt = _appliedRevision is { } applied
+                    ? new(CacheOperationOutcome.Ok, Revision: applied)
+                    : new(CacheOperationOutcome.Missing);
+                return Task.FromResult((TResult)(DistResultBase)receipt);
             }
 
             DistSessionResult result = operation switch

@@ -3,6 +3,7 @@ using System.Net.Http.Json;
 
 using GammonX.Models.Contracts;
 
+using GammonX.Server.Http;
 using GammonX.Server.Services;
 
 using Moq;
@@ -71,7 +72,9 @@ public sealed class LobbyClientTests
         var factory = new Mock<IHttpClientFactory>();
         factory.Setup(value => value.CreateClient(nameof(LobbyClient))).Returns(() =>
             new HttpClient(handler, disposeHandler: false) { BaseAddress = new Uri("https://gateway.test/") });
-        return new(factory.Object);
+        var retries = new ResilientExecutor(new GameServiceOptions().CACHE_MAX_RETRY_ATTEMPTS, 0, CacheHttpClient.Ambiguous);
+        var http = new CacheHttpClient(factory.Object, retries);
+        return new(http);
     }
 
     private sealed class Handler(Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> send) : HttpMessageHandler

@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Net.Http.Json;
 
 using Amazon.Runtime;
@@ -152,14 +153,79 @@ public sealed class MatchmakingConfigurationTests
         Assert.Contains($"/{region}/execute-api/aws4_request", authorization.Parameter);
     }
 
-    private static IConfiguration Config(string? mode, string? endpoint, string? region = null)
+    [Fact]
+    public async Task HungCacheRequestTimesOutPerAttemptAndStopsAfterTheConfiguredAttempts()
     {
-        return new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        // Arrange
+        var token = TestContext.Current.CancellationToken;
+        var attempts = 0;
+        using var gateway = new HangingHandler(() => Interlocked.Increment(ref attempts));
+        var settings = new Dictionary<string, string?>
+        {
+            ["GAME_SERVICE:CACHE_TIMEOUT_SECONDS"] = "1",
+            ["GAME_SERVICE:CACHE_MAX_RETRY_ATTEMPTS"] = "2",
+            ["GAME_SERVICE:CACHE_RETRY_BASE_DELAY_MILLISECONDS"] = "0"
+        };
+        var services = new ServiceCollection();
+        services.AddMatchmakingServices(Config("DISTRIBUTED", "https://gateway.example/dev/", settings: settings), allowHttp: false, requireSignedRequests: false);
+        // Replace the network handler with one that never answers.
+        services.AddHttpClient(nameof(LobbyClient)).ConfigurePrimaryHttpMessageHandler(() => gateway);
+        using var provider = services.BuildServiceProvider();
+        var client = provider.GetRequiredKeyedService<IDistCacheClient>(typeof(LobbyCommands));
+        var watch = Stopwatch.StartNew();
+
+        // Act
+        var failure = await Record.ExceptionAsync(() =>
+            client.SendAsync<DistLobbyCommand, DistLobbyResult>(LobbyCommands.Lobbies, new DistLobbyCommand(), null, token));
+
+        // Assert
+        Assert.IsAssignableFrom<OperationCanceledException>(failure);
+        Assert.Equal(2, Volatile.Read(ref attempts));
+        Assert.InRange(watch.Elapsed, TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(10));
+    }
+
+    [Theory]
+    [InlineData("GAME_SERVICE:CACHE_TIMEOUT_SECONDS", "0")]
+    [InlineData("GAME_SERVICE:CACHE_MAX_RETRY_ATTEMPTS", "0")]
+    [InlineData("GAME_SERVICE:CACHE_RETRY_BASE_DELAY_MILLISECONDS", "-1")]
+    public void RejectsCacheClientSettingsOutOfRange(string key, string value)
+    {
+        // Arrange
+        var settings = new Dictionary<string, string?> { [key] = value };
+        var configuration = Config("DISTRIBUTED", "https://gateway.example/dev/", settings: settings);
+
+        // Act
+        var exception = Record.Exception(() => new ServiceCollection().AddMatchmakingServices(configuration, allowHttp: false, requireSignedRequests: false));
+
+        // Assert
+        Assert.IsType<InvalidOperationException>(exception);
+        Assert.Contains(key.Replace(":", "__"), exception.Message);
+    }
+
+    private static IConfiguration Config(string? mode, string? endpoint, string? region = null, Dictionary<string, string?>? settings = null)
+    {
+        var values = new Dictionary<string, string?>
         {
             ["GAME_SERVICE:CACHE_TYPE"] = mode,
             ["REPOSITORY:BASEURL"] = endpoint,
             ["REPOSITORY:REGION"] = region
-        }).Build();
+        };
+        foreach (var (key, value) in settings ?? [])
+        {
+            values[key] = value;
+        }
+
+        return new ConfigurationBuilder().AddInMemoryCollection(values).Build();
+    }
+
+    private sealed class HangingHandler(Action onAttempt) : HttpMessageHandler
+    {
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            onAttempt();
+            await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+            throw new InvalidOperationException("The hanging gateway never answers.");
+        }
     }
 
     private sealed class RecordingHandler(Action<HttpRequestMessage> record) : HttpMessageHandler

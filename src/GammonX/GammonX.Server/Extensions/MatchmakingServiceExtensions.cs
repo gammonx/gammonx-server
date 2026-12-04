@@ -4,6 +4,7 @@ using Amazon.Runtime.Credentials;
 using GammonX.Models.Contracts;
 using GammonX.Models.Enums;
 
+using GammonX.Server.Http;
 using GammonX.Server.Services;
 
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -28,7 +29,7 @@ internal static class MatchmakingServiceExtensions
     /// </param>
     /// <exception cref="InvalidOperationException">
     /// Thrown if the cache type is unknown, the distributed repository base URL is missing or not allowed,
-    /// or request signing is required but not configured.
+    /// request signing is required but not configured, or a cache client timeout or retry setting is out of range.
     /// </exception>
     internal static void AddMatchmakingServices(this IServiceCollection services, IConfiguration configuration, bool allowHttp, bool requireSignedRequests)
     {
@@ -73,9 +74,14 @@ internal static class MatchmakingServiceExtensions
                 "DISTRIBUTED requires REPOSITORY__REGION to sign cache requests with AWS credentials (unsigned requests are supported on loopback and in the Development environment).");
         }
 
+        var cacheOptions = configuration.GetSection("GAME_SERVICE").Get<GameServiceOptions>() ?? new GameServiceOptions();
+        ValidateCacheClientOptions(cacheOptions);
+
         var cacheClient = services.AddHttpClient(nameof(LobbyClient), client =>
         {
             client.BaseAddress = new Uri(endpoint.AbsoluteUri.TrimEnd('/') + "/");
+            // Bounds each attempt; with retries a request takes at most attempts x timeout plus the backoff delays.
+            client.Timeout = TimeSpan.FromSeconds(cacheOptions.CACHE_TIMEOUT_SECONDS);
         }).ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
 
         if (signRequests)
@@ -90,6 +96,13 @@ internal static class MatchmakingServiceExtensions
             });
         }
 
+        services.AddSingleton(provider =>
+        {
+            var clients = provider.GetRequiredService<IHttpClientFactory>();
+            var retries = new ResilientExecutor(cacheOptions.CACHE_MAX_RETRY_ATTEMPTS, cacheOptions.CACHE_RETRY_BASE_DELAY_MILLISECONDS,
+                CacheHttpClient.Ambiguous);
+            return new CacheHttpClient(clients, retries);
+        });
         services.AddKeyedSingleton<IMatchmakingService, LocalUnknownMatchmakingService>(MatchModus.Unknown);
         services.AddSingleton<DistLobbyCount>();
         services.AddKeyedSingleton<IDistCacheClient, LobbyClient>(typeof(LobbyCommands));
@@ -108,6 +121,29 @@ internal static class MatchmakingServiceExtensions
 
         services.AddSingleton<IMatchmakingService>(provider =>
             ActivatorUtilities.CreateInstance<DistMatchmakingService>(provider, MatchModus.Unknown));
+    }
+
+    /// <summary>
+    /// Validates the timeout and retry settings of the distributed cache client.
+    /// </summary>
+    /// <param name="options">The game service options providing the cache client settings.</param>
+    /// <exception cref="InvalidOperationException">Thrown if a setting is out of range.</exception>
+    internal static void ValidateCacheClientOptions(GameServiceOptions options)
+    {
+        if (options.CACHE_TIMEOUT_SECONDS < 1)
+        {
+            throw new InvalidOperationException("GAME_SERVICE__CACHE_TIMEOUT_SECONDS must be at least 1.");
+        }
+
+        if (options.CACHE_MAX_RETRY_ATTEMPTS < 1)
+        {
+            throw new InvalidOperationException("GAME_SERVICE__CACHE_MAX_RETRY_ATTEMPTS must be at least 1.");
+        }
+
+        if (options.CACHE_RETRY_BASE_DELAY_MILLISECONDS < 0)
+        {
+            throw new InvalidOperationException("GAME_SERVICE__CACHE_RETRY_BASE_DELAY_MILLISECONDS cannot be negative.");
+        }
     }
 
     private static void AddLocalService<T>(IServiceCollection services, MatchModus mode) where T : LocalMatchmakingServiceBase

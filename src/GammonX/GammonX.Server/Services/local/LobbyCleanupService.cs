@@ -122,7 +122,7 @@ namespace GammonX.Server.Services
 
             foreach (var player in players)
             {
-                if (await matches.GetPlayersMatchAsync(player.Id) == null &&
+                if (await matches.GetPlayersMatchAsync(player.Id, cancellationToken) == null &&
                     !await matchmaking.HasPendingParticipationAsync(player.Id, cancellationToken))
                 {
                     connections.TryRemove(player.Id, player.ConnectionId);

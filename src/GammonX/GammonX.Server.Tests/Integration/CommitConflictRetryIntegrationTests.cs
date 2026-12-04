@@ -132,15 +132,15 @@ namespace GammonX.Server.Tests.Integration
             }
 
             /// <inheritdoc />
-            public ValueTask<IMatchSessionModel?> GetAsync(Guid matchId)
+            public ValueTask<IMatchSessionModel?> GetAsync(Guid matchId, CancellationToken cancellationToken = default)
             {
-                return inner.GetAsync(matchId);
+                return inner.GetAsync(matchId, cancellationToken);
             }
 
             /// <inheritdoc />
-            public ValueTask<IMatchSessionModel?> GetPlayersMatchAsync(Guid playerId)
+            public ValueTask<IMatchSessionModel?> GetPlayersMatchAsync(Guid playerId, CancellationToken cancellationToken = default)
             {
-                return inner.GetPlayersMatchAsync(playerId);
+                return inner.GetPlayersMatchAsync(playerId, cancellationToken);
             }
 
             /// <inheritdoc />

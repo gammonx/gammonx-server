@@ -5,10 +5,8 @@ using GammonX.Models.Contracts;
 namespace GammonX.Server.Services;
 
 /// <inheritdoc />
-internal sealed class MatchSessionClient(IHttpClientFactory clients) : IDistCacheClient
+internal sealed class MatchSessionClient(CacheHttpClient http) : IDistCacheClient
 {
-    private readonly CacheHttpClient _http = new(clients);
-
     /// <inheritdoc />
     public Task<TResult> SendAsync<TCommand, TResult>(
         string operation, 
@@ -17,7 +15,7 @@ internal sealed class MatchSessionClient(IHttpClientFactory clients) : IDistCach
         CancellationToken token) 
         where TResult : DistResultBase
     {
-        return _http.SendAsync<TCommand, TResult>(
+        return http.SendAsync<TCommand, TResult>(
             $"session/{operation}", 
             command, 
             null,
