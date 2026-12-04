@@ -410,11 +410,10 @@ namespace GammonX.Server.Services
             await SendTimeoutStateAsync(matchLock, match!);
         }
 
-        internal async Task<bool> TryHandleDistributedTurnTimeoutAsync(SessionTurnDeadline deadline, CancellationToken token)
+        internal async Task<bool> TryHandleDistributedTurnTimeoutAsync(SessionTurnDeadline deadline, SessionDeadlineFence fence, CancellationToken token)
         {
             using var callback = new ServerMetrics.CallbackScope();
             await using var matchLock = (IDistributedMatchSessionLease)await _matchRepository.AcquireStateAsync(deadline.MatchId, token);
-            var fence = new SessionDeadlineFence(deadline.PlayerId, deadline.Generation);
             matchLock.RequireDeadline(fence);
             if (deadline.Action is TurnDeadlineAction.Join or TurnDeadlineAction.StartMatch)
             {
@@ -443,17 +442,17 @@ namespace GammonX.Server.Services
         /// Resolves a durable reconnect deadline whose grace period has ended, on whichever game server finds it due.
         /// </summary>
         /// <param name="deadline">The expired reconnect registration.</param>
+        /// <param name="fence">The worker's claim on this registration.</param>
         /// <param name="everyoneAbsent">
         /// <c>true</c> if every human player's absence has expired; the match then ends without a winner or rated result.
         /// </param>
         /// <param name="token">Cancels reading and committing the match.</param>
         /// <returns><c>true</c> if the absence was resolved or no longer applies; <c>false</c> if the commit lost a race.</returns>
-        internal async Task<bool> TryResolveDistributedAbsenceAsync(SessionTurnDeadline deadline, bool everyoneAbsent, CancellationToken token)
+        internal async Task<bool> TryResolveDistributedAbsenceAsync(SessionTurnDeadline deadline, SessionDeadlineFence fence, bool everyoneAbsent, CancellationToken token)
         {
             using var callback = new ServerMetrics.CallbackScope();
             await using var matchLock = (IDistributedMatchSessionLease)await _matchRepository.AcquireStateAsync(deadline.MatchId, token);
             // Lambda accepts the outcome only while this registration is current and the player is still disconnected.
-            var fence = new SessionDeadlineFence(deadline.PlayerId, deadline.Generation);
             matchLock.RequireDeadline(fence);
 
             var match = matchLock.Get();

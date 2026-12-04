@@ -13,15 +13,14 @@ namespace GammonX.DynamoDb.Repository;
 public sealed partial class SessionRepository
 {
     private static readonly TimeSpan WarningClaimDuration = TimeSpan.FromSeconds(5);
+    private static readonly TimeSpan ExpiryClaimDuration = TimeSpan.FromSeconds(30);
 
     private sealed record DueCursor(long Cutoff, long Due, Guid MatchId, Guid PlayerId);
 
     private async Task<DistSessionResult> ReadDueDeadlinesAsync(DistSessionCommand command, CancellationToken token)
     {
-        if (command.DueThrough is not { } cutoff)
-        {
-            return new(CacheOperationOutcome.Invalid);
-        }
+        var now = clock.GetUtcNow();
+        var cutoff = command.DueThrough is { } requested && requested < now ? requested : now;
 
         var firstShard = 0;
         Dictionary<string, AttributeValue>? start = null;
@@ -67,7 +66,63 @@ public sealed partial class SessionRepository
 
         var factory = ItemFactoryCreator.Create<TurnRegistrationItem>();
         var deadlines = items.Select(factory.CreateItem).Select(ToDeadline).ToArray();
-        return new(CacheOperationOutcome.Ok, Deadlines: deadlines, Cursor: next);
+        return new(CacheOperationOutcome.Ok, Deadlines: deadlines, Cursor: next, AsOf: cutoff);
+    }
+
+    private async Task<DistSessionResult> ClaimExpiryAsync(DistSessionCommand command, CancellationToken token)
+    {
+        if (command.Deadline is not { ExpiryClaimId: Guid claimId } fence ||
+            claimId == Guid.Empty || fence.PlayerId == Guid.Empty || fence.Generation == Guid.Empty)
+        {
+            return new(CacheOperationOutcome.Invalid);
+        }
+
+        // These rows are small even for a long match. Only the claimant needs the snapshot and game history.
+        var registrations = await ReadRegistrationsAsync(command.Id, token);
+        var registration = registrations.SingleOrDefault(item => item.PlayerId == fence.PlayerId);
+        var now = clock.GetUtcNow();
+        if (registration == null || registration.Generation != fence.Generation || registration.ExpiresAt > now ||
+            (registration.ExpiryClaimUntil > now && registration.ExpiryClaimId != claimId))
+        {
+            return new(CacheOperationOutcome.Conflict);
+        }
+
+        if (registration.Action == nameof(TurnDeadlineAction.Reconnect))
+        {
+            // Both absences share one outcome. Wait out both grace periods and elect one registration to resolve it.
+            var peer = registrations.SingleOrDefault(item => item.PlayerId != fence.PlayerId && item.Action == nameof(TurnDeadlineAction.Reconnect));
+            if (peer != null && (peer.ExpiresAt > now || peer.PlayerId.CompareTo(fence.PlayerId) < 0))
+            {
+                return new(CacheOperationOutcome.Conflict);
+            }
+        }
+
+        var until = now + ExpiryClaimDuration;
+        var claimed = registration with { ExpiryClaimId = claimId, ExpiryClaimUntil = until };
+        var update = new UpdateItemRequest
+        {
+            TableName = _table,
+            Key = CacheKeyFactory.TurnKey(command.Id, fence.PlayerId),
+            ConditionExpression = ExpiredDeadlineCondition + " AND (attribute_not_exists(ExpiryClaimUntil) OR ExpiryClaimUntil <= :now OR ExpiryClaimId = :claim)",
+            UpdateExpression = $"SET ExpiryClaimId = :claim, ExpiryClaimUntil = :until, {KeyAttributes.GSI1SK} = :due",
+            ExpressionAttributeValues = new()
+            {
+                [":generation"] = new(fence.Generation.ToString("D")),
+                [":now"] = new(DateTimeHelper.FormatUtc(now.UtcDateTime)),
+                [":claim"] = new(claimId.ToString("D")),
+                [":until"] = new(DateTimeHelper.FormatUtc(until.UtcDateTime)),
+                [":due"] = new(claimed.GSI1SK)
+            }
+        };
+        try
+        {
+            await db.UpdateItemAsync(update, token);
+            return new(CacheOperationOutcome.Ok, Deadlines: registrations.Select(ToDeadline).ToArray());
+        }
+        catch (ConditionalCheckFailedException)
+        {
+            return new(CacheOperationOutcome.Conflict);
+        }
     }
 
     private async Task<DistSessionResult> ClaimWarningAsync(DistSessionCommand command, CancellationToken token)
@@ -80,7 +135,7 @@ public sealed partial class SessionRepository
         var fence = command.Deadline!;
         var claim = command.WarningClaim!;
         var registration = await ReadRegistrationAsync(command.Id, fence.PlayerId, token);
-        if (registration == null || registration.Generation != fence.Generation || registration.WarningSent)
+        if (registration == null || registration.Generation != fence.Generation || registration.WarningSent || registration.ExpiryClaimId.HasValue)
         {
             return new(CacheOperationOutcome.Conflict);
         }
@@ -107,7 +162,7 @@ public sealed partial class SessionRepository
         if (registration.WarningClaimUntil > now)
         {
             return registration.WarningClaimId == claim.Id
-                ? new(CacheOperationOutcome.Ok, WarningClaimUntil: registration.WarningClaimUntil)
+                ? new(CacheOperationOutcome.Ok, WarningClaimUntil: registration.WarningClaimUntil, AsOf: now)
                 : new(CacheOperationOutcome.Conflict);
         }
 
@@ -115,7 +170,7 @@ public sealed partial class SessionRepository
         var until = leaseEnd < registration.ExpiresAt ? leaseEnd : registration.ExpiresAt;
         var claimed = registration with { WarningClaimId = claim.Id, WarningClaimUntil = until };
         var claimWrite = Put(claimed, "Generation = :generation AND WarningSent = :pending AND WarnAt <= :now AND ExpiresAt > :now " +
-            "AND (attribute_not_exists(WarningClaimUntil) OR WarningClaimUntil <= :now)");
+            "AND attribute_not_exists(ExpiryClaimId) AND (attribute_not_exists(WarningClaimUntil) OR WarningClaimUntil <= :now)");
         claimWrite.Put.ExpressionAttributeValues = new()
         {
             [":generation"] = new(fence.Generation.ToString("D")),
@@ -138,7 +193,7 @@ public sealed partial class SessionRepository
         try
         {
             await repository.TransactWriteAsync(DynamoDbTableType.DistCache, writes, token);
-            return new(CacheOperationOutcome.Ok, WarningClaimUntil: until);
+            return new(CacheOperationOutcome.Ok, WarningClaimUntil: until, AsOf: now);
         }
         catch (TransactionCanceledException ex) when (ex.CancellationReasons?.Any(reason =>
             reason.Code is "ConditionalCheckFailed" or "TransactionConflict") == true)
@@ -176,7 +231,7 @@ public sealed partial class SessionRepository
         {
             TableName = _table,
             Key = CacheKeyFactory.TurnKey(command.Id, fence.PlayerId),
-            ConditionExpression = "Generation = :generation AND WarningClaimId = :claim AND WarningClaimUntil > :now",
+            ConditionExpression = "Generation = :generation AND WarningClaimId = :claim AND WarningClaimUntil > :now AND attribute_not_exists(ExpiryClaimId)",
             UpdateExpression = $"SET WarningSent = :sent, {KeyAttributes.GSI1SK} = :due REMOVE WarningClaimUntil",
             ExpressionAttributeValues = new()
             {

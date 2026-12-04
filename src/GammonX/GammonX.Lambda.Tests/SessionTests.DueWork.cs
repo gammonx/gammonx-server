@@ -146,24 +146,41 @@ public sealed partial class SessionTests
         await original.StartAsync(token);
         await atCommit.Task.WaitAsync(token);
         await original.StopAsync(token);
-        var beforeRecovery = await Repository(leftHost).GetAsync(id);
+        var beforeRecovery = await Repository(leftHost).GetAsync(id, TestContext.Current.CancellationToken);
         Assert.NotEqual(GamePhase.GameOver, beforeRecovery!.GetGameSession(1)!.Phase);
         Assert.Equal(deadline, Assert.Single(await ReadDeadlinesAsync(leftHost, id, token)));
 
-        var bothWorkersAtCommit = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var reads = fixture.SessionReads;
+        await DeadlineWorker(leftHost).ProcessDueAsync(token);
+        Assert.Equal(reads, fixture.SessionReads);
+
+        fixture.Clock.Advance(TimeSpan.FromSeconds(31));
+        var recoveryAtCommit = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var commits = 0;
         fixture.BeforeTimeoutCommit = cancellation =>
         {
-            if (Interlocked.Increment(ref commits) == 2)
-            {
-                bothWorkersAtCommit.TrySetResult();
-            }
-            return bothWorkersAtCommit.Task.WaitAsync(cancellation);
+            Interlocked.Increment(ref commits);
+            recoveryAtCommit.TrySetResult();
+            return release.Task.WaitAsync(cancellation);
         };
-        await Task.WhenAll(DeadlineWorker(leftHost).ProcessDueAsync(token), DeadlineWorker(rightHost).ProcessDueAsync(token));
+        var left = DeadlineWorker(leftHost).ProcessDueAsync(token);
+        var right = DeadlineWorker(rightHost).ProcessDueAsync(token);
+        try
+        {
+            await recoveryAtCommit.Task.WaitAsync(token);
+            await Task.WhenAny(left, right).WaitAsync(token);
+            Assert.Equal(reads + 1, fixture.SessionReads);
+            Assert.Equal(1, Volatile.Read(ref commits));
+        }
+        finally
+        {
+            release.TrySetResult();
+        }
+        await Task.WhenAll(left, right);
 
         // Assert
-        var finished = await Repository(rightHost).GetAsync(id);
+        var finished = await Repository(rightHost).GetAsync(id, TestContext.Current.CancellationToken);
         Assert.Equal(GamePhase.GameOver, finished!.GetGameSession(1)!.Phase);
         var remaining = await ReadDeadlinesAsync(rightHost, id, token);
         Assert.Equal(2, remaining.Length);
@@ -235,7 +252,7 @@ public sealed partial class SessionTests
         await stale;
 
         // Assert
-        var current = await Repository(second).GetAsync(id);
+        var current = await Repository(second).GetAsync(id, TestContext.Current.CancellationToken);
         var resultPage = await Repository(second).ListPublicationsAsync(Guid.Empty, token);
         if (concurrentCommand == "move")
         {
@@ -262,6 +279,45 @@ public sealed partial class SessionTests
         Assert.Empty(resultPage.Publications!);
     }
 
+    [Theory]
+    [InlineData(3600)]
+    [InlineData(-3600)]
+    public async Task WorkerUsesRepositoryTimeForWarningsAndExpiry(int clockOffsetSeconds)
+    {
+        // Arrange
+        var token = TestContext.Current.CancellationToken;
+        await using var fixture = new DistMatchmakingStub();
+        await fixture.StartAsync(token);
+        var player = Guid.NewGuid();
+        var connection = Guid.NewGuid();
+        var warning = new TaskCompletionSource<EventTurnTimerPayload>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var events = new DeadlineDeliveryStub(player, connection, warning);
+        using var host = Clients(fixture, events);
+        var id = await CreateLobbyAsync(fixture, Normal, player, Guid.NewGuid(), token);
+        await ChangePresenceAsync(host, id, player, connection, true, token);
+        var localClock = new DistMatchmakingStub.AdjustableClock();
+        localClock.Advance(TimeSpan.FromSeconds(clockOffsetSeconds));
+        var worker = ActivatorUtilities.CreateInstance<DistTurnDeadlineWorker>(host, localClock);
+        var reads = fixture.SessionReads;
+
+        // Act
+        await worker.ProcessDueAsync(token);
+        Assert.Equal(0, events.WarningLookups);
+        fixture.Clock.Advance(TimeSpan.FromSeconds(31));
+        await worker.ProcessDueAsync(token);
+        Assert.True(warning.Task.IsCompletedSuccessfully);
+        Assert.True(Assert.Single(await ReadDeadlinesAsync(host, id, token)).WarningSent);
+        await worker.ProcessDueAsync(token);
+        Assert.Equal(reads, fixture.SessionReads);
+
+        fixture.Clock.Advance(TimeSpan.FromSeconds(30));
+        await worker.ProcessDueAsync(token);
+
+        // Assert
+        Assert.Equal(reads + 1, fixture.SessionReads);
+        Assert.Empty(await ReadDeadlinesAsync(host, id, token));
+    }
+
     [Fact]
     public async Task DueDiscoveryPagesAcrossRegistrationsWithTheSameCutoff()
     {
@@ -284,10 +340,11 @@ public sealed partial class SessionTests
 
         // Act
         fixture.Clock.Advance(TimeSpan.FromSeconds(31));
-        var query = new DistSessionCommand(DueThrough: fixture.Clock.GetUtcNow());
+        var query = new DistSessionCommand();
         var firstPage = await SendSessionAsync(services, SessionCommands.DueDeadlines, query, token);
         Assert.NotNull(firstPage.Cursor);
-        var next = query with { Cursor = firstPage.Cursor };
+        var cutoff = Assert.IsType<DateTimeOffset>(firstPage.AsOf);
+        var next = query with { DueThrough = cutoff, Cursor = firstPage.Cursor };
         var secondPage = await SendSessionAsync(services, SessionCommands.DueDeadlines, next, token);
 
         // Assert
@@ -295,7 +352,7 @@ public sealed partial class SessionTests
         Assert.Null(secondPage.Cursor);
         var players = firstPage.Deadlines.Concat(secondPage.Deadlines!).Select(deadline => deadline.PlayerId);
         Assert.Equal(expected.Order(), players.Order());
-        var mismatched = next with { DueThrough = query.DueThrough!.Value.AddTicks(1) };
+        var mismatched = next with { DueThrough = cutoff.AddTicks(-1) };
         await Assert.ThrowsAsync<ArgumentException>(() => SendSessionAsync(services, SessionCommands.DueDeadlines, mismatched, token));
     }
 

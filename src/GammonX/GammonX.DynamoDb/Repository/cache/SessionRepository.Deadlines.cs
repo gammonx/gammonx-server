@@ -15,6 +15,8 @@ public sealed partial class SessionRepository
 {
     private const string ExpiredDeadlineCondition = "Generation = :generation AND ExpiresAt <= :now";
 
+    private const string ClaimedExpiryCondition = ExpiredDeadlineCondition + " AND ExpiryClaimId = :claim";
+
     private sealed record Presence(Guid Generation, bool Connected);
 
     private readonly record struct Obligation(TurnDeadlineAction Action, Guid? GameId = null, int? TurnNumber = null);
@@ -74,7 +76,7 @@ public sealed partial class SessionRepository
         if (command.Deadline is { } fence)
         {
             var deadline = registrations.SingleOrDefault(item => item.PlayerId == fence.PlayerId && item.Generation == fence.Generation);
-            if (deadline == null || deadline.ExpiresAt > now || !StillOwes(deadline, lobby, previous, players))
+            if (deadline == null || deadline.ExpiryClaimId != fence.ExpiryClaimId || deadline.ExpiresAt > now || !StillOwes(deadline, lobby, previous, players))
             {
                 return false;
             }
@@ -187,7 +189,7 @@ public sealed partial class SessionRepository
                 var write = Put(item, null);
                 if (command.Deadline is { } timeout && timeout.PlayerId == player)
                 {
-                    write.Put.ConditionExpression = ExpiredDeadlineCondition;
+                    write.Put.ConditionExpression = ClaimedExpiryCondition;
                     write.Put.ExpressionAttributeValues = ExpiredDeadlineValues(timeout, now);
                 }
                 writes.Add(write);
@@ -228,7 +230,7 @@ public sealed partial class SessionRepository
         var key = CacheKeyFactory.TurnKey(command.Id, player);
         if (command.Deadline is { } fence && fence.PlayerId == player)
         {
-            var write = Delete(key, ExpiredDeadlineCondition);
+            var write = Delete(key, ClaimedExpiryCondition);
             write.Delete.ExpressionAttributeValues = ExpiredDeadlineValues(fence, now);
             return write;
         }
@@ -241,6 +243,7 @@ public sealed partial class SessionRepository
         return new()
         {
             [":generation"] = new(fence.Generation.ToString("D")),
+            [":claim"] = new(fence.ExpiryClaimId!.Value.ToString("D")),
             [":now"] = new(DateTimeHelper.FormatUtc(now.UtcDateTime))
         };
     }
@@ -267,6 +270,14 @@ public sealed partial class SessionRepository
             return false;
         }
 
+        // Presence can change between claiming the expiry and loading the session.
+        var peerAbsence = registrations.SingleOrDefault(item => item.PlayerId != command.Deadline!.PlayerId &&
+            item.Action == nameof(TurnDeadlineAction.Reconnect));
+        if (peerAbsence?.ExpiresAt > now)
+        {
+            return false;
+        }
+
         if (unstarted)
         {
             return true;
@@ -274,7 +285,7 @@ public sealed partial class SessionRepository
 
         if (command.State != null)
         {
-            return command.State.EndedAt != null;
+            return peerAbsence == null && command.State.EndedAt != null;
         }
 
         // Removing a started match without a result requires two human players whose absences have both expired.

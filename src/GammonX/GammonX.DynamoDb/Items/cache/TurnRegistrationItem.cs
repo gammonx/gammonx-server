@@ -16,6 +16,8 @@ namespace GammonX.DynamoDb.Items;
 /// <param name="TurnNumber">Turn associated with the obligation, when applicable.</param>
 /// <param name="WarningClaimId">Identity of the warning delivery attempt, if claimed.</param>
 /// <param name="WarningClaimUntil">UTC instant after which the warning claim can be taken over.</param>
+/// <param name="ExpiryClaimId">Identity of the worker attempt processing expiry.</param>
+/// <param name="ExpiryClaimUntil">UTC instant when another worker may take over expiry processing.</param>
 public sealed record TurnRegistrationItem(
     Guid MatchId,
     Guid PlayerId,
@@ -27,7 +29,9 @@ public sealed record TurnRegistrationItem(
     Guid? GameId,
     int? TurnNumber,
     Guid? WarningClaimId = null,
-    DateTimeOffset? WarningClaimUntil = null) : DistCacheItem
+    DateTimeOffset? WarningClaimUntil = null,
+    Guid? ExpiryClaimId = null,
+    DateTimeOffset? ExpiryClaimUntil = null) : DistCacheItem
 {
     private static readonly IItemFactory<TurnRegistrationItem> Factory = ItemFactoryCreator.Create<TurnRegistrationItem>();
 
@@ -82,6 +86,12 @@ public sealed record TurnRegistrationItem(
     /// <summary>Gets the UTC instant when the warning becomes available to another worker.</summary>
     public DateTimeOffset? WarningClaimUntil { get; init; } = WarningClaimUntil;
 
+    /// <summary>Gets the identity of the worker attempt processing expiry.</summary>
+    public Guid? ExpiryClaimId { get; init; } = ExpiryClaimId;
+
+    /// <summary>Gets the UTC instant when another worker may take over expiry processing.</summary>
+    public DateTimeOffset? ExpiryClaimUntil { get; init; } = ExpiryClaimUntil;
+
     /// <inheritdoc />
     public override string ItemType => ItemTypes.TurnRegistrationItemType;
 
@@ -96,5 +106,5 @@ public sealed record TurnRegistrationItem(
 
     /// <inheritdoc />
     public override string GSI1SK => string.Format(CultureInfo.InvariantCulture, Factory.GSI1SKFormat,
-        (WarningSent ? ExpiresAt : WarningClaimUntil ?? WarnAt).UtcTicks, MatchId, PlayerId);
+        (ExpiryClaimUntil ?? (WarningSent ? ExpiresAt : WarningClaimUntil ?? WarnAt)).UtcTicks, MatchId, PlayerId);
 }

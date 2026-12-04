@@ -145,8 +145,8 @@ crashes, or loses a commit race, or if the two players are connected to
 different hosts. The in-memory timer only marks the player as away on that
 host: it deducts the absence from the grace period on a quick reconnect and
 drives the disconnect notifications, then ends when the grace period does
-without changing the match. Resolution can therefore lag the grace period by
-up to one worker scan (one second).
+without changing the match. Workers scan once per second. If a worker stops
+after claiming an expiry, another can take over when the claim becomes due again.
 
 - An unstarted lobby or session is abandoned.
 - In a started match, the absent player resigns and the opponent wins.
@@ -202,9 +202,11 @@ The callback must not restart grace handling or be treated as a cleanup failure.
   recipient. If delivery is interrupted, another attempt can claim the
   warning when the lease expires. Retries carry the same `eventId` in the
   `TurnTimerEvent` payload. Warnings are eligible only before turn expiry.
-- A worker can apply an expired turn from the committed state even if the
-  original host is gone. If another command changes the revision, the worker
-  reloads the current state while the same deadline generation remains due.
+- Workers use Lambda’s UTC cutoff to distinguish warnings from expirations.
+  A worker claims an expiry before loading the session and its game history.
+  If a concurrent command changes the revision, the worker rechecks the claim
+  before reloading. The [cache table guide](dynamodb-cache-table.md#turn-deadlines-and-presence)
+  describes the claim and takeover interval.
 - The `TURN_PRESENCE` item stores connected state and connection generations,
   not SignalR socket IDs. The hub's socket map and in-memory grace timer remain
   process-local; only the durable `Reconnect` deadline resolves an absence,

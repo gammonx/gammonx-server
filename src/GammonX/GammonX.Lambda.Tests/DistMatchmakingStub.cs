@@ -49,6 +49,7 @@ internal sealed class DistMatchmakingStub : IAsyncDisposable
     private readonly Dictionary<Uri, Process> _servers = new();
     private readonly ILambdaContext _context;
     private int _cacheRequests;
+    private int _sessionReads;
     private int _historyWrites;
     private int _countConflicts;
     private int _dropJoin;
@@ -58,6 +59,7 @@ internal sealed class DistMatchmakingStub : IAsyncDisposable
     internal ConcurrentDictionary<Guid, int> RatingReads { get; } = new();
     internal bool FailStatusReads { get; set; }
     internal int CacheRequests => Volatile.Read(ref _cacheRequests);
+    internal int SessionReads => Volatile.Read(ref _sessionReads);
     internal int HistoryWrites => Volatile.Read(ref _historyWrites);
     internal int PendingCountConflicts => Volatile.Read(ref _countConflicts);
     internal Func<CancellationToken, Task>? BeforeTimeoutCommit { get; set; }
@@ -311,6 +313,11 @@ internal sealed class DistMatchmakingStub : IAsyncDisposable
     private async Task DispatchAsync(HttpContext http)
     {
         Interlocked.Increment(ref _cacheRequests);
+        if (http.Request.Path == $"/session/{SessionCommands.Read}")
+        {
+            Interlocked.Increment(ref _sessionReads);
+        }
+
         if (http.Request.Path == $"/session/{SessionCommands.WriteHistory}")
         {
             Interlocked.Increment(ref _historyWrites);

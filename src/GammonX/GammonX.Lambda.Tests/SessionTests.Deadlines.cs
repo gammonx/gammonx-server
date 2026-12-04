@@ -133,7 +133,7 @@ public sealed partial class SessionTests
         else
         {
             await using var lease = (IDistributedMatchSessionLease)await Repository(writer).AcquireStateAsync(id, token);
-            var fence = new SessionDeadlineFence(player, join.Generation);
+            var fence = await ClaimExpiryAsync(writer, join, token);
             lease.RequireDeadline(fence);
             Assert.True(await lease.TryAbandonLobbyAsync(cutoff.UtcDateTime));
         }
@@ -199,7 +199,7 @@ public sealed partial class SessionTests
         // Leases of one match are exclusive per game server, so the concurrent lease below uses another server.
         using var thirdServer = Clients(fixture);
         await using var oldTurn = (IDistributedMatchSessionLease)await repository.AcquireStateAsync(id, token);
-        oldTurn.RequireDeadline(originalFence);
+        oldTurn.RequireDeadline(originalFence with { ExpiryClaimId = Guid.NewGuid() });
 
         // Assert
         Assert.NotEqual(original.Generation, resumed.Generation);
@@ -209,13 +209,44 @@ public sealed partial class SessionTests
         Assert.Equal(resumed, Assert.Single(await ReadDeadlinesAsync(reader, id, token)));
 
         await using var current = (IDistributedMatchSessionLease)await Repository(thirdServer).AcquireStateAsync(id, token);
-        var currentFence = new SessionDeadlineFence(player, resumed.Generation);
+        var currentFence = await ClaimExpiryAsync(reader, resumed, token);
         current.RequireDeadline(currentFence);
         current.Get()!.ResignGame(player);
         Assert.True(await current.TryCommitAsync());
         var deadlines = await ReadDeadlinesAsync(reader, id, token);
         Assert.Equal(2, deadlines.Length);
         Assert.All(deadlines, deadline => AssertDeadline(deadline, TurnDeadlineAction.AcceptNextGame, 60));
+    }
+
+    [Fact]
+    public async Task ExpiryTakeoverFencesThePreviousWorkerAtTheSameRevision()
+    {
+        // Arrange
+        var token = TestContext.Current.CancellationToken;
+        await using var fixture = new DistMatchmakingStub();
+        await fixture.StartAsync(token);
+        using var first = Clients(fixture);
+        using var second = Clients(fixture);
+        var player = Guid.NewGuid();
+        var id = await CreateLobbyAsync(fixture, Normal, player, Guid.NewGuid(), token);
+        await ChangePresenceAsync(first, id, player, Guid.NewGuid(), true, token);
+        var join = Assert.Single(await ReadDeadlinesAsync(first, id, token));
+        fixture.Clock.Advance(TimeSpan.FromSeconds(61));
+        var original = await ClaimExpiryAsync(first, join, token);
+        await using var stale = (IDistributedMatchSessionLease)await Repository(first).AcquireStateAsync(id, token);
+        stale.RequireDeadline(original);
+
+        // Act
+        fixture.Clock.Advance(TimeSpan.FromSeconds(31));
+        var replacement = await ClaimExpiryAsync(second, join, token);
+        await using var current = (IDistributedMatchSessionLease)await Repository(second).AcquireStateAsync(id, token);
+        current.RequireDeadline(replacement);
+
+        // Assert
+        Assert.False(await stale.TryAbandonLobbyAsync(expiredAtUtc: null));
+        Assert.Equal(join, Assert.Single(await ReadDeadlinesAsync(second, id, token)));
+        Assert.True(await current.TryAbandonLobbyAsync(expiredAtUtc: null));
+        Assert.Empty(await ReadDeadlinesAsync(second, id, token));
     }
 
     [Fact]
@@ -248,6 +279,15 @@ public sealed partial class SessionTests
         Assert.Equal(player.Id, deadline.PlayerId);
         AssertDeadline(deadline, TurnDeadlineAction.StartMatch, 300);
         Assert.Empty(await ReadDeadlinesAsync(services, id, token));
+    }
+
+    private static async Task<SessionDeadlineFence> ClaimExpiryAsync(ServiceProvider services, SessionTurnDeadline deadline, CancellationToken token)
+    {
+        var fence = new SessionDeadlineFence(deadline.PlayerId, deadline.Generation, Guid.NewGuid());
+        var command = new DistSessionCommand(deadline.MatchId, Deadline: fence);
+        var claim = await SendSessionAsync(services, SessionCommands.ClaimExpiry, command, token);
+        Assert.Equal(CacheOperationOutcome.Ok, claim.Outcome);
+        return fence;
     }
 
     private static void AssertAbsence(SessionTurnDeadline deadline, Guid player, DateTimeOffset earliestExpiry, DateTimeOffset latestExpiry)

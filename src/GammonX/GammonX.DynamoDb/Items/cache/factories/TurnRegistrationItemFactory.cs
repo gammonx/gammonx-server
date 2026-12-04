@@ -49,6 +49,14 @@ public sealed class TurnRegistrationItemFactory() : DistCacheItemFactory<TurnReg
         {
             attributes[nameof(item.WarningClaimUntil)] = new(DateTimeHelper.FormatUtc(claimUntil.UtcDateTime));
         }
+        if (item.ExpiryClaimId is { } expiryClaim)
+        {
+            attributes[nameof(item.ExpiryClaimId)] = new(expiryClaim.ToString("D"));
+        }
+        if (item.ExpiryClaimUntil is { } expiryUntil)
+        {
+            attributes[nameof(item.ExpiryClaimUntil)] = new(DateTimeHelper.FormatUtc(expiryUntil.UtcDateTime));
+        }
     }
 
     /// <inheritdoc />
@@ -64,6 +72,8 @@ public sealed class TurnRegistrationItemFactory() : DistCacheItemFactory<TurnReg
             attributes.TryGetValue(nameof(TurnRegistrationItem.GameId), out var gameId) ? Guid.Parse(gameId.S) : null,
             attributes.TryGetValue(nameof(TurnRegistrationItem.TurnNumber), out var turnNumber) ? int.Parse(turnNumber.N, CultureInfo.InvariantCulture) : null,
             attributes.TryGetValue(nameof(TurnRegistrationItem.WarningClaimId), out var claimId) ? Guid.Parse(claimId.S) : null,
-            attributes.TryGetValue(nameof(TurnRegistrationItem.WarningClaimUntil), out var claimUntil) ? DateTimeHelper.ParseUtc(claimUntil.S) : null);
+            attributes.TryGetValue(nameof(TurnRegistrationItem.WarningClaimUntil), out var claimUntil) ? DateTimeHelper.ParseUtc(claimUntil.S) : null,
+            attributes.TryGetValue(nameof(TurnRegistrationItem.ExpiryClaimId), out var expiryClaim) ? Guid.Parse(expiryClaim.S) : null,
+            attributes.TryGetValue(nameof(TurnRegistrationItem.ExpiryClaimUntil), out var expiryUntil) ? DateTimeHelper.ParseUtc(expiryUntil.S) : null);
     }
 }

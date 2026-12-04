@@ -68,9 +68,11 @@ public sealed record SessionPresenceChange(
 /// </summary>
 /// <param name="PlayerId">Participant who owns the deadline.</param>
 /// <param name="Generation">Expected registration generation.</param>
+/// <param name="ExpiryClaimId">Worker attempt that must own the registration for a timeout mutation.</param>
 public sealed record SessionDeadlineFence(
     Guid PlayerId,
-    Guid Generation);
+    Guid Generation,
+    Guid? ExpiryClaimId = null);
 
 /// <summary>Identifies one attempt to deliver a warning to the current connection.</summary>
 /// <param name="Id">Identity reused when retrying the claim or acknowledging delivery.</param>

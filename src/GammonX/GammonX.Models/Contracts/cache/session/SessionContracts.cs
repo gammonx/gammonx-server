@@ -32,8 +32,8 @@ public sealed record GameHistoryChunk(BoardEvent[] Events, string? Next)
 /// <param name="UnstartedOnly">Whether removal must target a lobby that has yet to start.</param>
 /// <param name="ExpiredAtUtc">Optional inclusive expiry cutoff for pre-start abandonment.</param>
 /// <param name="Presence">Connection change for the participant whose deadlines need to pause or resume.</param>
-/// <param name="Deadline">Expected generation when claiming or acknowledging a warning or applying a timeout.</param>
-/// <param name="DueThrough">Inclusive UTC cutoff for a page of due turn work.</param>
+/// <param name="Deadline">Registration generation for warnings and expiries. Expiry claims and timeout mutations also carry the expiry claim ID.</param>
+/// <param name="DueThrough">Optional inclusive cutoff for due work, bounded by repository UTC time. Continue with the returned cutoff.</param>
 /// <param name="Cursor">Opaque continuation token for the same due-work query.</param>
 /// <param name="WarningClaim">Warning delivery attempt and recipient connection generation.</param>
 public sealed record DistSessionCommand(
@@ -78,6 +78,7 @@ public sealed record TerminalSessionResult(Guid Id, Guid MatchId, long Revision,
 /// <param name="Deadlines">Current deadlines for a match or a page of due registrations.</param>
 /// <param name="Cursor">Opaque continuation token for the next page of due work.</param>
 /// <param name="WarningClaimUntil">UTC instant when the warning delivery claim expires.</param>
+/// <param name="AsOf">Repository UTC cutoff for a due page, or the UTC time used to grant a warning claim.</param>
 public sealed record DistSessionResult(
     CacheOperationOutcome Outcome,
     long Revision = 0,
@@ -89,5 +90,6 @@ public sealed record DistSessionResult(
     Guid? Next = null,
     SessionTurnDeadline[]? Deadlines = null,
     string? Cursor = null,
-    DateTimeOffset? WarningClaimUntil = null)
+    DateTimeOffset? WarningClaimUntil = null,
+    DateTimeOffset? AsOf = null)
     : DistResultBase(Outcome);

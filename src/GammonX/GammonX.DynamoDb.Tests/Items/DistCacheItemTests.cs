@@ -68,6 +68,10 @@ public class DistCacheItemTests
 
         AssertMapping(turn, partition, sort, "TURN_DUE#03", $"{turn.WarnAt.UtcTicks:D19}{suffix}");
         AssertMapping(turn with { WarningSent = true }, partition, sort, "TURN_DUE#03", $"{turn.ExpiresAt.UtcTicks:D19}{suffix}");
+
+        var takeover = turn.ExpiresAt.AddSeconds(30);
+        var claimed = turn with { ExpiryClaimId = Guid.NewGuid(), ExpiryClaimUntil = takeover };
+        AssertMapping(claimed, partition, sort, "TURN_DUE#03", $"{takeover.UtcTicks:D19}{suffix}");
     }
 
     private static Guid ShardedId(int leadingValue)

@@ -31,18 +31,19 @@ internal sealed class DistTurnDeadlineWorker(
 
     internal async Task ProcessDueAsync(CancellationToken token)
     {
-        var cutoff = clock.GetUtcNow();
+        DateTimeOffset? cutoff = null;
         string? cursor = null;
         do
         {
             var command = new DistSessionCommand(DueThrough: cutoff, Cursor: cursor);
             var page = await SendAsync(SessionCommands.DueDeadlines, command, token);
+            cutoff = page.AsOf ?? throw new InvalidDataException("Missing repository cutoff for due turn deadlines.");
             foreach (var deadline in page.Deadlines ?? throw new InvalidDataException("Missing page of due turn deadlines."))
             {
                 token.ThrowIfCancellationRequested();
                 try
                 {
-                    if (deadline.ExpiresAt <= clock.GetUtcNow())
+                    if (deadline.ExpiresAt <= cutoff.Value)
                     {
                         await ProcessExpiryAsync(deadline, token);
                     }
@@ -73,14 +74,15 @@ internal sealed class DistTurnDeadlineWorker(
         var fence = new SessionDeadlineFence(deadline.PlayerId, deadline.Generation);
         var claim = new SessionWarningClaim(Guid.NewGuid(), recipient.ConnectionGeneration);
         var command = new DistSessionCommand(deadline.MatchId, Deadline: fence, WarningClaim: claim);
+        var started = clock.GetTimestamp();
         var result = await SendAsync(SessionCommands.ClaimWarning, command, token);
-        if (result.Outcome != CacheOperationOutcome.Ok || result.WarningClaimUntil is not { } until ||
+        if (result.Outcome != CacheOperationOutcome.Ok || result.WarningClaimUntil is not { } until || result.AsOf is not { } asOf ||
             events.FindDeadlineRecipient(deadline.PlayerId) != recipient)
         {
             return;
         }
 
-        var remaining = until - clock.GetUtcNow();
+        var remaining = until - asOf - clock.GetElapsedTime(started);
         if (remaining <= TimeSpan.Zero)
         {
             return;
@@ -99,58 +101,33 @@ internal sealed class DistTurnDeadlineWorker(
         await SendAsync(SessionCommands.RecordWarning, command, token);
     }
 
-    private async Task ProcessAbsenceAsync(SessionTurnDeadline deadline, CancellationToken token)
-    {
-        const int attempts = 3;
-        for (var attempt = 0; attempt < attempts; attempt++)
-        {
-            // Re-read on every attempt: a reconnect replaces the registration, and the other player's absence decides the outcome.
-            var command = new DistSessionCommand(deadline.MatchId);
-            var current = (await SendAsync(SessionCommands.ReadDeadlines, command, token)).Deadlines ?? [];
-            var stillDue = current.Any(item => item.PlayerId == deadline.PlayerId && item.Generation == deadline.Generation);
-            if (!stillDue)
-            {
-                return;
-            }
-
-            var otherAbsences = current
-                .Where(item => item.PlayerId != deadline.PlayerId && item.Action == TurnDeadlineAction.Reconnect)
-                .ToArray();
-            // While the opponent is also away but still inside their grace period, wait for them; the registration stays due.
-            var waitForOpponent = otherAbsences.Any(item => item.ExpiresAt > clock.GetUtcNow());
-            if (waitForOpponent)
-            {
-                return;
-            }
-
-            var everyoneAbsent = otherAbsences.Length > 0;
-            if (await lifecycle.TryResolveDistributedAbsenceAsync(deadline, everyoneAbsent, token))
-            {
-                return;
-            }
-        }
-    }
-
     private async Task ProcessExpiryAsync(SessionTurnDeadline deadline, CancellationToken token)
     {
-        if (deadline.Action == TurnDeadlineAction.Reconnect)
-        {
-            await ProcessAbsenceAsync(deadline, token);
-            return;
-        }
-
+        var fence = new SessionDeadlineFence(deadline.PlayerId, deadline.Generation, Guid.NewGuid());
+        var command = new DistSessionCommand(deadline.MatchId, Deadline: fence);
         const int attempts = 3;
         for (var attempt = 0; attempt < attempts; attempt++)
         {
-            if (await lifecycle.TryHandleDistributedTurnTimeoutAsync(deadline, token))
+            // Revalidate the claim and peer presence before loading history again after a revision conflict.
+            var claim = await SendAsync(SessionCommands.ClaimExpiry, command, token);
+            if (claim.Outcome != CacheOperationOutcome.Ok)
             {
                 return;
             }
 
-            // The revision can change while the same action is still owed. Recheck the generation before reading another lease.
-            var command = new DistSessionCommand(deadline.MatchId);
-            var current = await SendAsync(SessionCommands.ReadDeadlines, command, token);
-            if (current.Deadlines?.Any(item => item.PlayerId == deadline.PlayerId && item.Generation == deadline.Generation) != true)
+            bool resolved;
+            if (deadline.Action == TurnDeadlineAction.Reconnect)
+            {
+                var registrations = claim.Deadlines ?? throw new InvalidDataException("Missing claimed reconnect registrations.");
+                var everyoneAbsent = registrations.Any(item => item.PlayerId != deadline.PlayerId && item.Action == TurnDeadlineAction.Reconnect);
+                resolved = await lifecycle.TryResolveDistributedAbsenceAsync(deadline, fence, everyoneAbsent, token);
+            }
+            else
+            {
+                resolved = await lifecycle.TryHandleDistributedTurnTimeoutAsync(deadline, fence, token);
+            }
+
+            if (resolved)
             {
                 return;
             }

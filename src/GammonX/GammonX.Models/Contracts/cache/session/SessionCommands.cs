@@ -55,6 +55,9 @@ public static class SessionCommands
     /// <summary>Pages through registrations that may need warning delivery or timeout processing by the requested cutoff.</summary>
     public const string DueDeadlines = "due-deadlines";
 
+    /// <summary>Claims an expired registration before loading its match and returns the current deadlines for that match.</summary>
+    public const string ClaimExpiry = "claim-expiry";
+
     /// <summary>Claims a due warning for its current recipient for a bounded interval.</summary>
     public const string ClaimWarning = "claim-warning";
 
@@ -102,6 +105,7 @@ public static class SessionCommands
         ReadDeadlines,
         UpdatePresence,
         DueDeadlines,
+        ClaimExpiry,
         ClaimWarning,
         RecordWarning,
         Results,

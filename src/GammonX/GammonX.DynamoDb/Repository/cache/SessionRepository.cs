@@ -70,6 +70,7 @@ public sealed partial class SessionRepository(
             SessionCommands.Read => await ReadAsync(sessionCommand, token),
             SessionCommands.ReadMutation => await ReadMutationAsync(sessionCommand, null, token),
             SessionCommands.ReadDeadlines => await ReadDeadlinesAsync(sessionCommand.Id, token),
+            SessionCommands.ClaimExpiry => await ClaimExpiryAsync(sessionCommand, token),
             SessionCommands.ClaimWarning => await ClaimWarningAsync(sessionCommand, token),
             SessionCommands.RecordWarning => await RecordWarningAsync(sessionCommand, token),
             SessionCommands.AcknowledgeResult => await AcknowledgeAsync(sessionCommand.Id, token),
@@ -128,7 +129,8 @@ public sealed partial class SessionRepository(
             (command.ExpiredAtUtc.HasValue && !command.UnstartedOnly) ||
             (updatingPresence && (command.Deadline != null || command.Presence!.PlayerId == Guid.Empty ||
                 command.Presence.ConnectionGeneration == Guid.Empty || !ValidGracePeriod(command.Presence))) ||
-            (command.Deadline is { } fence && (fence.PlayerId == Guid.Empty || fence.Generation == Guid.Empty)))
+            (command.Deadline is { } fence && (fence.PlayerId == Guid.Empty || fence.Generation == Guid.Empty ||
+                !fence.ExpiryClaimId.HasValue || fence.ExpiryClaimId == Guid.Empty)))
         {
             return new(CacheOperationOutcome.Invalid);
         }

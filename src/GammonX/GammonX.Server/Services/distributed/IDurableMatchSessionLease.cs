@@ -18,6 +18,6 @@ internal interface IDistributedMatchSessionLease : IMatchSessionLease
     /// <summary>
     /// Requires expiry to use the current durable registration when committing or abandoning the match.
     /// </summary>
-    /// <param name="deadline">Player and generation that triggered expiry.</param>
+    /// <param name="deadline">Player, registration generation, and expiry claim ID required by the timeout mutation.</param>
     void RequireDeadline(SessionDeadlineFence deadline);
 }
