@@ -3270,7 +3270,7 @@ namespace GammonX.Server.Tests.Integration
             services.AddSingleton(_workQueueService.Object);
             services.AddSingleton(matchmakingService);
             services.AddSingleton<IMatchSessionRepository>(_matchRepo);
-            services.AddSingleton<ITurnDeadlineRegistration, InMemoryTurnDeadlineRegistration>();
+            services.AddSingleton<ITurnDeadlineRegistration, LocalTurnDeadlineRegistration>();
             services.AddSingleton<LobbyCleanupService>();
             services.AddSingleton<MatchLifecycleService>();
             services.AddSingleton(diceFactory ?? _diceFactory);

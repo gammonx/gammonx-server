@@ -57,9 +57,9 @@ The transitions must meet both requirements below.
 
 ### 6. Persist turn deadlines alongside state changes
 
-- [ ] Register the distributed deadline provider under the same cache selector. Extend the Lambda lifecycle operations so a single API request can change session or lobby state and its registrations atomically.
-- [ ] Replace cancellation-token identity in [the turn scheduler](../../src/GammonX/GammonX.Server/Services/hub/MatchLifecycleService.Deadlines.cs) with a durable registration generation. Store match ID, player ID, action, optional game ID and turn number, warning and expiry instants, warning status and next due time. Allow simultaneous obligations for different players. Use the lobby as the validity check for a pre-session join deadline.
-- [ ] In the same transaction as the relevant lobby or session change, create, replace or remove the affected registrations. Mark disconnect suppression or invalidate the registration durably before acknowledging disconnect. On reconnect, follow the current re-registration rules. On completion or abandonment, invalidate every outstanding turn registration. Keep the existing time limits, bot exclusions and warning semantics.
+- [x] Register the distributed deadline provider under the same cache selector. Extend the Lambda lifecycle operations so a single API request can change session or lobby state and its registrations atomically.
+- [x] Replace cancellation-token identity in [the turn scheduler](../../src/GammonX/GammonX.Server/Services/hub/MatchLifecycleService.Deadlines.cs) with a durable registration generation. Store match ID, player ID, action, optional game ID and turn number, warning and expiry instants, warning status and next due time. Allow simultaneous obligations for different players. Use the lobby as the validity check for a pre-session join deadline.
+- [x] In the same transaction as the relevant lobby or session change, create, replace or remove the affected registrations. Mark disconnect suppression or invalidate the registration durably before acknowledging disconnect. On reconnect, follow the current re-registration rules. On completion or abandonment, invalidate every outstanding turn registration. Keep the existing time limits, bot exclusions and warning semantics.
 - **Completion check.** Using the existing deadline test clock, verify each obligation, simultaneous player deadlines, replacement, cancellation, disconnect/reconnect and terminal cleanup. A fresh reader sees the committed state and matching registrations after a simulated failure. Shutting down a process preserves outstanding deadlines.
 
 ### 7. Recover and execute due turn work
@@ -76,11 +76,17 @@ The transitions must meet both requirements below.
 
 ### Agent handover
 
-**Resume at step 6.** `GAME_SERVICE__CACHE_TYPE` selects the session and matchmaking providers together. The game server uses the session HTTP client for distributed hub commands, reconnects, lobby cleanup and result recovery. Turn deadline registration continues to use process memory.
+**Resume at step 7.** `GAME_SERVICE__CACHE_TYPE` selects the session, matchmaking and deadline providers together. Distributed hosts use the session HTTP client to load durable registrations for their existing warning and expiry callbacks.
+
+#### Step 6 deadline registration
+
+The [cache schema](../dynamodb-cache-table.md#turn-deadlines-and-presence) documents the registration records, transaction conditions and API routes. The [connection guide](../disconnect.md) covers cancellation, reconnect, host shutdown and process-local delivery. Startup discovery, cross-host claims and retries of due work are part of step 7.
+
+[SessionTests.Deadlines](../../src/GammonX/GammonX.Lambda.Tests/SessionTests.Deadlines.cs) covers the durable lifecycle with a controlled clock and independent readers. [SessionTests](../../src/GammonX/GammonX.Lambda.Tests/SessionTests.cs) exercises a dropped commit response and a game-server restart through SignalR.
 
 #### Step 5 session lifecycle
 
-Session mutations carry the expected head revision and a unique request ID. Revision zero creates the first snapshot. Lambda binds the request ID to the command and its arguments in a transaction receipt. The client retries with the same snapshot and request ID, then checks the receipt if the response remains ambiguous. A stale hub command receives `MATCH_STATE_CONFLICT` and can refresh the match or game state.
+Session mutations carry the expected head revision and a unique request ID. Revision zero creates the first snapshot. Lambda binds the request ID to the command and its arguments in a transaction receipt. The client retries with the same snapshot and request ID, then checks the receipt if the response remains ambiguous. The session API returns a conflict on a stale revision. The hub reports the failed command and offers match and game state refresh commands.
 
 The start transaction retires the lobby while retaining its human reservations. Expiry and pre-start abandonment remove the lobby, any session and its reservations together. Terminal commits fence later writes, clear participant lookups and release reservations assigned to that match. A participant can reconnect through the committed session after the lobby is retired.
 
@@ -111,7 +117,7 @@ All routes below use HTTP POST. For player operations, the game server verifies 
 | `lobby`, `participation` | Look up a pre-start lobby by match or ticket ID, or check whether a player has a pending ticket or pre-start lobby. |
 | `retire`, `release` | Retire a lobby while retaining reservations at start, or release its players atomically on abandonment. A supplied expiry cutoff also checks Lambda's clock. Release a single reservation only when its ticket or assigned match still matches the supplied ID. |
 
-The wire types are in [LobbyContracts.cs](../../src/GammonX/GammonX.Models/Contracts/matchmaking/distributed/LobbyContracts.cs). HTTP 200 carries success or an existing match. HTTP 404 means missing or owned by another player, 410 means an observed pending ticket has expired, and 409 means conflicting state or request identity. Invalid input returns 400 and missing credentials return 401. Exhausted transport retries reach the public API as 503.
+The wire types are in [LobbyContracts.cs](../../src/GammonX/GammonX.Models/Contracts/cache/matchmaking/LobbyContracts.cs). HTTP 200 carries success or an existing match. HTTP 404 means missing or owned by another player, 410 means an observed pending ticket has expired, and 409 means conflicting state or request identity. Invalid input returns 400 and missing credentials return 401. Exhausted transport retries reach the public API as 503.
 
 Successful admission, resume, pairing, cancellation, expiry, retirement and release transactions include a receipt keyed by the server-generated request ID and bound to the operation, actor and arguments. Replaying that storage request returns its committed result, including after a newer reservation replaces the original. Receipts are retained for the life of the table. Public join retries without a storage request ID resume the player's current participation. Poll retries reuse the original poll instant. Lambda advances inactivity from its own clock only when it accepts a newer poll.
 

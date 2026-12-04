@@ -15,7 +15,7 @@ using Microsoft.Extensions.Options;
 namespace GammonX.DynamoDb.Repository;
 
 /// <inheritdoc />
-public sealed class SessionRepository(
+public sealed partial class SessionRepository(
     IDynamoDbRepository repository, 
     IAmazonDynamoDB db, 
     IOptions<DynamoDbOptions> options,
@@ -41,6 +41,7 @@ public sealed class SessionRepository(
         var sessionCommand = command as DistSessionCommand;
         ArgumentNullException.ThrowIfNull(sessionCommand, nameof(command));
 
+        // These operations are keyed by a global counter or publication cursor rather than a match id.
         if (operation == SessionCommands.Count)
         {
             var getReq = new GetItemRequest { TableName = _table, Key = CacheKeyFactory.SessionCountKey(), ConsistentRead = true };
@@ -54,6 +55,7 @@ public sealed class SessionRepository(
             return (TResult)(DistResultBase)await ReadPublicationsAsync(sessionCommand.Id, token);
         }
 
+        // All remaining operations address one match or participant.
         if (sessionCommand.Id == Guid.Empty)
         {
             return (TResult)(DistResultBase)new DistSessionResult(CacheOperationOutcome.Invalid);
@@ -65,8 +67,10 @@ public sealed class SessionRepository(
             SessionCommands.ReadHistory or SessionCommands.WriteHistory => await HistoryAsync(operation, sessionCommand, token),
             SessionCommands.Read => await ReadAsync(sessionCommand, token),
             SessionCommands.ReadMutation => await ReadMutationAsync(sessionCommand, null, token),
+            SessionCommands.ReadDeadlines => await ReadDeadlinesAsync(sessionCommand.Id, token),
+            SessionCommands.RecordWarning => await RecordWarningAsync(sessionCommand, token),
             SessionCommands.AcknowledgeResult => await AcknowledgeAsync(sessionCommand.Id, token),
-            SessionCommands.Commit or SessionCommands.Remove => await MutateAsync(operation, sessionCommand, token),
+            SessionCommands.Commit or SessionCommands.Remove or SessionCommands.UpdatePresence => await MutateAsync(operation, sessionCommand, token),
             _ => new DistSessionResult(CacheOperationOutcome.Invalid)
         };
         return (TResult)(DistResultBase)result;
@@ -91,6 +95,7 @@ public sealed class SessionRepository(
         var revision = command.Revision;
         if (revision == 0)
         {
+            // Revision zero means "current": resolve the mutable head, then read its immutable snapshot.
             var head = await repository.ReadAsync<MatchSessionHeadItem>(command.Id, CacheKeyFactory.SessionSortKey, token);
             revision = head?.CurrentRevision ?? 0;
             if (revision <= 0)
@@ -102,6 +107,7 @@ public sealed class SessionRepository(
             return new(CacheOperationOutcome.Ok, Revision: revision, State: state ?? throw new InvalidDataException("Missing committed session revision."));
         }
 
+        // A nonzero revision addresses a historical immutable snapshot directly.
         var snapshot = await ReadRevisionAsync(command.Id, revision, token);
         return snapshot == null ? new(CacheOperationOutcome.Missing) : new(CacheOperationOutcome.Ok, Revision: revision, State: snapshot);
     }
@@ -109,18 +115,24 @@ public sealed class SessionRepository(
     private async Task<DistSessionResult> MutateAsync(string operation, DistSessionCommand command, CancellationToken token)
     {
         var committing = operation == SessionCommands.Commit;
+        var updatingPresence = operation == SessionCommands.UpdatePresence;
         var state = command.State;
-        if (command.RequestId == Guid.Empty || 
-            command.Revision < 0 ||
-            (committing ? !ValidState(command.Id, state) || 
-            command.UnstartedOnly || 
-            command.ExpiredAtUtc.HasValue : state != null || 
-            command.ExpiredAtUtc.HasValue && 
-            !command.UnstartedOnly))
+        // Validate fields according to mutation kind: commits carry state, removals own removal options,
+        // and presence updates carry only a valid participant/generation pair.
+        if (command.RequestId == Guid.Empty || command.Revision < 0 || updatingPresence != (command.Presence != null) ||
+            (committing ? !ValidState(command.Id, state) : state != null) ||
+            (operation != SessionCommands.Remove && command.UnstartedOnly) ||
+            (command.ExpiredAtUtc.HasValue && !command.UnstartedOnly) ||
+            (updatingPresence && (command.Deadline != null || command.Disconnects != null || command.Presence!.PlayerId == Guid.Empty ||
+                command.Presence.ConnectionGeneration == Guid.Empty)) ||
+            (command.Disconnects != null && (command.Disconnects.Length is < 1 or > 2 || command.Disconnects.Any(fence =>
+                fence == null || fence.PlayerId == Guid.Empty || fence.ConnectionGeneration == Guid.Empty))) ||
+            (command.Deadline is { } fence && (fence.PlayerId == Guid.Empty || fence.Generation == Guid.Empty)))
         {
             return new(CacheOperationOutcome.Invalid);
         }
 
+        // Reject oversized snapshots before entering the optimistic-concurrency retry loop.
         var bytes = state == null ? null : JsonSerializer.SerializeToUtf8Bytes(state, JsonSerializerOptions.Web);
         if (bytes?.Length > MaxPayloadBytes)
         {
@@ -131,6 +143,7 @@ public sealed class SessionRepository(
 
         for (var attempt = 0; ; attempt++)
         {
+            // Return the result of an earlier identical request, or reject reuse of its id with a different payload.
             var receipt = await ReadMutationAsync(command, fingerprint, token);
             if (receipt.Outcome != CacheOperationOutcome.Missing)
             {
@@ -140,7 +153,9 @@ public sealed class SessionRepository(
             var head = await repository.ReadAsync<MatchSessionHeadItem>(command.Id, CacheKeyFactory.SessionSortKey, token);
             var storedRevision = head?.CurrentRevision ?? 0;
             var observed = LogicalRevision(storedRevision);
-            if (command.Revision != observed || storedRevision < 0)
+            // Commits/removals must match the logical revision. Presence updates leave the revision unchanged,
+            // but still reject a retired head.
+            if ((!updatingPresence && command.Revision != observed) || storedRevision < 0)
             {
                 return await ConflictOrReplayAsync(command, fingerprint, observed, token);
             }
@@ -151,16 +166,19 @@ public sealed class SessionRepository(
                 ? await repository.ReadAsync<LobbyItem>(command.Id, CacheKeyFactory.LobbySortKey, token)
                 : null;
             var writes = new List<TransactWriteItem>();
-            var next = checked(observed + 1);
+            var next = updatingPresence ? observed : checked(observed + 1);
             var terminal = state?.EndedAt != null;
+            var retiring = terminal || operation == SessionCommands.Remove;
 
             if (committing)
             {
+                // Validate the state transition before staging its snapshot or any related lobby/index updates.
                 if (!CanCommit(previous, state!, lobby))
                 {
                     return await ConflictOrReplayAsync(command, fingerprint, observed, token);
                 }
 
+                // Every referenced history page must already be durable before its snapshot can commit.
                 foreach (var hash in state!.Games.Select(game => game.HistoryHead).OfType<string>().Distinct())
                 {
                     if (await ReadChunkAsync(command.Id, hash, token) == null)
@@ -172,6 +190,8 @@ public sealed class SessionRepository(
                 if (lobby != null)
                 {
                     var key = Key(lobby.PK, lobby.SK);
+                    // A lobby-backed session must still own all human reservations. Starting consumes the lobby;
+                    // an unstarted update instead checks that it remains present.
                     foreach (var player in Humans(lobby, null))
                     {
                         var reservation = await repository.ReadAsync<PlayerParticipationItem>(player, CacheKeyFactory.ParticipationSortKey, token);
@@ -198,6 +218,7 @@ public sealed class SessionRepository(
                 }
 
                 writes.Add(Put(new MatchSessionRevisionItem(command.Id, next, Convert.ToBase64String(bytes!)), Absent));
+                // Publish only a newly completed game round or a terminal match, in the same transaction as its snapshot.
                 var gameRound = CompletedGameRound(previous, state);
                 if (gameRound != 0 || terminal)
                 {
@@ -207,8 +228,10 @@ public sealed class SessionRepository(
                     writes.Add(new() { Put = new() { TableName = _table, Item = item, ConditionExpression = Absent } });
                 }
             }
-            else
+            else if (retiring)
             {
+                // Removal requires an existing session/lobby. UnstartedOnly requires an unstarted lobby, and a supplied
+                // expiry cutoff must be past both the cutoff and the current clock.
                 if ((previous == null && lobby == null) ||
                     (command.UnstartedOnly && (lobby == null || previous?.StartedAt != null)) ||
                     (command.ExpiredAtUtc is { } cutoff && (lobby!.ExpiresAt.UtcDateTime > cutoff || lobby.ExpiresAt > clock.GetUtcNow())))
@@ -221,29 +244,61 @@ public sealed class SessionRepository(
                     writes.Add(Delete(Key(lobby.PK, lobby.SK), Exists));
                 }
             }
-
-            if (!committing || terminal)
+            else
             {
+                // Presence changes are limited to human participants; reconnecting to a lobby after its deadline is rejected.
+                var presence = command.Presence!;
+                if (!Humans(lobby, previous).Contains(presence.PlayerId) ||
+                    (lobby != null && presence.Connected && lobby.ExpiresAt <= clock.GetUtcNow()))
+                {
+                    return await ConflictOrReplayAsync(command, fingerprint, observed, token);
+                }
+
+                if (lobby != null)
+                {
+                    writes.Add(Check(CacheKeyFactory.MatchKey(command.Id, CacheKeyFactory.LobbySortKey), Exists));
+                }
+            }
+
+            if (retiring)
+            {
+                // Retiring releases every human reservation before fencing the session head as retired.
                 foreach (var player in Humans(lobby, previous ?? state))
                 {
                     await lobbies.ReleaseAsync(new(player, OtherId: command.Id), writes, token);
                 }
             }
 
-            // A retired head fences all later writes for this lobby, including leases from before its first join.
-            var nextHead = committing && !terminal ? next : -next;
-            var headWrite = Put(new MatchSessionHeadItem(command.Id, nextHead), head == null ? Absent : "CurrentRevision = :previous");
-            if (head != null)
+            // Reconcile deadlines from the resulting state in this transaction; a stale connection generation or
+            // invalid deadline/disconnect fence turns the whole mutation into a conflict.
+            var resultingState = state ?? previous;
+            if (!await ReconcileDeadlinesAsync(command, lobby, resultingState, retiring, writes, token))
             {
-                headWrite.Put.ExpressionAttributeValues = new() { [":previous"] = Number(storedRevision) };
+                return await ConflictOrReplayAsync(command, fingerprint, observed, token);
             }
 
-            writes.Add(headWrite);
-            IndexChanges(writes, command.Id, previous, terminal ? null : state);
+            // A retired head fences all later writes for this lobby, including leases from before its first join.
+            var nextHead = retiring ? -next : next;
+            var headCondition = head == null ? Absent : "CurrentRevision = :previous";
+            var headValues = head == null ? null : new Dictionary<string, AttributeValue> { [":previous"] = Number(storedRevision) };
+            if (updatingPresence)
+            {
+                // Presence changes do not advance the session revision, but verify the head stayed unchanged.
+                writes.Add(Check(CacheKeyFactory.MatchKey(command.Id, CacheKeyFactory.SessionSortKey), headCondition, headValues));
+            }
+            else
+            {
+                // A negative head marks retirement; ordinary commits advance it and update player/count indexes.
+                var headWrite = Put(new MatchSessionHeadItem(command.Id, nextHead), headCondition);
+                headWrite.Put.ExpressionAttributeValues = headValues;
+                writes.Add(headWrite);
+                IndexChanges(writes, command.Id, previous, terminal ? null : state);
+            }
             var committed = LogicalRevision(nextHead);
             var mutation = MutationKey(command);
             mutation["Fingerprint"] = new(fingerprint);
             mutation["Revision"] = Number(committed);
+            // Persist the receipt atomically with the mutation so retries can replay its committed revision.
             writes.Add(new() { Put = new() { TableName = _table, Item = mutation, ConditionExpression = Absent } });
 
             try
@@ -254,6 +309,7 @@ public sealed class SessionRepository(
             catch (TransactionCanceledException ex) when (ex.CancellationReasons?.Any(reason =>
                 reason.Code is "ConditionalCheckFailed" or "TransactionConflict") == true)
             {
+                // Retry from fresh reads; once contention is exhausted, return a matching receipt or a conflict.
                 if (attempt == 7)
                 {
                     return await ConflictOrReplayAsync(command, fingerprint, observed, token);
@@ -270,6 +326,7 @@ public sealed class SessionRepository(
 
     private bool CanCommit(SessionState? previous, SessionState state, LobbyItem? lobby)
     {
+        // Once a session exists, its participants, seats, and match settings are immutable; ended sessions cannot commit again.
         if (previous != null && (previous.EndedAt != null ||
             (previous.StartedAt != null && previous.StartedAt != state.StartedAt) ||
             !SameSeat(previous.Player1!, previous.First, state.Player1!, state.First) ||
@@ -281,9 +338,11 @@ public sealed class SessionRepository(
 
         if (previous?.StartedAt != null)
         {
+            // An already-started session may advance while preserving the immutable match identity checked above.
             return true;
         }
 
+        // A first start requires a live, compatible lobby and valid participant seats.
         if (state.EndedAt != null || lobby == null || lobby.ExpiresAt <= clock.GetUtcNow() ||
             lobby.Variant != state.Variant || lobby.Mode != state.Modus || lobby.Type != state.Type || lobby.BotLevel != state.BotLevel ||
             lobby.SecondPlayerId is not Guid second || state.Player1!.Id == Guid.Empty)
@@ -293,9 +352,11 @@ public sealed class SessionRepository(
 
         var firstSeat = state.Player1.Id;
         var secondSeat = state.Player2!.Id;
+        // Each occupied seat must belong to a lobby participant; the bot seat is determined by the lobby's bot level.
         var validFirst = firstSeat == lobby.FirstPlayerId || firstSeat == second;
         var validSecond = secondSeat == Guid.Empty || secondSeat != firstSeat && (secondSeat == lobby.FirstPlayerId || secondSeat == second);
         var bot = lobby.BotLevel != BotLevel.Unknown ? second : Guid.Empty;
+        // Keep seat bot flags consistent, and do not mark the match started until both seats are occupied.
         return validFirst && validSecond && state.First.IsBot == (firstSeat == bot && bot != Guid.Empty) &&
             state.Second.IsBot == (secondSeat == bot && bot != Guid.Empty) &&
             (state.StartedAt == null || secondSeat != Guid.Empty);
@@ -308,6 +369,7 @@ public sealed class SessionRepository(
 
     private static bool ValidState(Guid id, SessionState? state)
     {
+        // Require complete, match-owned state with valid content-addressed history references and coherent round/terminal fields.
         return state?.Id == id && state.Player1 != null && state.Player2 != null && state.First != null && state.Second != null &&
             state.Games != null && state.Games.All(game => game != null && game.MatchId == id &&
                 game.Events is { Length: 0 } && (game.HistoryHead == null || ValidHash(game.HistoryHead))) &&
@@ -318,6 +380,7 @@ public sealed class SessionRepository(
     private static int CompletedGameRound(SessionState? previous, SessionState state)
     {
         var index = state.Games.Length - 1;
+        // Emit a round only when its final game has just entered GameOver, not on subsequent commits.
         if (index < 0 || state.Games[index].Phase != GamePhase.GameOver)
         {
             return 0;
@@ -330,6 +393,7 @@ public sealed class SessionRepository(
     {
         if (lobby != null)
         {
+            // Lobby participants are authoritative before session seats are populated; omit the bot opponent.
             yield return lobby.FirstPlayerId;
             if (lobby.BotLevel == BotLevel.Unknown && lobby.SecondPlayerId is Guid second)
             {
@@ -378,6 +442,7 @@ public sealed class SessionRepository(
             return new(CacheOperationOutcome.Missing);
         }
 
+        // A null fingerprint asks only whether the receipt exists; otherwise require an exact idempotency match.
         return fingerprint == null || row["Fingerprint"].S == fingerprint
             ? new(CacheOperationOutcome.Ok, Revision: long.Parse(row["Revision"].N, CultureInfo.InvariantCulture))
             : new(CacheOperationOutcome.Conflict);
@@ -385,6 +450,7 @@ public sealed class SessionRepository(
 
     private async Task<DistSessionResult> ReadPublicationsAsync(Guid cursor, CancellationToken token)
     {
+        // The publication partition is queried consistently; the cursor resumes after the last evaluated sort key.
         var results = await db.QueryAsync(new QueryRequest
         {
             TableName = _table, ConsistentRead = true, Limit = 32,
@@ -419,13 +485,19 @@ public sealed class SessionRepository(
         return new() { [KeyAttributes.PK] = new(partition), [KeyAttributes.SK] = new(sort) };
     }
 
-    private TransactWriteItem Delete(Dictionary<string, AttributeValue> key, string condition)
+    private TransactWriteItem Delete(Dictionary<string, AttributeValue> key, string? condition)
     {
         return new() { Delete = new() { TableName = _table, Key = key, ConditionExpression = condition } };
     }
 
+    private TransactWriteItem Check(Dictionary<string, AttributeValue> key, string condition, Dictionary<string, AttributeValue>? values = null)
+    {
+        return new() { ConditionCheck = new() { TableName = _table, Key = key, ConditionExpression = condition, ExpressionAttributeValues = values } };
+    }
+
     private async Task<DistSessionResult> HistoryAsync(string operation, DistSessionCommand request, CancellationToken token)
     {
+        // Both history reads and writes address chunks by their SHA-256 content address.
         if (!ValidHash(request.Hash))
         {
             return new(CacheOperationOutcome.Invalid);
@@ -439,6 +511,7 @@ public sealed class SessionRepository(
         }
         
         var chunk = request.History;
+        // Validate the chunk's size, successor address, and claimed address before storing immutable data.
         if (chunk?.Events is not { Length: > 0 and <= GameHistoryChunk.MaxEvents } ||
             chunk.Next != null && !ValidHash(chunk.Next) || chunk.Address() != request.Hash)
         {
@@ -469,6 +542,7 @@ public sealed class SessionRepository(
 
     private void IndexChanges(List<TransactWriteItem> writes, Guid id, SessionState? previous, SessionState? state)
     {
+        // Update the player-to-session index by membership delta, and adjust the aggregate only when session existence changes.
         var before = Players(previous);
         var after = Players(state);
         foreach (var player in before.Except(after))

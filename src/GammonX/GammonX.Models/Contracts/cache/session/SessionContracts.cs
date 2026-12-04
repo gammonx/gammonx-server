@@ -31,6 +31,9 @@ public sealed record GameHistoryChunk(BoardEvent[] Events, string? Next)
 /// <param name="RequestId">Stable identity of a session mutation or the receipt to read.</param>
 /// <param name="UnstartedOnly">Whether removal must target a lobby that has yet to start.</param>
 /// <param name="ExpiredAtUtc">Optional inclusive expiry cutoff for pre-start abandonment.</param>
+/// <param name="Presence">Connection change for the participant whose deadlines need to pause or resume.</param>
+/// <param name="Deadline">Expected generation when a mutation is triggered by a deadline or acknowledges a warning.</param>
+/// <param name="Disconnects">Expected disconnected generations when resolving expired grace periods.</param>
 public sealed record DistSessionCommand(
     Guid Id = default,
     long Revision = 0,
@@ -39,7 +42,10 @@ public sealed record DistSessionCommand(
     [property: JsonConverter(typeof(SessionPayloadConverter<GameHistoryChunk>))] GameHistoryChunk? History = null,
     Guid RequestId = default,
     bool UnstartedOnly = false,
-    DateTime? ExpiredAtUtc = null);
+    DateTime? ExpiredAtUtc = null,
+    SessionPresenceChange? Presence = null,
+    SessionDeadlineFence? Deadline = null,
+    SessionDisconnectFence[]? Disconnects = null);
 
 /// <summary>
 /// Records pending publication work when a game round or the entire match ends.
@@ -65,6 +71,7 @@ public sealed record TerminalSessionResult(Guid Id, Guid MatchId, long Revision,
 /// <param name="Count">Number of active sessions.</param>
 /// <param name="Publications">Completed game or match results awaiting publication.</param>
 /// <param name="Next">Cursor for the next page of results.</param>
+/// <param name="Deadlines">The requested match's current deadline registrations.</param>
 public sealed record DistSessionResult(
     CacheOperationOutcome Outcome,
     long Revision = 0,
@@ -73,5 +80,6 @@ public sealed record DistSessionResult(
     Guid? MatchId = null,
     int Count = 0,
     TerminalSessionResult[]? Publications = null,
-    Guid? Next = null)
+    Guid? Next = null,
+    SessionTurnDeadline[]? Deadlines = null)
     : DistResultBase(Outcome);

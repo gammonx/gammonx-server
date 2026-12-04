@@ -29,6 +29,7 @@ public sealed class MatchmakingConfigurationTests
         services.AddSingleton(TimeProvider.System);
         services.AddSingleton<IPlayerConnectionRepository, LocalPlayerConnectionRepository>();
         services.AddSingleton<IRepositoryClient, SimpleRepositoryClient>();
+        services.AddSingleton<ICancellationTokenService, LocalCancelTokenService>();
 
         // Act
         services.AddMatchmakingServices(Config(selection, "http://127.0.0.1/"));
@@ -41,6 +42,7 @@ public sealed class MatchmakingConfigurationTests
         }
         Assert.Equal(distributed, provider.GetRequiredService<IMatchmakingService>() is DistMatchmakingService);
         Assert.Equal(distributed, provider.GetRequiredService<IMatchSessionRepository>() is DistMatchSessionRepository);
+        Assert.Equal(distributed, provider.GetRequiredService<ITurnDeadlineRegistration>() is DistTurnDeadlineRegistration);
         if (distributed)
         {
             Assert.IsType<LobbyClient>(provider.GetRequiredKeyedService<IDistCacheClient>(typeof(LobbyCommands)));

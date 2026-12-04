@@ -1,0 +1,244 @@
+using System.Globalization;
+using System.Text.Json;
+
+using Amazon.DynamoDBv2.Model;
+
+using GammonX.DynamoDb.Items;
+
+using GammonX.Models.Contracts;
+using GammonX.Models.Enums;
+using GammonX.Models.Helpers;
+
+namespace GammonX.DynamoDb.Repository;
+
+public sealed partial class SessionRepository
+{
+    private sealed record Presence(Guid Generation, bool Connected);
+
+    private readonly record struct Obligation(TurnDeadlineAction Action, Guid? GameId = null, int? TurnNumber = null);
+
+    private async Task<DistSessionResult> ReadDeadlinesAsync(Guid matchId, CancellationToken token)
+    {
+        // Expose persisted registrations as the public deadline contract, parsing the stored action name back to its enum.
+        var registrations = await ReadRegistrationsAsync(matchId, token);
+        var deadlines = registrations.Select(item => new SessionTurnDeadline(item.MatchId, item.PlayerId, item.Generation,
+            Enum.Parse<TurnDeadlineAction>(item.Action), item.WarnAt, item.ExpiresAt, item.WarningSent, item.GameId, item.TurnNumber)).ToArray();
+        return new(CacheOperationOutcome.Ok, Deadlines: deadlines);
+    }
+
+    private async Task<TurnRegistrationItem[]> ReadRegistrationsAsync(Guid matchId, CancellationToken token)
+    {
+        // Turn registrations share the match partition; the sort-key prefix excludes other match records.
+        var query = new QueryRequest
+        {
+            TableName = _table,
+            ConsistentRead = true,
+            KeyConditionExpression = $"{KeyAttributes.PK} = :match AND begins_with({KeyAttributes.SK}, :prefix)",
+            ExpressionAttributeValues = new()
+            {
+                [":match"] = new(string.Format(CultureInfo.InvariantCulture, CacheKeyFactory.MatchPartitionFormat, matchId)),
+                [":prefix"] = new(CacheKeyFactory.TurnPrefix)
+            }
+        };
+        var result = await db.QueryAsync(query, token);
+        var factory = ItemFactoryCreator.Create<TurnRegistrationItem>();
+        return result.Items?.Select(factory.CreateItem).ToArray() ?? [];
+    }
+
+    private async Task<bool> ReconcileDeadlinesAsync(DistSessionCommand command, LobbyItem? lobby, SessionState? state, bool retiring,
+        List<TransactWriteItem> writes, CancellationToken token)
+    {
+        // Read the connection snapshot and capture its stamp so the transaction can detect any concurrent update.
+        var key = CacheKeyFactory.TurnPresenceKey(command.Id);
+        var presenceRequest = new GetItemRequest { TableName = _table, Key = key, ConsistentRead = true };
+        var row = (await db.GetItemAsync(presenceRequest, token)).Item;
+        var stamp = row?.GetValueOrDefault("Stamp");
+        var condition = stamp == null ? Absent : "Stamp = :stamp";
+        var values = stamp == null ? null : new Dictionary<string, AttributeValue> { [":stamp"] = stamp };
+        var players = stamp == null ? new Dictionary<Guid, Presence>() : JsonSerializer.Deserialize<Dictionary<Guid, Presence>>(row!["Connections"].S)!;
+        // A disconnect fence is valid only for the same connection generation that is still marked disconnected.
+        if (command.Disconnects != null && command.Disconnects.Any(fence => !players.TryGetValue(fence.PlayerId, out var connection) ||
+                connection.Connected || connection.Generation != fence.ConnectionGeneration))
+        {
+            return false;
+        }
+
+        var registrations = await ReadRegistrationsAsync(command.Id, token);
+        var now = clock.GetUtcNow();
+        // Deadline-triggered mutations must still match an expired registration, not a renewed/replaced generation.
+        if (command.Deadline is { } fence && !registrations.Any(item => item.PlayerId == fence.PlayerId &&
+                item.Generation == fence.Generation && item.ExpiresAt <= now))
+        {
+            return false;
+        }
+
+        // Every writer that changes the registrations advances or deletes the stamp. This also fences reads of absent rows.
+        if (retiring)
+        {
+            // Delete the presence snapshot and every known/current deadline; the stamp condition fences concurrent writers.
+            var presenceDelete = Delete(key, condition);
+            presenceDelete.Delete.ExpressionAttributeValues = values;
+            writes.Add(presenceDelete);
+            foreach (var player in Humans(lobby, state).Union(registrations.Select(item => item.PlayerId)))
+            {
+                writes.Add(Delete(CacheKeyFactory.TurnKey(command.Id, player), null));
+            }
+
+            return true;
+        }
+
+        var changed = false;
+        if (command.Presence is { } update)
+        {
+            // A disconnect must belong to the currently observed connection; a reconnect may establish a new generation.
+            if (!update.Connected && (!players.TryGetValue(update.PlayerId, out var current) || current.Generation != update.ConnectionGeneration))
+            {
+                return false;
+            }
+
+            var connection = new Presence(update.ConnectionGeneration, update.Connected);
+            players[update.PlayerId] = connection;
+            changed = true;
+        }
+
+        var paused = players.Values.Any(presence => !presence.Connected);
+        // A disconnect pauses obligations for everyone; otherwise derive each player's current action from the match state.
+        var tiedOpening = state?.StartedAt == null && IsOpeningTie(state);
+        var mode = state?.Modus ?? lobby?.Mode ?? MatchModus.Unknown;
+        var existing = registrations.ToDictionary(item => item.PlayerId);
+        foreach (var player in Humans(lobby, state))
+        {
+            var obligation = paused ? null : GetObligation(lobby, state, player, players.ContainsKey(player));
+            // Remove this player's current record from the leftovers; unmatched leftovers are stale registrations.
+            existing.Remove(player, out var registration);
+            if (obligation is { } owed)
+            {
+                var action = owed.Action.ToString();
+                var replace = tiedOpening || command.Presence is { Connected: true } connection &&
+                    (owed.Action != TurnDeadlineAction.Join || connection.PlayerId == player);
+                // Keep an unchanged obligation's original deadline unless this event explicitly requires a fresh window.
+                if (!replace && registration?.Action == action && registration.GameId == owed.GameId && registration.TurnNumber == owed.TurnNumber)
+                {
+                    continue;
+                }
+
+                var duration = TurnDeadlineRules.Duration(owed.Action, mode);
+                // Warn halfway through the action window and expire at its end.
+                var item = new TurnRegistrationItem(command.Id, player, Guid.NewGuid(), action, now + duration / 2,
+                    now + duration, false, owed.GameId, owed.TurnNumber);
+                writes.Add(Put(item, null));
+                changed = true;
+            }
+            else if (registration != null)
+            {
+                writes.Add(Delete(CacheKeyFactory.TurnKey(command.Id, player), null));
+                changed = true;
+            }
+        }
+
+        // Any registrations left over belong to players no longer holding an obligation.
+        foreach (var player in existing.Keys)
+        {
+            writes.Add(Delete(CacheKeyFactory.TurnKey(command.Id, player), null));
+            changed = true;
+        }
+
+        if (changed)
+        {
+            // Persist connection state and advance the stamp atomically with deadline writes.
+            key["Stamp"] = new(Guid.NewGuid().ToString("D"));
+            key["Connections"] = new(JsonSerializer.Serialize(players));
+            writes.Add(new() { Put = new() { TableName = _table, Item = key, ConditionExpression = condition, ExpressionAttributeValues = values } });
+        }
+        else
+        {
+            // Even a no-op must fence the stamp read against a concurrent deadline or presence update.
+            writes.Add(Check(key, condition, values));
+        }
+
+        return true;
+    }
+
+    private static Obligation? GetObligation(LobbyItem? lobby, SessionState? state, Guid player, bool connected)
+    {
+        var seat = state?.Player1?.Id == player ? state.First : state?.Player2?.Id == player ? state.Second : null;
+        if (seat == null)
+        {
+            // A waiting lobby grants a join deadline when the participant connects, before they occupy a seat.
+            return lobby != null && connected ? new(TurnDeadlineAction.Join) : null;
+        }
+
+        if (state!.StartedAt == null)
+        {
+            // Before the first start, unaccepted players and an opening-roll tie require another start-match action.
+            var bothJoined = state.Player1!.Id != Guid.Empty && state.Player2!.Id != Guid.Empty;
+            return bothJoined && (!seat.NextGameAccepted || IsOpeningTie(state)) ? new(TurnDeadlineAction.StartMatch) : null;
+        }
+
+        var game = state.Games[^1];
+        if (game.Phase == GamePhase.GameOver)
+        {
+            // After a game ends, only players who have not accepted another game remain obligated.
+            return seat.NextGameAccepted ? null : new(TurnDeadlineAction.AcceptNextGame, game.Id);
+        }
+
+        // During play, the active player must act or answer the current cube offer.
+        var action = state.CubeOffer.HasValue ? TurnDeadlineAction.RespondToCube : TurnDeadlineAction.PlayTurn;
+        return game.ActiveTurn == player ? new(action, game.Id, game.TurnNumber) : null;
+    }
+
+    private static bool IsOpeningTie(SessionState? state)
+    {
+        return state?.Player1?.StartDiceRoll is int roll && state.Player2?.StartDiceRoll == roll &&
+            state.First.NextGameAccepted && state.Second.NextGameAccepted;
+    }
+
+    private async Task<DistSessionResult> RecordWarningAsync(DistSessionCommand command, CancellationToken token)
+    {
+        // Require a generation fence so an old scheduler delivery cannot warn for a replacement deadline.
+        if (command.Deadline is not { } fence || fence.PlayerId == Guid.Empty || fence.Generation == Guid.Empty)
+        {
+            return new(CacheOperationOutcome.Invalid);
+        }
+
+        var sort = string.Format(CultureInfo.InvariantCulture, CacheKeyFactory.TurnSortFormat, fence.PlayerId);
+        var registration = await repository.ReadAsync<TurnRegistrationItem>(command.Id, sort, token);
+        if (registration == null || registration.Generation != fence.Generation)
+        {
+            return new(CacheOperationOutcome.Conflict);
+        }
+
+        if (registration.WarningSent)
+        {
+            // Warning delivery is idempotent for a registration generation.
+            return new(CacheOperationOutcome.Ok);
+        }
+
+        var delivered = registration with { WarningSent = true };
+        var update = new UpdateItemRequest
+        {
+            TableName = _table,
+            Key = CacheKeyFactory.TurnKey(command.Id, fence.PlayerId),
+            // Advance the due-index sort key from WarnAt to ExpiresAt, and only if the warning is due but not expired.
+            ConditionExpression = "Generation = :generation AND WarnAt <= :now AND ExpiresAt > :now",
+            UpdateExpression = $"SET WarningSent = :sent, {KeyAttributes.GSI1SK} = :due",
+            ExpressionAttributeValues = new()
+            {
+                [":generation"] = new(fence.Generation.ToString("D")),
+                [":now"] = new(DateTimeHelper.FormatUtc(clock.GetUtcNow().UtcDateTime)),
+                [":sent"] = new() { BOOL = true },
+                [":due"] = new(delivered.GSI1SK)
+            }
+        };
+
+        try
+        {
+            await db.UpdateItemAsync(update, token);
+            return new(CacheOperationOutcome.Ok);
+        }
+        catch (ConditionalCheckFailedException)
+        {
+            return new(CacheOperationOutcome.Conflict);
+        }
+    }
+}

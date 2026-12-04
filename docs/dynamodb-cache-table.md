@@ -1,0 +1,346 @@
+# Cache Table
+
+This document describes the schema currently written by the distributed cache
+item factories and cache repositories in
+`src/GammonX/GammonX.DynamoDb/Items/cache` and
+`src/GammonX/GammonX.DynamoDb/Repository/cache`. It covers matchmaking,
+pre-start lobbies, live match sessions, session history pages, deadlines, and
+the coordination records used by those operations.
+
+The cache table is configured separately from the durable storage table through
+`AWS__DYNAMODB_CACHE_TABLENAME`. The initializer creates it with string primary
+keys `PK` and `SK`, and a `GSI1` index with string keys `GSI1PK` and `GSI1SK`.
+The index projects all attributes and the table uses on-demand billing.
+
+## Single Table Design
+
+| PK | SK | ItemType | Purpose |
+| --- | --- | --- | --- |
+| `MATCH#<MatchId:N>` | `SESSION` | `MatchSessionHead` | Current revision and retirement fence |
+| `MATCH#<MatchId:N>` | `REV#<Revision:D19>` | `MatchSessionRevision` | Immutable session snapshot |
+| `MATCH#<MatchId:N>` | `PAGE#<Hash>` | `SnapshotPage` | Content-addressed game history chunk |
+| `MATCH#<MatchId:N>` | `LOBBY` | `MatchLobby` | Match waiting to start |
+| `MATCH#<MatchId:N>` | `TURN#<PlayerId:N>` | `TurnRegistration` | Player deadline and warning |
+| `MATCH#<MatchId:N>` | `TURN_PRESENCE` | — | Connection generations and concurrency stamp |
+| `MATCH#<MatchId:N>` | `MUTATION#<RequestId:N>` | — | Session mutation idempotency receipt |
+| `TICKET#<TicketId:N>` | `TICKET` | `QueueTicket` | Matchmaking ticket |
+| `PLAYER#<PlayerId:N>` | `PARTICIPATION` | `PlayerParticipation` | Player's current ticket or match reservation |
+| `SESSIONPLAYER#<PlayerId:N>` | `<MatchId:N>` | — | Reverse index from player to session |
+| `SESSIONS` | `COUNT` | — | Aggregate session count |
+| `REQUEST#<RequestId:N>` | `RECEIPT` | `LobbyReceipt` | Matchmaking command idempotency receipt |
+| `SESSION_RESULTS` | `<RequestId:N>` | — | Pending completed-game or match publication |
+
+`<MatchId:N>`, `<TicketId:N>`, `<PlayerId:N>`, and `<RequestId:N>` are compact
+32-character GUIDs without hyphens. GUID attributes stored on the items use
+hyphenated `D` format. `<Revision:D19>` is a decimal revision padded to 19
+digits so sort-key order follows numeric revision order.
+
+Records with `ItemType` are written through the cache item factories. The
+key-only indexes, aggregate count, presence snapshot, mutation receipts, and
+publication records are written directly by repository operations and do not
+have an `ItemType`.
+
+## Attribute Formats
+
+- `PK`, `SK`, `GSI1PK`, and `GSI1SK` are DynamoDB strings.
+- IDs stored as item attributes are GUID strings in `D` format. Key templates
+  use compact GUIDs (`N`) where shown above.
+- Queue ticket and lobby enum attributes (`Variant`, `Mode`, `Type`, and
+  `RequestedBotLevel` or `BotLevel`) are DynamoDB numbers containing the enum's
+  integer value. Queue index partitions use those same integer values.
+- `CurrentRevision`, `Revision`, `TurnNumber`, and numeric matchmaking values
+  are DynamoDB numbers. Nullable attributes are omitted when not set.
+- Timestamps are UTC strings in
+  `yyyy-MM-dd'T'HH:mm:ss.fffffffZ` format. Time-ordered index keys use
+  `DateTimeOffset.UtcTicks` as a zero-padded 19-digit number.
+- Session snapshots and lobby results are JSON serialized and stored as
+  strings. Snapshot pages store serialized history chunks as base64 strings.
+  Receipt fingerprints are SHA-256 hex strings.
+
+## Matchmaking
+
+### Queue Ticket
+
+Pending tickets are indexed by queue and enqueue time. Once a ticket is matched,
+its `MatchId` is set and its `GSI1PK` / `GSI1SK` attributes are omitted, so it
+no longer appears in candidate queries. The queue partition uses numeric enum
+values; for example, Backgammon (`0`), Ranked (`1`), SevenPointGame (`1`) gives
+`QUEUE#0#1#1`.
+
+```json
+{
+  "PK": "TICKET#{TicketId:N}",
+  "SK": "TICKET",
+  "GSI1PK": "QUEUE#0#1#1",
+  "GSI1SK": "{EnqueuedAtUtcTicks:D19}#{TicketId:N}",
+  "ItemType": "QueueTicket",
+  "TicketId": "{guid}",
+  "PlayerId": "{guid}",
+  "Variant": 0,
+  "Mode": 1,
+  "Type": 1,
+  "EnqueuedAt": "2026-01-01T12:00:00.0000000Z",
+  "LastSeenAt": "2026-01-01T12:00:00.0000000Z",
+  "Rating": 1500.0,
+  "RequestedBotLevel": 99
+}
+```
+
+`LastPollAt` is written when present. `MatchId` is written only after pairing.
+Bot tickets are paired immediately and are not listed in the human candidate
+queue index.
+
+### Lobby
+
+A lobby is stored in the match partition and indexed by expiry time. Human
+matchmaking lobbies have two player IDs; a bot lobby records the bot difficulty
+and its stable bot player ID as `SecondPlayerId`.
+
+```json
+{
+  "PK": "MATCH#{MatchId:N}",
+  "SK": "LOBBY",
+  "GSI1PK": "LOBBY_EXPIRY",
+  "GSI1SK": "{ExpiresAtUtcTicks:D19}#{MatchId:N}",
+  "ItemType": "MatchLobby",
+  "MatchId": "{guid}",
+  "FirstPlayerId": "{guid}",
+  "SecondPlayerId": "{guid}",
+  "Variant": 0,
+  "Mode": 1,
+  "Type": 1,
+  "BotLevel": 99,
+  "ExpiresAt": "2026-01-01T12:10:00.0000000Z"
+}
+```
+
+### Player Participation
+
+This key-only reservation prevents a player from holding multiple tickets or
+matches at once, across queue modes. `MatchId` is absent while the ticket is
+pending and present after pairing.
+
+```text
+PK=PLAYER#{PlayerId:N}
+SK=PARTICIPATION
+ItemType is not stored
+Attributes: PlayerId (D GUID), TicketId (D GUID), optional MatchId (D GUID)
+```
+
+### Lobby Receipt
+
+Mutations that stage writes store their serialized result and a fingerprint
+binding the request ID to the operation, actor, and arguments in the same
+transaction. Retrying the same request replays the original result; reusing the
+ID for different input conflicts.
+
+```json
+{
+  "PK": "REQUEST#{RequestId:N}",
+  "SK": "RECEIPT",
+  "ItemType": "LobbyReceipt",
+  "Id": "{guid}",
+  "Fingerprint": "{SHA-256 hex}",
+  "Result": "{serialized DistLobbyResult JSON}"
+}
+```
+
+## Match Sessions
+
+### Session Head and Revisions
+
+The `SESSION` item is the mutable head; each committed state is written as an
+immutable revision. A read at revision zero resolves the current head, while a
+nonzero revision addresses a snapshot directly. A negative `CurrentRevision`
+marks a retired session; its absolute value is the logical revision.
+
+```json
+{
+  "PK": "MATCH#{MatchId:N}",
+  "SK": "SESSION",
+  "ItemType": "MatchSessionHead",
+  "MatchId": "{guid}",
+  "CurrentRevision": 5
+}
+```
+
+```json
+{
+  "PK": "MATCH#{MatchId:N}",
+  "SK": "REV#0000000000000000005",
+  "ItemType": "MatchSessionRevision",
+  "MatchId": "{guid}",
+  "Revision": 5,
+  "Snapshot": "{base64-encoded UTF-8 session JSON}"
+}
+```
+
+### Snapshot Pages
+
+Large game histories are stored separately as immutable, content-addressed
+pages. The uppercase SHA-256 hash is part of the sort key and includes the
+serialized chunk, including its `Next` reference. The session snapshot refers
+to the head page; each page can link to the next page.
+
+```json
+{
+  "PK": "MATCH#{MatchId:N}",
+  "SK": "PAGE#{Sha256Hash}",
+  "ItemType": "SnapshotPage",
+  "MatchId": "{guid}",
+  "Hash": "{uppercase SHA-256 hex}",
+  "Next": "{next SHA-256 hex, when present}",
+  "Data": "{base64-encoded serialized GameHistoryChunk}"
+}
+```
+
+### Session Mutation Receipt
+
+Session mutation receipts share the match partition with the session data. They
+are conditionally inserted in the same transaction as the mutation, and retain
+the fingerprint and committed logical revision.
+
+```text
+PK=MATCH#{MatchId:N}
+SK=MUTATION#{RequestId:N}
+ItemType is not stored
+Attributes: Fingerprint (SHA-256 hex), Revision (number)
+```
+
+## Turn Deadlines and Presence
+
+Each player registration tracks the outstanding action, warning time,
+expiration, and a generation used to reject stale scheduled work. Before a
+warning is sent, its due-index sort key uses `WarnAt`; after delivery, it moves
+to `ExpiresAt`.
+
+```json
+{
+  "PK": "MATCH#{MatchId:N}",
+  "SK": "TURN#{PlayerId:N}",
+  "GSI1PK": "TURN_DUE",
+  "GSI1SK": "{WarnAtUtcTicks:D19}#{MatchId:N}#{PlayerId:N}",
+  "ItemType": "TurnRegistration",
+  "MatchId": "{guid}",
+  "PlayerId": "{guid}",
+  "Generation": "{guid}",
+  "Action": "PlayTurn",
+  "WarnAt": "2026-01-01T12:00:30.0000000Z",
+  "ExpiresAt": "2026-01-01T12:01:00.0000000Z",
+  "WarningSent": false,
+  "GameId": "{guid}",
+  "TurnNumber": 12
+}
+```
+
+The `TURN_PRESENCE` item stores a `Stamp` and serialized `Connections` map.
+Each connection records a generation and connected state. Deadline writers
+compare the observed stamp in their transaction, fencing concurrent presence
+changes, including when the item was absent at read time.
+
+The session API exposes `read-deadlines`, `update-presence`, and
+`record-warning` under `/session/{operation}`. Session commits reconcile the
+per-player rows in the same transaction as the new revision. Removing a lobby
+or retiring a session deletes its deadlines and presence row in the retirement
+transaction. A presence update before the first session revision checks that
+the lobby still exists. An expiry-driven write checks the current registration
+generation and expiry time. See the [connection guide](disconnect.md) for
+timer policy and reconnect behavior.
+
+## Counters and Publications
+
+The aggregate session count is a key-only item whose `Total` attribute is
+updated atomically as sessions enter or leave the active set.
+
+```text
+PK=SESSIONS
+SK=COUNT
+ItemType is not stored
+Attributes: Total (number)
+```
+
+Completed game rounds and terminal matches create publication records in the
+same transaction as the session revision. A worker queries the
+`SESSION_RESULTS` partition and acknowledges each result by deleting its item.
+
+```text
+PK=SESSION_RESULTS
+SK={RequestId:N}
+ItemType is not stored
+Publication={serialized TerminalSessionResult JSON}
+```
+
+## Global Secondary Index
+
+The table has one global secondary index named `GSI1`:
+
+| Index | Partition key | Sort key | Projection |
+| --- | --- | --- | --- |
+| `GSI1` | `GSI1PK` | `GSI1SK` | `ALL` |
+
+The index supports three access patterns:
+
+- **Queue candidates:** `GSI1PK = QUEUE#<VariantInt>#<ModeInt>#<TypeInt>`.
+  `GSI1SK` is `{EnqueuedAtUtcTicks:D19}#{TicketId:N}`. Only pending human
+  tickets have these attributes.
+- **Expiring lobbies:** `GSI1PK = LOBBY_EXPIRY`.
+  `GSI1SK` is `{ExpiresAtUtcTicks:D19}#{MatchId:N}`.
+- **Due turn deadlines:** `GSI1PK = TURN_DUE`.
+  `GSI1SK` is `{WarnAtOrExpiresAtUtcTicks:D19}#{MatchId:N}#{PlayerId:N}`.
+
+All time-index values use fixed-width decimal ticks so DynamoDB string ordering
+matches chronological ordering. To include every item at a cutoff tick, queries
+use the inclusive upper bound `{CutoffUtcTicks:D19}#~`.
+
+## Example Requests
+
+### Read a Player's Participation
+
+- Get `PK = PLAYER#<PlayerId:N>` and `SK = PARTICIPATION`.
+
+### List Matchmaking Candidates
+
+- Query `GSI1` with `GSI1PK = QUEUE#0#1#1`, ordered by `GSI1SK`.
+- Use the `LastEvaluatedKey` as the exclusive start key for the next page.
+
+### Find Lobbies Expiring by a Cutoff
+
+- Query `GSI1` with `GSI1PK = LOBBY_EXPIRY` and
+  `GSI1SK <= <CutoffUtcTicks:D19>#~`.
+
+### Read Registrations for a Match
+
+- Query the base table with `PK = MATCH#<MatchId:N>` and the `TURN#` sort-key
+  prefix using a strongly consistent read.
+
+### Find Due Warnings or Expirations in Step 7
+
+- Query `GSI1` with `GSI1PK = TURN_DUE` and
+  `GSI1SK <= <NowUtcTicks:D19>#~`.
+- A warning registration moves to its expiry timestamp after the warning is
+  recorded, so the same index can schedule both warning and expiry work.
+
+### Read the Current Session
+
+- Get `PK = MATCH#<MatchId:N>` and `SK = SESSION`.
+- Read the referenced `REV#<Revision:D19>` item for the immutable snapshot.
+- Read `PAGE#<Hash>` items as needed to follow a history chain.
+
+### Read a Player's Sessions
+
+- Query the table with `PK = SESSIONPLAYER#<PlayerId:N>`.
+- Each item has `SK = <MatchId:N>` and contains only its key attributes.
+
+### Read Pending Result Publications
+
+- Query `PK = SESSION_RESULTS`, using the result cursor as the exclusive start
+  key for subsequent pages.
+- Delete the publication key to acknowledge completed processing.
+
+## Expiration
+
+The initializer leaves DynamoDB TTL disabled. Repository conditions enforce
+ticket inactivity and lobby expiry. The host scheduler checks durable turn
+deadlines before applying an expiry. The time-ordered turn index supports
+[future due-work discovery](poc/stateless-implementation.md#7-recover-and-execute-due-turn-work).
+Session revisions and history pages have no automatic expiration.

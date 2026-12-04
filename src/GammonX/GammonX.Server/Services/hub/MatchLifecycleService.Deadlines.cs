@@ -22,6 +22,8 @@ namespace GammonX.Server.Services
 
         internal DateTime UtcNow => _timeProvider.GetUtcNow().UtcDateTime;
 
+        internal bool IsStopping => _shutdown.IsCancellationRequested;
+
         public Task StartAsync(CancellationToken cancellationToken) => Task.CompletedTask;
 
         public async Task StopAsync(CancellationToken cancellationToken)
@@ -162,6 +164,7 @@ namespace GammonX.Server.Services
                 return false;
             }
 
+            RequireDisconnected(matchLock, connection);
             connection.DisconnectGracePeriod = TimeSpan.Zero;
 
             if (matchToResignClone != null)
@@ -175,6 +178,7 @@ namespace GammonX.Server.Services
                     if (otherConnection != null && UtcNow - otherConnection.LastSeenUtc >= otherConnection.DisconnectGracePeriod)
                     {
                         // Both deadlines elapsed, no winner or rated result, regardless of callback order.
+                        RequireDisconnected(matchLock, otherConnection);
                         await CleanUpMatchAsync(matchLock, matchToResignClone, ConstructGroupName(matchId), _shutdown.Token);
                         return false;
                     }
@@ -231,6 +235,12 @@ namespace GammonX.Server.Services
             }
         }
 
+        internal async Task<bool> UpdateDeadlinePresenceAsync(Guid matchId, Guid playerId, Guid generation, bool connected, CancellationToken cancellationToken = default)
+        {
+            using var operation = CancellationTokenSource.CreateLinkedTokenSource(_shutdown.Token, cancellationToken);
+            return await _turnRegistrations.UpdatePresenceAsync(matchId, playerId, generation, connected, operation.Token);
+        }
+
         internal Task RunTurnTimerAsync(TurnDeadline deadline)
         {
             return RunOwnedAsync(deadline.Key, deadline.Token, async cancellation =>
@@ -262,7 +272,7 @@ namespace GammonX.Server.Services
             return null;
         }
 
-        private ValueTask<TurnDeadline> RegisterTurnDeadlineAsync(
+        private ValueTask<TurnDeadline?> RegisterTurnDeadlineAsync(
             Guid matchId,
             Guid playerId,
             string connectionId,
@@ -271,7 +281,7 @@ namespace GammonX.Server.Services
         {
             var key = ConstructTokenKey(playerId, matchId, CancellationTokenCategory.Turn);
             var now = _timeProvider.GetUtcNow();
-            var limit = GetTurnTimeLimit(modus);
+            var limit = TurnDeadlineRules.Duration(obligation.Action, modus ?? MatchModus.Unknown);
             var warnAt = now + limit.Divide(2);
             var expireAt = now + limit;
             return _turnRegistrations.RegisterAsync(key, obligation, connectionId, warnAt, expireAt);
@@ -292,7 +302,8 @@ namespace GammonX.Server.Services
             try
             {
                 await DelayUntilAsync(deadline.WarnAt, cancellation);
-                if (_timeProvider.GetUtcNow() >= deadline.ExpiresAt || !IsActiveDeadline(deadline))
+                if (_timeProvider.GetUtcNow() >= deadline.ExpiresAt || !await _turnRegistrations.IsActiveAsync(deadline, forWarning: true, cancellation) ||
+                    _timeProvider.GetUtcNow() >= deadline.ExpiresAt)
                 {
                     return;
                 }
@@ -311,6 +322,7 @@ namespace GammonX.Server.Services
 
                 var response = new EventResponseContract<EventTurnTimerPayload>(ServerEventTypes.TurnTimerEvent, payload);
                 await _events.SendToClientAsync(deadline.ConnectionId, ServerEventTypes.TurnTimerEvent, response, cancellation);
+                await _turnRegistrations.RecordWarningAsync(deadline, cancellation);
             }
             catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
             {
@@ -331,16 +343,6 @@ namespace GammonX.Server.Services
                 remaining = due - _timeProvider.GetUtcNow();
             }
             cancellation.ThrowIfCancellationRequested();
-        }
-
-        private bool IsActiveDeadline(TurnDeadline deadline)
-        {
-            var isNotCancelled = !deadline.Token.IsCancellationRequested;
-            if (isNotCancelled && _cancellationTokenService.TryGet(deadline.Key, out var registered))
-            {
-                return ReferenceEquals(registered, deadline.Token);
-            }
-            return false;
         }
 
         private static MatchPlayerModel? GetDeadlinePlayer(IMatchSessionModel? match, Guid playerId)
@@ -375,22 +377,13 @@ namespace GammonX.Server.Services
             return match.PendingObligation(player.Id);
         }
 
-        private static TimeSpan GetTurnTimeLimit(MatchModus? modus)
+        private static void RequireDisconnected(IMatchSessionLease lease, PlayerConnection player)
         {
-            if (modus == null)
+            if (lease is IDistributedMatchSessionLease distributed && player.DeadlineConnectionGeneration is Guid generation)
             {
-                // we return default time limit if modus is not specified
-                return TimeSpan.FromSeconds(60);
+                var fence = new SessionDisconnectFence(player.Id, generation);
+                distributed.RequireDisconnected(fence);
             }
-
-            return modus switch
-            {
-                // we allow a generous turn timer for bot matches
-                MatchModus.Bot => TimeSpan.FromSeconds(300),
-                MatchModus.Ranked => TimeSpan.FromSeconds(90),
-                MatchModus.Normal => TimeSpan.FromSeconds(60),
-                _ => throw new ArgumentOutOfRangeException(nameof(modus), modus, null)
-            };
         }
 
         internal async Task HandleTurnTimeoutAsync(TurnDeadline deadline, CancellationToken cancellation = default)
@@ -400,7 +393,7 @@ namespace GammonX.Server.Services
             using var operation = CancellationTokenSource.CreateLinkedTokenSource(_shutdown.Token);
             await using var matchLock = await AcquireDeadlineMatchAsync(matchId, operation, cancellation);
             cancellation.ThrowIfCancellationRequested();
-            if (_timeProvider.GetUtcNow() < deadline.ExpiresAt || !IsActiveDeadline(deadline))
+            if (_timeProvider.GetUtcNow() < deadline.ExpiresAt || !await _turnRegistrations.IsActiveAsync(deadline, forWarning: false, cancellation))
             {
                 return;
             }
@@ -412,6 +405,12 @@ namespace GammonX.Server.Services
             if (!_cancellationTokenService.TryCancel(deadline.Key, deadline.Token) || !stillOwed)
             {
                 return;
+            }
+
+            if (matchLock is IDistributedMatchSessionLease durable && deadline.Generation is Guid generation)
+            {
+                var fence = new SessionDeadlineFence(playerId, generation);
+                durable.RequireDeadline(fence);
             }
 
             switch (deadline.Obligation.Action)

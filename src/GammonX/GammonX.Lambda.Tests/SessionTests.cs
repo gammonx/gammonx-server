@@ -30,7 +30,7 @@ using MatchType = GammonX.Models.Enums.MatchType;
 
 namespace GammonX.Lambda.Tests;
 
-public sealed class SessionTests
+public sealed partial class SessionTests
 {
     [Theory]
     [InlineData(MatchVariant.Backgammon, 1, false)]
@@ -323,6 +323,8 @@ public sealed class SessionTests
         // Assert
         Assert.Equal(CacheOperationOutcome.Ok, committed.Outcome);
         Assert.Equal(2, committed.Revision);
+        var deadline = Assert.Single(await ReadDeadlinesAsync(secondServer, id, token));
+        Assert.Equal(TurnDeadlineAction.PlayTurn, deadline.Action);
         Assert.Equal(CacheOperationOutcome.Missing, (await fixture.CommandAsync(LobbyCommands.Lobby, new(id), null, token)).Outcome);
         Assert.False(await Assert.IsAssignableFrom<IDistributedMatchSessionLease>(staleCleanup).TryAbandonLobbyAsync(null));
         Assert.Equal(id, (await reader.GetPlayersMatchAsync(player))!.Id);
@@ -341,6 +343,7 @@ public sealed class SessionTests
         var current = Assert.IsAssignableFrom<MatchSession>(await reader.GetAsync(id));
         var state = current.Capture();
         Assert.Single(state.Games[0].Events, entry => entry.Type == HistoryEventType.Move);
+        Assert.Equal(deadline, Assert.Single(await ReadDeadlinesAsync(secondServer, id, token)));
         Assert.Equal(CacheOperationOutcome.Conflict, (await writer.PublishAsync(current, 1, request, token)).Outcome);
         Assert.Equal(committed, await writer.PublishAsync(match, 1, request, token));
     }
@@ -426,7 +429,7 @@ public sealed class SessionTests
         }
 
         var timers = new LocalCancelTokenService();
-        var registrations = new InMemoryTurnDeadlineRegistration(timers);
+        var registrations = new LocalTurnDeadlineRegistration(timers);
         var matchmaking = Mock.Of<IMatchmakingService>();
         var events = Mock.Of<IMatchEventDelivery>();
         var work = Mock.Of<IWorkQueueService>();
@@ -463,7 +466,7 @@ public sealed class SessionTests
     }
 
     [Fact]
-    public async Task HubReloadsAndCompletesAMatchAfterTheServerRestarts()
+    public async Task HubPausesAndRestoresDeadlinesAcrossDisconnectAndServerRestart()
     {
         // Arrange
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
@@ -495,9 +498,22 @@ public sealed class SessionTests
         var started = await repository.GetAsync(id);
         Assert.NotNull(started?.StartedAt);
         var startedGame = started.GetGameSession(1)!.Id;
-        await fixture.StopGameServerAsync(original);
+        var originalDeadline = Assert.Single(await ReadDeadlinesAsync(services, id, token));
 
         // Act
+        var disconnected = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var disconnectSubscription = second.On<JsonElement>(ServerEventTypes.PlayerDisconnectedEvent, _ => disconnected.TrySetResult());
+        await first.StopAsync(token);
+        await disconnected.Task.WaitAsync(token);
+        Assert.Empty(await ReadDeadlinesAsync(services, id, token));
+
+        await first.StartAsync(token);
+        await first.InvokeAsync(ServerCommands.GameStateCommand, id.ToString("D"), token);
+        var resumedDeadline = Assert.Single(await ReadDeadlinesAsync(services, id, token));
+        Assert.NotEqual(originalDeadline.Generation, resumedDeadline.Generation);
+        await fixture.StopGameServerAsync(original);
+        Assert.Equal(resumedDeadline, Assert.Single(await ReadDeadlinesAsync(services, id, token)));
+
         using var restarted = await fixture.StartGameServerAsync(token);
         await using var reconnect = fixture.BuildHubConnection(restarted, player, id);
         var restored = new TaskCompletionSource<Guid>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -506,11 +522,13 @@ public sealed class SessionTests
         await reconnect.StartAsync(token);
         await reconnect.InvokeAsync(ServerCommands.GameStateCommand, id.ToString("D"), token);
         Assert.Equal(startedGame, await restored.Task.WaitAsync(token));
+        Assert.NotEqual(resumedDeadline.Generation, Assert.Single(await ReadDeadlinesAsync(services, id, token)).Generation);
         await reconnect.InvokeAsync(ServerCommands.ResignMatchCommand, id.ToString("D"), token);
 
         // Assert
         Assert.Null(await repository.GetAsync(id));
         Assert.Null(await repository.GetPlayersMatchAsync(opponent));
+        Assert.Empty(await ReadDeadlinesAsync(services, id, token));
         Assert.NotEqual(id, await CreateLobbyAsync(fixture, Normal, player, opponent, token));
     }
 

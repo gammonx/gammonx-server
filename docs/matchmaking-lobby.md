@@ -1,0 +1,203 @@
+# Matchmaking and Lobby Lifecycle
+
+This document follows a player from queue admission through lobby creation and
+the handoff to the SignalR match hub. It describes both matchmaking providers:
+`LOCAL`, which is the default, and `DISTRIBUTED`, selected with
+`GAME_SERVICE__CACHE_TYPE=DISTRIBUTED`.
+
+The distributed provider stores tickets, player reservations, and pre-start
+lobbies in the DynamoDB cache table through the Lambda API. Ratings still come
+from the existing storage repository. Selecting distributed matchmaking does
+not make SignalR connections or group delivery distributed; see the
+[connection and disconnect guide](./disconnect.md), the
+[cache-table schema](./dynamodb-cache-table.md), and the
+[stateless implementation notes](./poc/stateless-implementation.md).
+
+## State Ownership
+
+| State or behavior | `LOCAL` | `DISTRIBUTED` |
+| --- | --- | --- |
+| Pending tickets and player reservations | Process memory, shared by the local matchmaking modes | DynamoDB cache table, accessed through Lambda |
+| Published pre-start lobbies | Process memory | DynamoDB cache table |
+| Player ratings for ranked admission | Existing ratings repository | Same ratings repository |
+| Matchmaking and expiry workers | Hosted by each game-server process | Same workers; each process calls the shared cache API |
+| Current SignalR connection IDs and groups | Process-local | Still process-local |
+
+`DISTRIBUTED` makes admissions and lobby transitions visible to other game
+servers and protects competing transitions with conditional transactions.
+`LOCAL` coordinates concurrent calls within one process only. Neither provider
+shares SignalR socket IDs or group messages between game-server processes.
+
+## End-to-End Flow
+
+### 1. Join a queue
+
+The client posts a `JoinRequest` to `POST /api/matches/join` with its player ID,
+match variant, matchmaking mode, match type, and optional bot level. The
+controller checks that the requested player matches the authenticated caller
+when an identity is present, then selects the service for that mode.
+
+The queue is identified by variant, mode, and match type. Bot difficulty is
+only part of the key for a direct bot game: normal and ranked player queues
+normalize it to `Unknown`.
+
+- **Normal:** admit a player to a human queue. Client-selected bot difficulty
+  does not split that queue.
+- **Ranked:** read the player's rating from the ratings repository and store
+  the rating on the ticket. A player without a rating uses the default rating
+  of 1200.
+- **Bot:** require a valid bot difficulty. Create the lobby immediately; no
+  matching worker is needed for a direct bot join.
+
+Each player may have only one pending ticket or match reservation at a time,
+across all modes. Pairing changes the reservation from the ticket to the match;
+the match reservation remains through play until match cleanup releases it.
+Joining the same queue again returns the existing admission; trying to join a
+different queue while reserved is rejected.
+
+In distributed mode, a ranked admission first tries to resume an existing
+ticket for that queue. The subsequent join operation also checks the player
+reservation, so concurrent joins cannot create two active tickets. The
+Lambda-side repository records mutation receipts and commits ticket plus
+reservation changes atomically.
+
+### 2. Poll or cancel
+
+While waiting, the client polls `POST /api/matches/queues/{queueId}` with its
+player ID and mode. A successful poll renews the pending ticket's activity
+time. If the ticket has been paired, status instead returns the assigned match
+ID and `OpponentFound`.
+
+The client may cancel through
+`POST /api/matches/queues/{queueId}/cancel`. Cancellation removes only a still
+pending ticket and releases its reservation. If pairing has already claimed
+the ticket, cancellation is rejected and the client should continue with the
+assigned match.
+
+Both providers treat a pending ticket as inactive after 30 seconds without a
+successful poll. Polling does not renew a matched ticket or extend a lobby's
+start deadline.
+
+### 3. Match queued players
+
+Normal, ranked, and bot matchmaking workers are hosted by the game server.
+Each worker repeats the following pass about every two seconds:
+
+1. Expire pending tickets that have exceeded the 30-second inactivity period.
+2. Run cleanup for pre-start lobbies whose fixed five-minute start deadline
+   has elapsed.
+3. Match eligible tickets in its mode.
+
+Bot-mode admission is immediate, so its worker has no queue-pairing work. In
+distributed mode, the normal-mode service pages the shared lobby-expiry index;
+the other mode services do not repeat that scan.
+
+**Normal matching** pairs live tickets from the same variant/type queue in
+enqueue order. The worker claims two tickets and publishes one lobby.
+
+**Ranked matching** first looks for another live player in the same
+variant/type queue. The allowed rating difference widens with the wait of the
+later-enqueued ticket: 50 points for under 5 seconds, 100 under 15 seconds,
+200 under 30 seconds, and 400 thereafter. If no eligible human is found in
+that pass, the worker selects a bot difficulty using the player's rating and
+the available bot ratings. There is no separate minimum wait before this bot
+fallback.
+
+In local mode, pairing and reservation updates run under a shared
+participation lock. A lobby is published before its pending tickets are
+removed; if publication fails, tickets still pending are returned to their
+queues.
+
+In distributed mode, the worker pages through ordered candidate tickets from
+the Lambda API. The `Pair` operation rechecks ticket activity and queue/rating
+eligibility, then atomically claims the tickets, updates player reservations,
+and creates the lobby. If another worker or a client changed a candidate
+first, the conditional transaction prevents duplicate pairing and the next
+pass rediscovers current candidates.
+
+### 4. Join the published lobby
+
+Pairing assigns a match ID. A normal or ranked client learns it by polling its
+ticket; direct bot admission returns it immediately. For a human match, both
+participants connect to the SignalR match hub and invoke `JoinMatchCommand`.
+
+The hub verifies that the caller is a participant in the lobby and that an
+opponent has been found. The first human to join commits a session with one
+claimed seat and waits in the lobby. When the second human joins, the hub
+commits the second seat, sends
+`MatchLobbyFoundEvent` and `MatchWaitingForStartEvent`, and starts the
+pre-start timers. In a bot match, the human invokes `JoinMatchCommand` and the
+hub adds the bot as the second session participant. In distributed mode, the
+session commit reconciles the durable deadlines. See the
+[connection guide](disconnect.md#turn-timer-policy) for timing rules.
+
+### 5. Expire an abandoned lobby
+
+A lobby's five-minute deadline starts when it is created and is not extended by
+polling or connecting. The cleanup service acquires the match-state lease and
+rechecks the lobby before removing it. If play has not started, cleanup
+abandons the lobby, releases its human reservations, cancels its timers, and
+sends `ForceDisconnectEvent` to connections in the match group. If the match
+has started, normal lobby expiry must not remove the live session.
+
+Local cleanup removes lobby/session state and reservations from memory.
+Distributed cleanup retires the lobby, releases reservations, and removes its
+durable deadlines in one transaction. The transaction checks the session
+revision to preserve a concurrently started match.
+
+## Local and Distributed Differences
+
+### `LOCAL`
+
+- The queue dictionaries, lobby lookup, and shared player-participation
+  registry are in memory. All local matchmaking modes use the same
+  participation registry, so a player cannot concurrently join another mode
+  in the same server process.
+- The workers coordinate only with the memory provider in their own process.
+  Running multiple game servers with `LOCAL` creates independent queues and
+  reservations.
+- A process restart loses pending tickets, lobbies, and their reservations.
+
+### `DISTRIBUTED`
+
+- `DistMatchmakingService` calls `LobbyClient`, which posts matchmaking
+  commands to the Lambda lobby API. Lambda validates player-bound operations,
+  and `LobbyRepository` performs reads and conditional writes against the
+  cache table.
+- A player-participation record serializes that player's ticket or lobby
+  reservation across queue modes and game-server processes.
+- Mutations use request IDs and receipts so a retried command can return its
+  committed result. Pairing rechecks ticket activity, mode, and ranked
+  eligibility inside the transaction rather than trusting a worker's
+  candidate page.
+- Candidate and expired-lobby queries are paginated. Continuation cursors are
+  bound to their original queue or deadline query.
+- Multiple processes may run matchmaking workers against the same table.
+  Conditional transactions ensure that concurrent workers cannot successfully
+  claim the same ticket twice.
+- Matchmaking state survives a game-server restart, but SignalR groups and
+  connection IDs remain process-local. Cross-process event delivery requires
+  SignalR scale-out configuration separately from the cache provider.
+
+## Relevant Code
+
+- [MatchesController](../src/GammonX/GammonX.Server/Controllers/MatchesController.cs)
+  exposes join, status, and cancel.
+- [MatchmakingServiceExtensions](../src/GammonX/GammonX.Server/Extensions/MatchmakingServiceExtensions.cs)
+  selects and registers the provider.
+- [MatchmakingWorker](../src/GammonX/GammonX.Server/Services/matchmaking/MatchmakingWorker.cs)
+  runs expiry, lobby cleanup, and matching passes.
+- [LocalMatchParticipation](../src/GammonX/GammonX.Server/Services/local/LocalMatchParticipation.cs)
+  coordinates local player reservations.
+- [DistMatchmakingService](../src/GammonX/GammonX.Server/Services/distributed/DistMatchmakingService.cs)
+  implements distributed matchmaking operations.
+- [LobbyRepository](../src/GammonX/GammonX.DynamoDb/Repository/cache/LobbyRepository.cs)
+  owns distributed ticket, reservation, and lobby transitions.
+- [LobbyRepository.Pagination](../src/GammonX/GammonX.DynamoDb/Repository/cache/LobbyRepository.Pagination.cs)
+  pages candidate tickets and expiring lobbies.
+- [LobbyCleanupService](../src/GammonX/GammonX.Server/Services/local/LobbyCleanupService.cs)
+  abandons expired pre-start state.
+- [MatchLobbyHub](../src/GammonX/GammonX.Server/MatchLobbyHub.cs)
+  handles `JoinMatchCommand` and the transition from lobby to session.
+- [LobbyRules](../src/GammonX/GammonX.Models/Contracts/cache/matchmaking/LobbyRules.cs)
+  defines shared inactivity, lobby-start, and ranked eligibility rules.

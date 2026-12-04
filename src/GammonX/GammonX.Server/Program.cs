@@ -80,7 +80,6 @@ builder.Services.AddSingleton<IGameSessionFactory>(provider => provider.GetRequi
 builder.Services.AddSingleton<IDiceServiceFactory, DiceServiceFactory>();
 builder.Services.AddSingleton<ICancellationTokenService, LocalCancelTokenService>();
 builder.Services.AddSingleton<IMatchEventDelivery, MatchEventDelivery>();
-builder.Services.AddSingleton<ITurnDeadlineRegistration, InMemoryTurnDeadlineRegistration>();
 builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddSingleton<MatchLifecycleService>();
 builder.Services.AddHostedService(services => services.GetRequiredService<MatchLifecycleService>());

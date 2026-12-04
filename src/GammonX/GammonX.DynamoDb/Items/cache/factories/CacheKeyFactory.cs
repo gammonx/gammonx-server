@@ -1,47 +1,167 @@
 using System.Globalization;
+
 using Amazon.DynamoDBv2.Model;
 
 namespace GammonX.DynamoDb.Items;
 
-/// <summary>Persisted key formats shared by cache item factories and repository operations.</summary>
+/// <summary>
+/// Builds the persisted DynamoDB keys shared by cache item factories and repository operations.
+/// </summary>
+/// <remarks>
+/// <para>Guid placeholders use the compact <c>N</c> format (32 hexadecimal characters without hyphens).
+/// Numeric <c>D19</c> placeholders are zero-padded to 19 digits so their string order matches numeric order.</para>
+/// <para>Examples, using <c>00112233-4455-6677-8899-aabbccddeeff</c> as a Guid:</para>
+/// <code>
+/// Match:                 PK=MATCH#00112233445566778899aabbccddeeff, SK=SESSION
+/// Revision 42:           PK=MATCH#00112233445566778899aabbccddeeff, SK=REV#0000000000000000042
+/// Snapshot page abc123:  PK=MATCH#00112233445566778899aabbccddeeff, SK=PAGE#abc123
+/// Turn registration:     PK=MATCH#00112233445566778899aabbccddeeff, SK=TURN#{playerId:N}
+/// Turn presence:         PK=MATCH#00112233445566778899aabbccddeeff, SK=TURN_PRESENCE
+/// Lobby:                 PK=MATCH#00112233445566778899aabbccddeeff, SK=LOBBY
+/// Player session:        PK=SESSIONPLAYER#00112233445566778899aabbccddeeff, SK={matchId:N}
+/// Session count:         PK=SESSIONS, SK=COUNT
+/// Ticket:                PK=TICKET#00112233445566778899aabbccddeeff, SK=TICKET
+/// Participation:         PK=PLAYER#00112233445566778899aabbccddeeff, SK=PARTICIPATION
+/// Receipt:               PK=REQUEST#00112233445566778899aabbccddeeff, SK=RECEIPT
+/// Time index:            GSI1SK={utcTicks:D19}#{id:N}
+/// Turn due index:        GSI1SK={utcTicks:D19}#{matchId:N}#{playerId:N}
+/// Queue index partition: GSI1PK=QUEUE#{variant}#{mode}#{type}
+/// </code>
+/// <para>The time-index upper bound appends <c>#~</c> to the padded UTC tick value, sorting after
+/// every identifier at that tick.</para>
+/// </remarks>
 internal static class CacheKeyFactory
 {
+    /// <summary>Format for a player's session partition, such as <c>SESSIONPLAYER#{playerId:N}</c>.</summary>
     private const string SessionPlayerPartitionFormat = "SESSIONPLAYER#{0:N}";
+
+    /// <summary>Format for the match identifier in a player's session sort key, using the compact Guid format.</summary>
     private const string SessionPlayerSortFormat = "{0:N}";
+
+    /// <summary>Partition key containing the aggregate session count.</summary>
     private const string SessionCountPartition = "SESSIONS";
+
+    /// <summary>Sort key identifying the aggregate session count item.</summary>
     private const string SessionCountSortKey = "COUNT";
 
+    /// <summary>Format for a match partition key, such as <c>MATCH#{matchId:N}</c>.</summary>
     internal const string MatchPartitionFormat = "MATCH#{0:N}";
+
+    /// <summary>Sort key identifying the primary session item in a match partition.</summary>
     internal const string SessionSortKey = "SESSION";
+
+    /// <summary>Prefix shared by all session revision sort keys.</summary>
     internal const string RevisionPrefix = "REV#";
+
+    /// <summary>Format for a revision sort key; the revision is zero-padded to 19 digits, such as <c>REV#0000000000000000042</c>.</summary>
     internal const string RevisionSortFormat = RevisionPrefix + "{0:D19}";
+
+    /// <summary>Prefix shared by all content-addressed snapshot page sort keys.</summary>
     internal const string PagePrefix = "PAGE#";
+
+    /// <summary>Format for a snapshot page sort key, with the page hash after <see cref="PagePrefix"/>.</summary>
     internal const string PageSortFormat = PagePrefix + "{0}";
 
+    /// <summary>Format for a ticket partition key, such as <c>TICKET#{ticketId:N}</c>.</summary>
     internal const string TicketPartitionFormat = "TICKET#{0:N}";
+
+    /// <summary>Sort key identifying a queue ticket item.</summary>
     internal const string TicketSortKey = "TICKET";
+
+    /// <summary>Format for a queue index partition key, with placeholders for queue variant, mode, and type.</summary>
     internal const string QueueIndexPartitionFormat = "QUEUE#{0}#{1}#{2}";
+
+    /// <summary>Format for a time-index sort key: 19-digit UTC ticks followed by a compact Guid identifier.</summary>
     internal const string TimeIndexSortFormat = "{0:D19}#{1:N}";
+
+    /// <summary>Format for an inclusive time-index upper bound, sorting after all identifiers at the supplied UTC tick.</summary>
     internal const string TimeIndexUpperBoundFormat = "{0:D19}#~";
+
+    /// <summary>Sort key identifying a lobby item in a match partition.</summary>
     internal const string LobbySortKey = "LOBBY";
+
+    /// <summary>Global secondary index partition containing lobbies ordered by expiry time.</summary>
     internal const string LobbyExpiryPartition = "LOBBY_EXPIRY";
 
+    /// <summary>Format for a player's partition key, such as <c>PLAYER#{playerId:N}</c>.</summary>
     internal const string PlayerPartitionFormat = "PLAYER#{0:N}";
+
+    /// <summary>Sort key identifying a player's participation item.</summary>
     internal const string ParticipationSortKey = "PARTICIPATION";
 
+    /// <summary>Format for a request receipt partition key, such as <c>REQUEST#{requestId:N}</c>.</summary>
     internal const string ReceiptPartitionFormat = "REQUEST#{0:N}";
+
+    /// <summary>Sort key identifying a request receipt item.</summary>
     internal const string ReceiptSortKey = "RECEIPT";
 
+    /// <summary>Prefix shared by player turn-registration sort keys.</summary>
     internal const string TurnPrefix = "TURN#";
+
+    /// <summary>Format for a turn-registration sort key, followed by the compact player Guid.</summary>
     internal const string TurnSortFormat = TurnPrefix + "{0:N}";
+
+    /// <summary>Sort key identifying the turn-presence item in a match partition.</summary>
+    internal const string TurnPresenceSortKey = "TURN_PRESENCE";
+
+    /// <summary>Global secondary index partition containing turn registrations ordered by due time.</summary>
     internal const string TurnDuePartition = "TURN_DUE";
+
+    /// <summary>Format for a turn due-time index sort key: UTC ticks, match Guid, then player Guid.</summary>
     internal const string TurnIndexSortFormat = TimeIndexSortFormat + "#{2:N}";
 
+    /// <summary>
+    /// Creates the match partition key with <c>TURN_PRESENCE</c> as its sort key.
+    /// </summary>
+    /// <param name="matchId">The match identifier formatted with the compact Guid format.</param>
+    /// <returns>A DynamoDB key with <c>PK=MATCH#{matchId:N}</c> and <c>SK=TURN_PRESENCE</c>.</returns>
+    internal static Dictionary<string, AttributeValue> TurnPresenceKey(Guid matchId)
+    {
+        return MatchKey(matchId, TurnPresenceSortKey);
+    }
+
+    /// <summary>
+    /// Creates the key for a player's turn registration within a match.
+    /// </summary>
+    /// <param name="matchId">The match identifier used in the partition key.</param>
+    /// <param name="playerId">The player identifier used in the sort key.</param>
+    /// <returns>A DynamoDB key with <c>PK=MATCH#{matchId:N}</c> and <c>SK=TURN#{playerId:N}</c>.</returns>
+    internal static Dictionary<string, AttributeValue> TurnKey(Guid matchId, Guid playerId)
+    {
+        return MatchKey(matchId, string.Format(CultureInfo.InvariantCulture, TurnSortFormat, playerId));
+    }
+
+    /// <summary>
+    /// Creates a key in the match partition with the supplied sort key.
+    /// </summary>
+    /// <param name="matchId">The match identifier formatted with the compact Guid format.</param>
+    /// <param name="sortKey">The sort key to use for the item.</param>
+    /// <returns>A DynamoDB key with <c>PK=MATCH#{matchId:N}</c> and the supplied sort key.</returns>
+    internal static Dictionary<string, AttributeValue> MatchKey(Guid matchId, string sortKey)
+    {
+        return new()
+        {
+            [KeyAttributes.PK] = new(string.Format(CultureInfo.InvariantCulture, MatchPartitionFormat, matchId)),
+            [KeyAttributes.SK] = new(sortKey)
+        };
+    }
+
+    /// <summary>
+    /// Creates the partition key used to look up a player's sessions.
+    /// </summary>
+    /// <param name="player">The player identifier.</param>
+    /// <returns>A key in the form <c>SESSIONPLAYER#{player:N}</c>.</returns>
     internal static string SessionPlayerPartition(Guid player)
     {
         return string.Format(CultureInfo.InvariantCulture, SessionPlayerPartitionFormat, player);
     }
 
+    /// <summary>
+    /// Creates the key for a player's session entry.
+    /// </summary>
+    /// <param name="player">The player identifier used in the partition key.</param>
+    /// <param name="match">The match identifier used in the sort key.</param>
+    /// <returns>A DynamoDB key with <c>PK=SESSIONPLAYER#{player:N}</c> and <c>SK={match:N}</c>.</returns>
     internal static Dictionary<string, AttributeValue> SessionPlayerKey(Guid player, Guid match)
     {
         return new()
@@ -51,6 +171,10 @@ internal static class CacheKeyFactory
         };
     }
 
+    /// <summary>
+    /// Creates the key for the aggregate session count.
+    /// </summary>
+    /// <returns>A DynamoDB key with <c>PK=SESSIONS</c> and <c>SK=COUNT</c>.</returns>
     internal static Dictionary<string, AttributeValue> SessionCountKey()
     {
         return new() { [KeyAttributes.PK] = new(SessionCountPartition), [KeyAttributes.SK] = new(SessionCountSortKey) };

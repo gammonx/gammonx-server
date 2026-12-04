@@ -58,6 +58,8 @@ namespace GammonX.Server.Models
         /// </summary>
 		public TimeSpan DisconnectGracePeriod { get; set; } = TimeSpan.FromSeconds(30);
 
+        internal Guid? DeadlineConnectionGeneration { get; set; }
+
         /// <summary>
         /// Sets the web socket connection id for this player connection.
         /// </summary>

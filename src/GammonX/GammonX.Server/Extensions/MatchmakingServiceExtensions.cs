@@ -21,6 +21,7 @@ internal static class MatchmakingServiceExtensions
             services.AddSingleton<IMatchmakingService, LocalCompositeMatchmakingService>();
             services.AddSingleton<LocalMatchParticipation>();
             services.AddSingleton<IMatchSessionRepository, LocalMatchSessionRepository>();
+            services.AddSingleton<ITurnDeadlineRegistration, LocalTurnDeadlineRegistration>();
             return;
         }
 
@@ -48,6 +49,7 @@ internal static class MatchmakingServiceExtensions
         services.AddKeyedSingleton<IDistCacheClient, MatchSessionClient>(typeof(SessionCommands));
         services.AddSingleton<DistMatchSessionRepository>();
         services.AddSingleton<IMatchSessionRepository>(provider => provider.GetRequiredService<DistMatchSessionRepository>());
+        services.AddSingleton<ITurnDeadlineRegistration, DistTurnDeadlineRegistration>();
         services.AddHostedService<DistSessionPublicationWorker>();
         
         foreach (var mode in new[] { MatchModus.Normal, MatchModus.Ranked, MatchModus.Bot })

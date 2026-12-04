@@ -39,6 +39,7 @@ public sealed partial class LobbyRepository(
         var lobbyCommand = command as DistLobbyCommand;
         ArgumentNullException.ThrowIfNull(lobbyCommand, nameof(command));
 
+        // Mutations are receipt-backed so callers can safely retry them; reads do not need a request id.
         var mutation = operation 
             is LobbyCommands.Join 
             or LobbyCommands.Resume
@@ -48,6 +49,7 @@ public sealed partial class LobbyRepository(
             or LobbyCommands.Retire 
             or LobbyCommands.Release;
 
+        // A request id is the idempotency key for every state-changing operation.
         if (mutation && lobbyCommand.RequestId == Guid.Empty)
         {
             return (TResult)(new DistLobbyResult(CacheOperationOutcome.Invalid) as DistResultBase);
@@ -60,6 +62,7 @@ public sealed partial class LobbyRepository(
         {
             token.ThrowIfCancellationRequested();
 
+            // Replay an identical mutation before reading current state; reject reuse of its id for different input.
             if (mutation && await ReadAsync<LobbyReceipt>(lobbyCommand.RequestId, token) is { } receipt)
             {
                 return receipt.Fingerprint == fingerprint
@@ -69,6 +72,7 @@ public sealed partial class LobbyRepository(
 
             var writes = new List<TransactWriteItem>();
             var now = clock.GetUtcNow();
+            // Handlers read the required records and stage conditional writes; all staged writes commit together below.
             var result = operation switch
             {
                 LobbyCommands.Join or LobbyCommands.Resume => await JoinAsync(actor!.Value, lobbyCommand, now, writes, operation == LobbyCommands.Resume, token),
@@ -89,7 +93,8 @@ public sealed partial class LobbyRepository(
                 continue;
             }
 
-            // A concurrent copy may have committed between the receipt and domain reads.
+            // A no-write result can be a read-only outcome or an idempotent mutation. Recheck for a receipt
+            // because another copy may have committed after the first receipt lookup.
             if (mutation && writes.Count == 0)
             {
                 if (await ReadAsync<LobbyReceipt>(lobbyCommand.RequestId, token) != null)
@@ -99,6 +104,7 @@ public sealed partial class LobbyRepository(
                 return (TResult)(result as DistResultBase);
             }
 
+            // Store the successful result in the same transaction as the state changes, making retries replay it.
             if (mutation)
             {
                 writes.Add(Put(new LobbyReceipt(lobbyCommand.RequestId, fingerprint!, JsonSerializer.Serialize(result)), Absent));
@@ -128,11 +134,14 @@ public sealed partial class LobbyRepository(
 
     private async Task<DistLobbyResult?> JoinAsync(Guid actor, DistLobbyCommand command, DateTimeOffset now, List<TransactWriteItem> writes, bool resumeOnly, CancellationToken token)
     {
+        // Reject malformed queues, non-finite ratings, and bot requests that resolve to the requesting player.
         if (command.Queue is not { } queue || !ValidQueue(queue) || !double.IsFinite(command.Rating) ||
             (queue.Mode == MatchModus.Bot && queue.BotLevel.GetPlayerId() == actor))
         {
             return new(CacheOperationOutcome.Invalid);
         }
+
+        // Bot level only distinguishes bot queues; normalize it away for human queues.
         queue = queue.Mode == MatchModus.Bot ? queue : queue with { BotLevel = BotLevel.Unknown };
         var reservation = await ReadAsync<PlayerParticipationItem>(actor, token);
         var reservationCondition = Absent;
@@ -140,10 +149,13 @@ public sealed partial class LobbyRepository(
         if (reservation != null)
         {
             var current = await ReadAsync<QueueTicketItem>(reservation.TicketId, token);
+            // The reservation changed between reads; retry the operation against a consistent snapshot.
             if (current == null)
             {
                 return null;
             }
+
+            // Preserve a live ticket or an already matched ticket. Resuming is only valid for the same queue.
             if (IsLive(current, now) || current.MatchId.HasValue)
             {
                 if (Ticket(current).Queue != queue)
@@ -155,6 +167,8 @@ public sealed partial class LobbyRepository(
                     current.MatchId.HasValue ? null : Cutoff(now)));
                 return new(CacheOperationOutcome.Ok, Ticket(current));
             }
+
+            // This reservation is stale. Delete its ticket and fence the replacement reservation on the old ticket id.
             if (resumeOnly)
             {
                 return new(CacheOperationOutcome.Missing);
@@ -164,6 +178,7 @@ public sealed partial class LobbyRepository(
             values = Values(":ticket", current.TicketId);
         }
 
+        // Resume never creates a new ticket; only Join may replace a stale reservation or enqueue anew.
         if (resumeOnly)
         {
             return new(CacheOperationOutcome.Missing);
@@ -173,6 +188,7 @@ public sealed partial class LobbyRepository(
             now, now, command.Rating, matchId) { RequestedBotLevel = queue.BotLevel };
         writes.Add(Put(ticket, Absent));
         writes.Add(Put(new PlayerParticipationItem(actor, ticket.TicketId, matchId), reservationCondition, values));
+        // Bot tickets are paired immediately, so create their lobby in the same transaction.
         if (matchId.HasValue)
         {
             writes.Add(Put(new LobbyItem(matchId.Value, actor, queue.BotLevel.GetPlayerId(), queue.Variant, queue.Mode,
@@ -184,20 +200,25 @@ public sealed partial class LobbyRepository(
     private async Task<DistLobbyResult> ParticipantAsync(string operation, Guid actor, DistLobbyCommand command, DateTimeOffset now,
         List<TransactWriteItem> writes, CancellationToken token)
     {
+        // Do not accept missing renewal times or client timestamps too far in the future.
         if (command.Renew && (command.RenewAt == null || command.RenewAt > now.AddSeconds(5)))
         {
             return new(CacheOperationOutcome.Invalid);
         }
         var reservation = await ReadAsync<PlayerParticipationItem>(actor, token);
+        // The caller must own a reservation, and the supplied id must identify its ticket or matched lobby.
         if (reservation == null || (reservation.TicketId != command.Id && reservation.MatchId != command.Id))
         {
             return new(CacheOperationOutcome.Missing);
         }
         var ticket = await ReadAsync<QueueTicketItem>(reservation.TicketId, token);
+        // Revalidate ownership and any requested mode against the ticket before exposing or changing it.
         if (ticket == null || ticket.PlayerId != actor || (command.Mode != MatchModus.Unknown && ticket.Mode != command.Mode))
         {
             return new(CacheOperationOutcome.Missing);
         }
+
+        // Once paired, the ticket remains a matched result even if its queue inactivity window has elapsed.
         if (ticket.MatchId.HasValue)
         {
             return new(CacheOperationOutcome.Matched, Ticket(ticket));
@@ -206,6 +227,8 @@ public sealed partial class LobbyRepository(
         {
             return new(CacheOperationOutcome.Expired);
         }
+
+        // Cancel removes both records; renewal only extends activity when the client supplies a newer poll time.
         if (operation == LobbyCommands.Cancel)
         {
             Discard(ticket, Pending + " AND LastSeenAt >= :cutoff", now, writes);
@@ -228,6 +251,8 @@ public sealed partial class LobbyRepository(
         {
             return new(CacheOperationOutcome.Missing);
         }
+
+        // Only stale, unpaired tickets may expire; paired tickets belong to the lobby lifecycle instead.
         if (ticket.MatchId.HasValue || IsLive(ticket, now))
         {
             return new(CacheOperationOutcome.Conflict);
@@ -238,6 +263,7 @@ public sealed partial class LobbyRepository(
 
     private void Discard(QueueTicketItem ticket, string condition, DateTimeOffset now, List<TransactWriteItem> writes)
     {
+        // Remove the ticket and its matching pending reservation atomically, guarded against concurrent pairing or renewal.
         writes.Add(Delete(ticket, condition, Cutoff(now)));
         writes.Add(Delete(new PlayerParticipationItem(ticket.PlayerId, ticket.TicketId, null),
             "TicketId = :ticket AND attribute_not_exists(MatchId)", Values(":ticket", ticket.TicketId)));
@@ -251,6 +277,8 @@ public sealed partial class LobbyRepository(
         {
             return new(CacheOperationOutcome.Missing);
         }
+
+        // Pairing is allowed only for unpaired, active tickets.
         if (first.MatchId.HasValue || second?.MatchId != null)
         {
             return new(CacheOperationOutcome.Conflict);
@@ -261,6 +289,7 @@ public sealed partial class LobbyRepository(
         }
         if (second != null)
         {
+            // Human-vs-human pairing requires distinct players in the same queue; ranked pairs must also pass eligibility.
             if (first.PlayerId == second.PlayerId || Ticket(first).Queue != Ticket(second).Queue ||
                 command.BotLevel != BotLevel.Unknown ||
                 (first.Mode == MatchModus.Ranked && !LobbyRules.Eligible(first.Rating, first.EnqueuedAt, second.Rating, second.EnqueuedAt, now)))
@@ -268,6 +297,7 @@ public sealed partial class LobbyRepository(
                 return new(CacheOperationOutcome.Invalid);
             }
         }
+        // A single ranked ticket can only be paired with a valid bot identity, never with its own player.
         else if (first.Mode != MatchModus.Ranked || !Enum.IsDefined(command.BotLevel) ||
             command.BotLevel == BotLevel.Unknown || command.BotLevel.GetPlayerId() == first.PlayerId)
         {
@@ -286,6 +316,7 @@ public sealed partial class LobbyRepository(
 
         void Claim(QueueTicketItem ticket)
         {
+            // Fence the claim on the observed activity time so concurrent renewal or pairing cancels the transaction.
             var condition = Cutoff(now);
             condition[":seen"] = new(DateTimeHelper.FormatUtc(ticket.LastSeenAt.UtcDateTime));
             writes.Add(Put(ticket with { MatchId = matchId }, Pending + " AND LastSeenAt >= :cutoff AND LastSeenAt = :seen", condition));
@@ -323,19 +354,33 @@ public sealed partial class LobbyRepository(
             return new(CacheOperationOutcome.Missing);
         }
         // Deadlines are immutable. Recheck a discovered lobby against the storage clock before retiring it.
+        // Expiry discovery may be stale; require both the query cutoff and the storage clock to have passed the deadline.
         if (command.Until is { } cutoff && (lobby.ExpiresAt > cutoff || lobby.ExpiresAt > clock.GetUtcNow()))
         {
             return new(CacheOperationOutcome.Conflict);
         }
 
+        // A persisted session owns the match lifecycle; the conditional check also prevents one appearing before commit.
         if (!await CanChangeWithoutSessionAsync(lobby.MatchId, writes, token))
         {
             return new(CacheOperationOutcome.Conflict);
         }
 
         writes.Add(Delete(lobby, $"attribute_exists({KeyAttributes.PK})"));
+        var presenceKey = CacheKeyFactory.TurnPresenceKey(lobby.MatchId);
+        var firstDeadline = CacheKeyFactory.TurnKey(lobby.MatchId, lobby.FirstPlayerId);
+        writes.Add(new() { Delete = new() { TableName = _table, Key = presenceKey } });
+        writes.Add(new() { Delete = new() { TableName = _table, Key = firstDeadline } });
+        // Only human-vs-human lobbies have a second player's deadline registration.
+        if (lobby.BotLevel == BotLevel.Unknown && lobby.SecondPlayerId is Guid second)
+        {
+            var secondDeadline = CacheKeyFactory.TurnKey(lobby.MatchId, second);
+            writes.Add(new() { Delete = new() { TableName = _table, Key = secondDeadline } });
+        }
+
         if (command.Release)
         {
+            // Release both participants' reservations only when explicitly requested by the retirement command.
             await ReleaseAsync(new(lobby.FirstPlayerId, OtherId: lobby.MatchId), writes, token);
             if (lobby.BotLevel == BotLevel.Unknown && lobby.SecondPlayerId is Guid player)
             {
@@ -348,6 +393,7 @@ public sealed partial class LobbyRepository(
     private async Task<DistLobbyResult> ReleaseUnmanagedAsync(DistLobbyCommand command, List<TransactWriteItem> writes, CancellationToken token)
     {
         var result = await ReleaseAsync(command, writes, token);
+        // If this release targets a lobby, discard its staged deletes if a match session now owns the match.
         if (result.Outcome == CacheOperationOutcome.Ok && command.OtherId is Guid matchId &&
             !await CanChangeWithoutSessionAsync(matchId, writes, token))
         {
@@ -360,6 +406,7 @@ public sealed partial class LobbyRepository(
 
     private async Task<bool> CanChangeWithoutSessionAsync(Guid matchId, List<TransactWriteItem> writes, CancellationToken token)
     {
+        // Check now and add a transaction guard to close the race with a concurrently-created session.
         if (await ReadAsync<MatchSessionHeadItem>(matchId, token) != null)
         {
             return false;
@@ -377,6 +424,8 @@ public sealed partial class LobbyRepository(
         {
             return new(CacheOperationOutcome.Missing);
         }
+
+        // MatchId fences a paired reservation; TicketId plus absence of MatchId fences a pending one.
         var condition = reservation.MatchId.HasValue ? "MatchId = :fence" : "TicketId = :fence AND attribute_not_exists(MatchId)";
         var fence = Values(":fence", command.OtherId.Value);
         writes.Add(Delete(reservation, condition, fence));

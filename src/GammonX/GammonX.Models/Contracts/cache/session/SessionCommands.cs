@@ -46,6 +46,15 @@ public static class SessionCommands
     /// </summary>
     public const string ReadMutation = "read-mutation";
 
+    /// <summary>Reads the current registrations for a match by match ID.</summary>
+    public const string ReadDeadlines = "read-deadlines";
+
+    /// <summary>Updates a participant's connection generation and reconciles the match's deadlines in the same transaction.</summary>
+    public const string UpdatePresence = "update-presence";
+
+    /// <summary>Records warning delivery for the supplied deadline generation and advances its next due time to expiry.</summary>
+    public const string RecordWarning = "record-warning";
+
     /// <summary>
     /// Lists pending <see cref="TerminalSessionResult" /> records. Set <see cref="DistSessionCommand.Id" /> to <see cref="System.Guid.Empty" />
     /// on the first request and copy <see cref="DistSessionResult.Next" /> into the same field to continue paging.
@@ -80,5 +89,6 @@ public static class SessionCommands
 
     /// <summary>Gets the command identifiers registered by the session API.</summary>
     public static IReadOnlyList<string> All { get; } = Array.AsReadOnly([
-        Read, Commit, Remove, ReadMutation, Results, AcknowledgeResult, Player, Count, WriteHistory, ReadHistory]);
+        Read, Commit, Remove, ReadMutation, ReadDeadlines, UpdatePresence, RecordWarning,
+        Results, AcknowledgeResult, Player, Count, WriteHistory, ReadHistory]);
 }

@@ -26,6 +26,8 @@ namespace GammonX.Server
     [Authorize(Policy = "AuthPolicy")]
     public class MatchLobbyHub : Hub
     {
+        private static readonly object DeadlineConnectionKey = new();
+
         /// <summary>
         /// Stores the timeouts for players which are expected to do an action within a certain time frame
         /// - active player to end his turn
@@ -105,7 +107,22 @@ namespace GammonX.Server
                     }
 
                     var connectionId = Context.ConnectionId;
-                    _playerConnectionRepository.AddOrUpdate(playerId.Value, connectionId);
+                    Guid? deadlineGeneration = null;
+                    if (matchLock is IDistributedMatchSessionLease)
+                    {
+                        deadlineGeneration = Guid.NewGuid();
+                        if (!await Lifecycle.UpdateDeadlinePresenceAsync(matchId.Value, playerId.Value, deadlineGeneration.Value, true, Context.ConnectionAborted))
+                        {
+                            var emptyResponse = new EventResponseContract<EmptyEventPayload>(ServerEventTypes.ForceDisconnectEvent, new EmptyEventPayload());
+                            await _events.SendToClientAsync(connectionId, ServerEventTypes.ForceDisconnectEvent, emptyResponse);
+                            return;
+                        }
+
+                        Context.Items[DeadlineConnectionKey] = deadlineGeneration.Value;
+                    }
+
+                    var connection = _playerConnectionRepository.AddOrUpdate(playerId.Value, connectionId);
+                    connection.Value.DeadlineConnectionGeneration = deadlineGeneration;
                     matchSession?.Player1.BindConnection(_playerConnectionRepository);
                     matchSession?.Player2.BindConnection(_playerConnectionRepository);
 
@@ -265,7 +282,7 @@ namespace GammonX.Server
 
                         var matchSession = matchLock.Get();
                         var participant = matchSession?.Player1.Id == playerId.Value || matchSession?.Player2.Id == playerId.Value;
-                        if (matchSession != null && !participant)
+                        if (matchSession != null && !participant && matchLock is not IDistributedMatchSessionLease)
                         {
                             return;
                         }
@@ -275,6 +292,17 @@ namespace GammonX.Server
                             await _matchmakingService.FindParticipantMatchAsync(playerId.Value, matchId.Value) != matchId.Value)
                         {
                             _playerConnectionRepository.TryRemove(playerId.Value, Context.ConnectionId);
+                            return;
+                        }
+
+                        if (matchLock is IDistributedMatchSessionLease &&
+                            (
+                                Lifecycle.IsStopping ||
+                                !Context.Items.TryGetValue(DeadlineConnectionKey, out var marker) ||
+                                marker is not Guid generation ||
+                                !await Lifecycle.UpdateDeadlinePresenceAsync(matchId.Value, playerId.Value, generation, false)
+                            ))
+                        {
                             return;
                         }
 

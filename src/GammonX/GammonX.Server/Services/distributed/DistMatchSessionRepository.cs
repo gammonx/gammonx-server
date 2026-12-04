@@ -70,7 +70,13 @@ internal sealed class DistMatchSessionRepository(
         await SendAsync(SessionCommands.AcknowledgeResult, new(id), token);
     }
 
-    internal async Task<DistSessionResult> PublishAsync(MatchSession match, long revision, Guid requestId, CancellationToken token)
+    internal async Task<DistSessionResult> PublishAsync(
+        MatchSession match,
+        long revision,
+        Guid requestId,
+        CancellationToken token,
+        SessionDeadlineFence? deadline = null,
+        SessionDisconnectFence[]? disconnects = null)
     {
         if (match.StartedAt != null)
         {
@@ -93,7 +99,8 @@ internal sealed class DistMatchSessionRepository(
             }
             game.Events = [];
         }
-        var result = await MutateAsync(SessionCommands.Commit, new(match.Id, revision, state, RequestId: requestId), token);
+        var command = new DistSessionCommand(match.Id, revision, state, RequestId: requestId, Deadline: deadline, Disconnects: disconnects);
+        var result = await MutateAsync(SessionCommands.Commit, command, token);
         if (result.Outcome == CacheOperationOutcome.Missing)
         {
             throw new InvalidDataException("Game history missing at commit.");
@@ -148,6 +155,8 @@ internal sealed class DistMatchSessionRepository(
     {
         private bool _disposed;
         private bool _retired;
+        private SessionDeadlineFence? _deadline;
+        private List<SessionDisconnectFence>? _disconnects;
 
         /// <inheritdoc />
         public IMatchSessionModel? Get()
@@ -172,7 +181,7 @@ internal sealed class DistMatchSessionRepository(
                 return false;
             }
 
-            var result = await owner.PublishAsync(match!, revision, Guid.NewGuid(), token);
+            var result = await owner.PublishAsync(match!, revision, Guid.NewGuid(), token, _deadline, _disconnects?.ToArray());
             if (result.Outcome != CacheOperationOutcome.Ok)
             {
                 return false;
@@ -180,6 +189,8 @@ internal sealed class DistMatchSessionRepository(
 
             revision = result.Revision;
             _retired = match!.EndedAt.HasValue;
+            _deadline = null;
+            _disconnects = null;
             return true;
         }
 
@@ -204,6 +215,19 @@ internal sealed class DistMatchSessionRepository(
             return await RemoveAsync(true, expiredAtUtc);
         }
 
+        /// <inheritdoc />
+        public void RequireDeadline(SessionDeadlineFence deadline)
+        {
+            _deadline = deadline;
+        }
+
+        /// <inheritdoc />
+        public void RequireDisconnected(SessionDisconnectFence disconnect)
+        {
+            _disconnects ??= [];
+            _disconnects.Add(disconnect);
+        }
+
         private async ValueTask<bool> RemoveAsync(bool unstartedOnly, DateTime? expiredAtUtc)
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
@@ -212,8 +236,9 @@ internal sealed class DistMatchSessionRepository(
                 return false;
             }
 
-            var result = await owner.MutateAsync(SessionCommands.Remove,
-                new(id, revision, RequestId: Guid.NewGuid(), UnstartedOnly: unstartedOnly, ExpiredAtUtc: expiredAtUtc), token);
+            var command = new DistSessionCommand(id, revision, RequestId: Guid.NewGuid(), UnstartedOnly: unstartedOnly,
+                ExpiredAtUtc: expiredAtUtc, Deadline: _deadline, Disconnects: _disconnects?.ToArray());
+            var result = await owner.MutateAsync(SessionCommands.Remove, command, token);
             if (result.Outcome != CacheOperationOutcome.Ok)
             {
                 return false;
@@ -291,7 +316,7 @@ internal sealed class DistMatchSessionRepository(
         return new MatchSessionFactory(games).Create(id, key);
     }
 
-    private async Task<DistSessionResult> MutateAsync(string operation, DistSessionCommand command, CancellationToken token)
+    internal async Task<DistSessionResult> MutateAsync(string operation, DistSessionCommand command, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
         try
