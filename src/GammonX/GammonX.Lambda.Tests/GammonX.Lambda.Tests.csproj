@@ -23,14 +23,12 @@
 		<PackageReference Include="Amazon.Lambda.Core" Version="$(AmazonLambdaCoreVersion)" />
 		<PackageReference Include="Amazon.Lambda.TestUtilities" Version="$(AmazonLambdaTestUtilitiesVersion)" />
 		<PackageReference Include="Amazon.Lambda.SQSEvents" Version="$(AmazonLambdaSqsEventsVersion)" />
-		<PackageReference Include="Microsoft.AspNetCore.SignalR.Client" Version="$(MicrosoftAspNetCoreSignalRClientVersion)" />
 		<PackageReference Include="Microsoft.NET.Test.Sdk" Version="$(MicrosoftNetTestSdkVersion)" />
 		<PackageReference Include="xunit.v3" Version="$(XunitVersion)" />
 		<PackageReference Include="Moq" Version="$(MoqVersion)" />
 		<PackageReference Include="xunit.runner.visualstudio" Version="$(XunitRunnerVisualStudioVersion)" />
 	</ItemGroup>
 	<ItemGroup>
-		<ProjectReference Include="..\GammonX.Server\GammonX.Server.csproj" />
 		<ProjectReference Include="..\GammonX.Lambda\GammonX.Lambda.csproj" />
 		<ProjectReference Include="..\GammonX.Models\GammonX.Models.csproj" />
 	</ItemGroup>

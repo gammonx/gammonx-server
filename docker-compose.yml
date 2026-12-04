@@ -15,15 +15,10 @@ services:
       - DOTNET_ENVIRONMENT=Development
       - DOTNET_RUNNING_IN_CONTAINER=true
       - GAME_SERVICE__BASEPATH=/game
-      # LOCAL = in-memory cache
-      # DISTRIBUTED = dynamodb cache
       - GAME_SERVICE__CACHE_TYPE=DISTRIBUTED
-      # Per-attempt timeout of cache requests; LocalStack Lambda cold starts can take several seconds
       - GAME_SERVICE__CACHE_TIMEOUT_SECONDS=10
       - GAME_SERVICE__CACHE_MAX_RETRY_ATTEMPTS=3
       - GAME_SERVICE__CACHE_RETRY_BASE_DELAY_MILLISECONDS=100
-      # Required for CACHE_TYPE=DISTRIBUTED; scripts/stack-init.sh pins the API ID to "gammonx"
-      # Plain HTTP to a non-loopback host is accepted only because DOTNET_ENVIRONMENT=Development
       - REPOSITORY__BASEURL=http://aws-stack-local:4566/restapis/gammonx/dev/_user_request_/
       # Signs lobby/session cache requests (SigV4) for the AWS_IAM routes created by scripts/stack-init.sh
       - REPOSITORY__REGION=us-east-1

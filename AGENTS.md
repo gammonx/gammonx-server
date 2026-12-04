@@ -85,6 +85,19 @@ boundary; a namespace name alone does not determine the assembly. For example,
 `dotnet test src/GammonX/{test-project-name}/{test-project-name}.csproj`
 - run one relevant test class
 `dotnet test src/GammonX/GammonX.Engine.Tests/GammonX.Engine.Tests.csproj --filter "FullyQualifiedName~MoveGenerationCancellationTests"`
+- run one area of the integration tests (requires the containers listed in
+  [Run Tests](README.md#run-tests))
+`dotnet test src/GammonX/GammonX.Integration.Tests/GammonX.Integration.Tests.csproj --filter "FullyQualifiedName~GammonX.Integration.Tests.Distributed"`
+- run the fast test suite (every test project except `GammonX.Integration.Tests`;
+  needs no running services)
+`dotnet test src/GammonX/GammonX.sln --filter "FullyQualifiedName!~GammonX.Integration.Tests"`
+- run the full test suite only on demand or after the user approved it:
+  1. check that Docker is running
+  `docker info`
+  2. start the required containers
+  `docker compose up -d game-service mars-service wildbg-service aws-stack-local dynamodb-local --build`
+  3. run the full solution test suite
+  `dotnet test src/GammonX/GammonX.sln`
 - check the tracked diff for whitespace errors and conflict markers
 `git diff --check`
 
@@ -103,10 +116,72 @@ boundary; a namespace name alone does not determine the assembly. For example,
 - avoid object instantiation inside method calls. Create separate variables with a meaningful name.
 - if possible, try to create a variable with a meaningful name for a boolean condition instead of inlining it into an if condition.
 
+## Test architecture
+
+### Dedicated test projects
+- each production assembly `GammonX.{Name}` has at most one dedicated test
+  project `GammonX.{Name}.Tests`. It references only `GammonX.{Name}` and
+  assemblies that `GammonX.{Name}` already references (directly or
+  transitively). Test-only packages such as xUnit, Moq,
+  `Microsoft.AspNetCore.Mvc.Testing` or `Amazon.Lambda.TestUtilities` are
+  allowed. Example: `GammonX.Lambda.Tests` must not reference `GammonX.Server`.
+- dedicated test projects run fast and independent of the environment: no
+  Docker containers, DynamoDB Local, LocalStack, bot services (wildbg, mars),
+  AWS accounts or other network endpoints. In-process hosts
+  (`WebApplicationFactory`) and in-process substitutes such as
+  `SimpleBotService` or a mocked `IAmazonDynamoDB` are fine.
+
+### Integration test project
+- `GammonX.Integration.Tests` contains every test that breaks one of the rules
+  above: tests that combine several production assemblies outside a single
+  dependency chain, and tests that need a running container or cloud resource.
+- the first folder level names the area, deeper folders mirror the production
+  namespace of the code under test:
+  - `Distributed/`: distributed matchmaking and session tests across
+    `GammonX.Server`, `GammonX.Lambda` and DynamoDB Local.
+  - `DynamoDb/`: `GammonX.DynamoDb` repository round trips against DynamoDB.
+  - `Lambda/`: `GammonX.Lambda` handlers and startup against DynamoDB.
+  - `Server/`: `GammonX.Server` against the wildbg/mars containers or the AWS
+    stack.
+- when a test class mixes environment-independent and environment-dependent
+  tests, split it: keep the independent tests in the dedicated project and
+  move the others into the mirrored namespace of `GammonX.Integration.Tests`
+  with the same class name.
+- configuration for the integration tests lives in
+  `GammonX.Integration.Tests/.env` (template) and the git ignored
+  `GammonX.Integration.Tests/.env.local`.
+- prerequisites per area are documented in [Run Tests](README.md#run-tests).
+
+### Shared test code
+- test helpers needed by a dedicated test project and by
+  `GammonX.Integration.Tests` stay in the dedicated test project and are linked
+  as source into the integration project
+  (`<Compile Include="..\GammonX.Server.Tests\Utils\SessionUtils.cs" Link="Shared\Server\Utils\SessionUtils.cs" />`).
+  Do not add project references between test projects.
+- when a production assembly must expose internals to the linked helpers, add
+  `GammonX.Integration.Tests` to its `InternalsVisibleTo` items.
+
+### Folders and namespaces
+- every test file lives in a subfolder that mirrors the production namespace or
+  feature folder of the code under test, and its namespace matches the folder
+  path. Example: `BotServiceTests` for `GammonX.Server.Bot` belongs to
+  `GammonX.Server.Tests/Bot/` in `GammonX.Server.Tests.Bot`.
+- only tests for types in a production assembly's root namespace (for example
+  `GammonX.Models.GameResultModel`) and test infrastructure such as xUnit
+  collection definitions or linked shared tests stay at the project root.
+- helpers go into `Utils/`, `Helper/`, `Stubs/`, `Data/` or `Testdata/`.
+- avoid folder names that shadow types or namespaces used by the tests, for
+  example `Hub` next to SignalR's `Hub` type; `GammonX.Server.Tests` uses
+  `Hubs/` for its in-process hub and host tests.
+
 ## Testing instructions
 - keep test execution scope relevant to the applied changes. Do not execute the whole solution test suite by default.
 - look for existing coverage first. Extend relevant test classes; add focused test cases when needed.
 - for shared-library changes, also run relevant tests in consuming projects when behavior or contracts change.
+- place new tests according to [Test architecture](#test-architecture). Run the
+  affected `GammonX.Integration.Tests` area only when the change affects
+  cross-assembly or external integration behavior and its prerequisites are
+  available; otherwise report that it was not run.
 
 ## Security considerations
 - avoid reading credential files or printing secrets. If an authentication token is inadvertently encountered, notify the user without reproducing its value.

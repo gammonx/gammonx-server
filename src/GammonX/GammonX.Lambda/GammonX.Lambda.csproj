@@ -37,5 +37,6 @@
 
 	<ItemGroup>
 		<InternalsVisibleTo Include="GammonX.Lambda.Tests" />
+		<InternalsVisibleTo Include="GammonX.Integration.Tests" />
 	</ItemGroup>
 </Project>

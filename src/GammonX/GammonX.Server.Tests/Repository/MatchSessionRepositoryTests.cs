@@ -28,9 +28,9 @@ namespace GammonX.Server.Tests.Repository
 
             // Act
             working.JoinSession(player);
-            var before = await repository.GetPlayersMatchAsync(player.Id);
+            var before = await repository.GetPlayersMatchAsync(player.Id, TestContext.Current.CancellationToken);
             Assert.True(await lease.TryCommitAsync());
-            var after = await repository.GetPlayersMatchAsync(player.Id);
+            var after = await repository.GetPlayersMatchAsync(player.Id, TestContext.Current.CancellationToken);
 
             // Assert
             Assert.Null(before);
@@ -38,7 +38,7 @@ namespace GammonX.Server.Tests.Repository
             Assert.NotSame(working, after);
             Assert.Equal(matchId, after.Id);
             Assert.True(await lease.TryRemoveAsync());
-            Assert.Null(await repository.GetAsync(matchId));
+            Assert.Null(await repository.GetAsync(matchId, TestContext.Current.CancellationToken));
         }
 
         [Theory]

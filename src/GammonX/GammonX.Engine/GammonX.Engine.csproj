@@ -11,6 +11,7 @@
 	</ItemGroup>
 	<ItemGroup>
 		<InternalsVisibleTo Include="GammonX.Server.Tests" />
+		<InternalsVisibleTo Include="GammonX.Integration.Tests" />
 	</ItemGroup>
 	<ItemGroup>
 		<InternalsVisibleTo Include="DynamicProxyGenAssembly2" />
