@@ -511,6 +511,31 @@ public sealed partial class SessionTests
     }
 
     [Fact]
+    public async Task LobbyLookupDoesNotRegisterConnectionsForPlayersOfOtherServers()
+    {
+        // Arrange
+        var token = TestContext.Current.CancellationToken;
+        await using var fixture = new DistMatchmakingStub();
+        await fixture.StartAsync(token);
+        // Passing event delivery registers the full game-server host, including the rating client matchmaking needs.
+        using var services = Clients(fixture, new DeadlineDeliveryStub());
+        var player = Guid.NewGuid();
+        var opponent = Guid.NewGuid();
+        var id = await CreateLobbyAsync(fixture, Normal, player, opponent, token);
+        var matchmaking = services.GetRequiredService<IMatchmakingService>();
+        var connections = services.GetRequiredService<IPlayerConnectionRepository>();
+
+        // Act
+        var lobby = await matchmaking.FindLobbyAsync(id, token);
+
+        // Assert
+        Assert.NotNull(lobby);
+        Assert.Equal(new[] { player, opponent }.Order(), new[] { lobby.Player1.Id, lobby.Player2!.Id }.Order());
+        Assert.Null(connections.Get(player));
+        Assert.Null(connections.Get(opponent));
+    }
+
+    [Fact]
     public async Task ConsumingExpiredTimerDoesNotCancelItsDistributedWrite()
     {
         // Arrange

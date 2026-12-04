@@ -23,9 +23,12 @@ DynamoDB cache table. See the [cache table schema](dynamodb-cache-table.md) and
 | SignalR group and event delivery | `IHubContext<MatchLobbyHub>` | The same `IHubContext<MatchLobbyHub>` path |
 
 `PlayerConnection` records and `ICancellationTokenService` are local in both
-modes. Distributed mode persists session, lobby, presence, and turn-deadline
-data, but does not persist a SignalR `ConnectionId` or the timer task that
-executes a deadline. The current server registers plain SignalR and does not
+modes. In `DISTRIBUTED` mode, the repository registers only players connected
+to this process and the shared bot profiles. Lobbies and sessions loaded from
+the cache use detached records for their players, so players connected to
+other game servers leave no entry behind. Distributed mode persists session,
+lobby, presence, and turn-deadline data, but does not persist a SignalR
+`ConnectionId` or the timer task that executes a deadline. The current server registers plain SignalR and does not
 configure a backplane here; shared cache data alone does not route group
 messages or callbacks between game-server processes.
 

@@ -21,7 +21,6 @@ internal sealed class DistMatchmakingService(
     MatchModus mode,
     [FromKeyedServices(typeof(LobbyCommands))] IDistCacheClient client,
     IRepositoryClient ratings,
-    IPlayerConnectionRepository connections,
     TimeProvider clock,
     DistLobbyCount lobbyCount)
     : IMatchmakingService
@@ -100,13 +99,15 @@ internal sealed class DistMatchmakingService(
 
         var queue = lobby.Queue;
         var key = new QueueKey(queue.Variant, queue.Mode, queue.Type, queue.BotLevel);
-        var connection = connections.GetOrCreate(lobby.First);
+        // The lobby is a view of the shared cache. Detached records keep players connected to other
+        // game servers out of this process's connection registry, which only the hub maintains.
+        var connection = new PlayerConnection(lobby.First);
         var createdAt = lobby.ExpiresAt.UtcDateTime - MatchLobby.StartTimeout;
         var restored = new MatchLobby(lobby.Id, key, connection, createdAt);
 
         if (queue.Mode != MatchModus.Bot)
         {
-            var second = connections.GetOrCreate(lobby.Second);
+            var second = new PlayerConnection(lobby.Second);
             if (queue.BotLevel != BotLevel.Unknown)
             {
                 second.SetConnectionId(WellKnownBotPlayers.ConnectionId);
