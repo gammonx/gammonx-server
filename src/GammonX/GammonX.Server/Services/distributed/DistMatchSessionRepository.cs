@@ -1,3 +1,5 @@
+using GammonX.Diagnostics.Server;
+
 using GammonX.Models.Contracts;
 
 using GammonX.Server.Contracts;
@@ -14,6 +16,10 @@ internal sealed class DistMatchSessionRepository(
     IPlayerConnectionRepository connections)
     : IMatchSessionRepository
 {
+    // Serializes leases of one match within this process, like LocalMatchSessionRepository.
+    // Commands from other game servers are still detected by the revision check at commit.
+    private readonly Dictionary<Guid, MatchGate> _gates = new();
+
     private int _count;
 
     /// <inheritdoc />
@@ -42,10 +48,36 @@ internal sealed class DistMatchSessionRepository(
     }
 
     /// <inheritdoc />
+    /// <remarks>
+    /// Waits for other leases of the same match in this process before loading, so the loaded revision
+    /// includes their commits. Acquisition is not reentrant; pass the lease to helpers instead.
+    /// </remarks>
     public async Task<IMatchSessionLease> AcquireStateAsync(Guid matchId, CancellationToken cancellationToken = default)
     {
-        var (match, revision) = await LoadAsync(matchId, cancellationToken);
-        return new DistLease(this, matchId, match, revision, cancellationToken);
+        var gate = EnterGate(matchId);
+        try
+        {
+            using (ServerMetrics.Measure(ServerMetrics.LeaseWait))
+            {
+                await gate.Semaphore.WaitAsync(cancellationToken);
+            }
+        }
+        catch
+        {
+            LeaveGate(matchId, gate, acquired: false);
+            throw;
+        }
+
+        try
+        {
+            var (match, revision) = await LoadAsync(matchId, cancellationToken);
+            return new DistLease(this, matchId, match, revision, gate, cancellationToken);
+        }
+        catch
+        {
+            LeaveGate(matchId, gate, acquired: true);
+            throw;
+        }
     }
 
     internal async Task RefreshCountAsync(CancellationToken token)
@@ -150,11 +182,14 @@ internal sealed class DistMatchSessionRepository(
         Guid id,
         MatchSession? match,
         long revision,
+        MatchGate gate,
         CancellationToken token)
         : IDistributedMatchSessionLease
     {
+        private readonly ServerMetrics.DurationScope _holdMeasurement = ServerMetrics.Measure(ServerMetrics.LeaseHold);
         private bool _disposed;
         private bool _retired;
+        private bool _committed;
         private SessionDeadlineFence? _deadline;
         private List<SessionDisconnectFence>? _disconnects;
 
@@ -176,28 +211,21 @@ internal sealed class DistMatchSessionRepository(
         /// <inheritdoc />
         public async ValueTask<bool> TryCommitAsync()
         {
-            if (Get() == null || _retired)
-            {
-                return false;
-            }
-
-            var result = await owner.PublishAsync(match!, revision, Guid.NewGuid(), token, _deadline, _disconnects?.ToArray());
-            if (result.Outcome != CacheOperationOutcome.Ok)
-            {
-                return false;
-            }
-
-            revision = result.Revision;
-            _retired = match!.EndedAt.HasValue;
-            _deadline = null;
-            _disconnects = null;
-            return true;
+            var outcome = await CommitCoreAsync();
+            return outcome == CacheOperationOutcome.Ok;
         }
 
         /// <inheritdoc />
+        /// <exception cref="MatchSessionConflictException">The committed revision changed since this lease loaded it.</exception>
         public async ValueTask CommitAsync()
         {
-            if (!await TryCommitAsync())
+            var outcome = await CommitCoreAsync();
+            if (outcome == CacheOperationOutcome.Conflict)
+            {
+                throw new MatchSessionConflictException(beforeFirstCommit: !_committed);
+            }
+
+            if (outcome != CacheOperationOutcome.Ok)
             {
                 throw new InvalidOperationException("Failed to commit the match session.");
             }
@@ -291,9 +319,36 @@ internal sealed class DistMatchSessionRepository(
         /// <inheritdoc />
         public ValueTask DisposeAsync()
         {
-            _disposed = true;
-            match = null;
+            if (!_disposed)
+            {
+                _disposed = true;
+                match = null;
+                owner.LeaveGate(id, gate, acquired: true);
+                _holdMeasurement.Dispose();
+            }
+
             return ValueTask.CompletedTask;
+        }
+
+        private async ValueTask<CacheOperationOutcome?> CommitCoreAsync()
+        {
+            if (Get() == null || _retired)
+            {
+                return null;
+            }
+
+            var result = await owner.PublishAsync(match!, revision, Guid.NewGuid(), token, _deadline, _disconnects?.ToArray());
+            if (result.Outcome != CacheOperationOutcome.Ok)
+            {
+                return result.Outcome;
+            }
+
+            revision = result.Revision;
+            _committed = true;
+            _retired = match!.EndedAt.HasValue;
+            _deadline = null;
+            _disconnects = null;
+            return CacheOperationOutcome.Ok;
         }
 
         private MatchPlayerModel Seat(Guid playerId)
@@ -340,5 +395,52 @@ internal sealed class DistMatchSessionRepository(
     private Task<DistSessionResult> SendAsync(string operation, DistSessionCommand command, CancellationToken token)
     {
         return client.SendAsync<DistSessionCommand, DistSessionResult>(operation, command, null, token);
+    }
+
+    private MatchGate EnterGate(Guid matchId)
+    {
+        lock (_gates)
+        {
+            if (!_gates.TryGetValue(matchId, out var gate))
+            {
+                gate = new MatchGate();
+                _gates.Add(matchId, gate);
+            }
+
+            // Count waiters too, so the gate cannot be removed and recreated while someone still waits on it.
+            gate.Users++;
+            return gate;
+        }
+    }
+
+    private void LeaveGate(Guid matchId, MatchGate gate, bool acquired)
+    {
+        lock (_gates)
+        {
+            if (acquired)
+            {
+                gate.Semaphore.Release();
+            }
+
+            gate.Users--;
+            if (gate.Users == 0)
+            {
+                _gates.Remove(matchId);
+                gate.Semaphore.Dispose();
+            }
+        }
+    }
+
+    private sealed class MatchGate
+    {
+        /// <summary>
+        /// Gets the semaphore that grants one lease of the match at a time.
+        /// </summary>
+        public SemaphoreSlim Semaphore { get; } = new(1, 1);
+
+        /// <summary>
+        /// Gets or sets the number of current holders and waiters.
+        /// </summary>
+        public int Users { get; set; }
     }
 }

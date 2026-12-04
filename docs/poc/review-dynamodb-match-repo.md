@@ -115,11 +115,50 @@ on load and timing:
   and a move racing the deadline worker.
 - **Coverage:** none. The hub flows in `SessionTests.cs` and
   `SessionTests.Cutover.cs` send join and start one after the other.
-- [ ] Add a per-match `SemaphoreSlim` inside `DistMatchSessionRepository` to
-      serialize commands within one instance.
-- [ ] On conflict, dispose the lease, acquire it again, re-validate the command
-      and apply it again.
-- [ ] Add a test with concurrent `JoinMatch` and `StartMatch` in DISTRIBUTED mode.
+- **Resolution:**
+  - [x] `DistMatchSessionRepository` serializes leases per match within one
+        game server, and loads the session only after the previous lease is
+        disposed.
+  - [x] A commit that loses a revision race throws `MatchSessionConflictException`.
+        Its `BeforeFirstCommit` flag tells whether the lease had committed
+        anything yet.
+  - [x] `JoinMatch`, `StartMatch` and `StartGame` repeat the command with a
+        fresh lease (up to 3 attempts) when their first commit conflicts
+        (`RunWithConflictRetryAsync` in `MatchLobbyHub`). Their first commit
+        comes before any client notification, so a retry cannot apply anything
+        twice.
+  - [x] Tests: `SessionTests.BothPlayersCanJoinAndStartConcurrently` (one game
+        server and two game servers; failed before the fix) and
+        `DistMatchSessionRepositoryTests`.
+- **Other commands (done):** every command that changes the match now uses the
+  same retry.
+  - [x] Reviewed each command. `Roll`, `Move`, `UndoMove`, `EndTurn`,
+        `ResignGame`, `ResignMatch`, `OfferDouble`, `AcceptDouble` and
+        `DeclineDouble` all commit before they notify clients or call the bot,
+        so they are wrapped like `JoinMatch`. A conflict after an earlier
+        commit, such as in the bot turn that follows `EndTurn`, is not retried
+        and reaches the client as before.
+  - [x] `MoveAsync` no longer overwrites its `from`/`to` parameters when
+        converting a black player's move, so a second attempt converts the
+        client's move again instead of the already converted one.
+  - [x] `ResignMatch` on an unstarted distributed match raises a retryable
+        conflict when the lobby removal fails. The next attempt reloads and
+        either resigns the now-started match or reports that the match is gone.
+  - [x] A dedicated conflict error code is not needed: after three attempts the
+        command's error event says the match "was changed concurrently", and it
+        already lists `GameState` and `MatchState` as the next allowed commands.
+  - [x] Test: `CommitConflictRetryIntegrationTests` injects conflicts into the
+        hub's commits. One conflict is retried and the command succeeds; three
+        conflicts, or one after an earlier commit, end in `RESIGN_GAME_ERROR`
+        with the match unchanged.
+  - Not retried: `OnConnectedAsync` and `OnDisconnectedAsync` update presence,
+    connections and timers before they commit. Their conflict handling belongs
+    to [H3](#h3-a-disconnect-can-leave-a-match-stuck-for-good).
+  - [ ] Re-check this once SignalR scale-out lets players of one match use
+        different game servers, because conflicts between player commands then
+        become normal.
+- See also [M6](#m6-simultaneous-re-rolls-after-a-tied-opening-roll-fail), a
+  related issue in the opening roll that is not caused by commit conflicts.
 
 ### H3. A disconnect can leave a match stuck for good
 
@@ -215,6 +254,36 @@ on load and timing:
 - [ ] Decide whether this is wanted. If not, allow cancelling an unstarted lobby
       that has no match session yet, or let a new join replace an unconnected,
       unstarted reservation.
+
+### M6. Simultaneous re-rolls after a tied opening roll fail
+
+- **Older than this branch:** it happens in `LOCAL` and `DISTRIBUTED` mode alike.
+  It was found while testing H2 and is not caused by commit conflicts.
+- **Where:**
+  - [MatchLobbyHub.cs:526](../../src/GammonX/GammonX.Server/MatchLobbyHub.cs#L526)
+    handles the tie: it commits and sends `MatchWaitingForStartEvent` but
+    leaves both opening rolls set.
+  - [ServerCommands.cs:111](../../src/GammonX/GammonX.Server/ServerCommands.cs#L111)
+    and [:134](../../src/GammonX/GammonX.Server/ServerCommands.cs#L134) allow
+    `StartMatch` again for either player while both rolls are equal.
+- **Scenario:**
+  1. Both players roll the same opening value, for example 4 and 4.
+  2. Both players re-roll at the same time.
+  3. The first re-roll (for example 2) is compared with the other player's
+     earlier roll (4), so the match starts at once, without the second
+     player's new roll.
+  4. The second re-roll is rejected with `START_MATCH_ERROR` ("You cannot
+     start the match at this moment"), because the game has already started.
+- **Impact:** about one in six matches has a tied opening roll. Whenever both
+  clients re-roll quickly, one of them gets an error, and the opening is
+  decided by a roll that player made before the tie.
+- **Coverage:** the existing hub flows and the new H2 test re-roll one player
+  at a time after a tie, so no test covers simultaneous re-rolls.
+- [ ] Clear both opening rolls when they tie, so each player must roll again and
+      the match starts only when both new rolls exist.
+- [ ] Add a test in which both players re-roll at the same time after a tie, in
+      `LOCAL` and `DISTRIBUTED` mode. The tie needs a deterministic dice service
+      in the test.
 
 ## Low
 
@@ -312,7 +381,10 @@ on load and timing:
 
 ## Missing tests
 
-- [ ] Concurrent `JoinMatch` and `StartMatch` in DISTRIBUTED mode (H2).
+- [x] Concurrent `JoinMatch` and `StartMatch` in DISTRIBUTED mode (H2).
+- [x] A command that loses a commit race, its retry, and the error the client
+      receives when the attempts run out (H2).
+- [ ] Both players re-rolling at the same time after a tied opening roll (M6).
 - [ ] A server instance stopping during the disconnect grace window, and a
       conflicting disconnect-expiry commit (H3).
 - [x] Request signing and the startup rules that require it (H1). API Gateway

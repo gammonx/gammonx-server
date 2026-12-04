@@ -367,87 +367,90 @@ namespace GammonX.Server
                     return;
                 }
 
-                await using var matchLock = await _matchRepository.AcquireStateAsync(matchGuid, Context.ConnectionAborted);
-                if (await _matchmakingService.FindLobbyAsync(matchGuid) is { } matchLobby)
+                await RunWithConflictRetryAsync(async () =>
                 {
-                    if (matchLobby.Player1.Id != playerIdGuid && matchLobby.Player2?.Id != playerIdGuid)
+                    await using var matchLock = await _matchRepository.AcquireStateAsync(matchGuid, Context.ConnectionAborted);
+                    if (await _matchmakingService.FindLobbyAsync(matchGuid) is { } matchLobby)
                     {
-                        throw new InvalidOperationException("The player is not a participant in this lobby.");
-                    }
-                    if (matchLobby.Status != TicketStatus.OpponentFound)
-                    {
-                        throw new InvalidOperationException($"The match with given id '{matchId}' cannot be started. No opponent found yet.");
-                    }
-
-                    // we need to preserve this for compatibility reason when no bearer token with claims exist
-                    var matchIdClaim = Context.GetMatchId();
-                    if (!matchIdClaim.HasValue)
-                    {
-                        await Groups.AddToGroupAsync(Context.ConnectionId, ConstructGroupName(matchLobby.MatchId));
-                    }
-
-                    var matchSession = await matchLock.GetOrCreateAsync(matchLobby.QueueKey);
-                    if (matchLobby.Player1.Id == playerIdGuid)
-                    {
-                        matchLobby.Player1.SetConnectionId(Context.ConnectionId);
-                        ArgumentNullException.ThrowIfNull(matchLobby.Player1.ConnectionId, nameof(matchLobby.Player1.ConnectionId));
-                        matchSession.JoinSession(matchLobby.Player1);
-
-                        if (matchLobby.Player2 is { IsBot: true } botOpponent)
+                        if (matchLobby.Player1.Id != playerIdGuid && matchLobby.Player2?.Id != playerIdGuid)
                         {
-                            matchSession.JoinSession(botOpponent);
+                            throw new InvalidOperationException("The player is not a participant in this lobby.");
                         }
-                        else if (matchLobby.QueueKey.MatchModus == MatchModus.Bot)
+                        if (matchLobby.Status != TicketStatus.OpponentFound)
                         {
-                            // in a bot game, the player 2 is always the "bot"
-                            // we assign a fixed GUID to the bot player in order to track his stats and rating in the db
-                            // we recycle the same "bot connection" for all bot matches
-                            var botId = WellKnownBotPlayers.GetBotPlayerId(matchLobby.QueueKey.BotLevel);
-                            // All bot levels share a connection marker; their player IDs remain distinct for ratings.
-                            var botPlayer = _playerConnectionRepository.GetOrCreate(botId);
-                            botPlayer.SetConnectionId(WellKnownBotPlayers.ConnectionId);
-                            matchSession.JoinSession(botPlayer);
+                            throw new InvalidOperationException($"The match with given id '{matchId}' cannot be started. No opponent found yet.");
                         }
-                    }
 
-                    if (matchLobby.Player2?.Id == playerIdGuid)
-                    {
-                        matchLobby.Player2.SetConnectionId(Context.ConnectionId);
-                        ArgumentNullException.ThrowIfNull(matchLobby.Player2.ConnectionId, nameof(matchLobby.Player2.ConnectionId));
-                        matchSession.JoinSession(matchLobby.Player2);
-                    }
-
-                    await matchLock.CommitAsync();
-                    Lifecycle.CancelTimersFor(matchSession.Id, playerIdGuid, CancellationTokenCategory.Turn);
-                    if (!Context.GetMatchId().HasValue)
-                    {
-                        await Groups.AddToGroupAsync(Context.ConnectionId, ConstructGroupName(matchLobby.MatchId));
-                    }
-
-                    if (matchSession.Player1.Id != Guid.Empty && matchSession.Player2.Id != Guid.Empty)
-                    {
-                        var matchLobbyPayload = new EventMatchLobbyPayload(matchLobby.MatchId, matchSession.Player1.Id, matchSession.Player2.Id);
-                        var matchLobbyContract = new EventResponseContract<EventMatchLobbyPayload>(ServerEventTypes.MatchLobbyFoundEvent, matchLobbyPayload);
-                        await _events.SendToGroupAsync(ConstructGroupName(matchSession.Id), ServerEventTypes.MatchLobbyFoundEvent, matchLobbyContract);
-                        await Lifecycle.SendMatchState(matchLock, ServerEventTypes.MatchWaitingForStartEvent, matchSession);
-                        // we set a timeout for the players to start the match
-                        await Lifecycle.StartTurnTimerAsync(matchSession, matchSession.Player1.Id);
-                        if (!matchLock.IsBotPlayer(matchSession.Player2.Id))
+                        // we need to preserve this for compatibility reason when no bearer token with claims exist
+                        var matchIdClaim = Context.GetMatchId();
+                        if (!matchIdClaim.HasValue)
                         {
-                            await Lifecycle.StartTurnTimerAsync(matchSession, matchSession.Player2.Id);
+                            await Groups.AddToGroupAsync(Context.ConnectionId, ConstructGroupName(matchLobby.MatchId));
+                        }
+
+                        var matchSession = await matchLock.GetOrCreateAsync(matchLobby.QueueKey);
+                        if (matchLobby.Player1.Id == playerIdGuid)
+                        {
+                            matchLobby.Player1.SetConnectionId(Context.ConnectionId);
+                            ArgumentNullException.ThrowIfNull(matchLobby.Player1.ConnectionId, nameof(matchLobby.Player1.ConnectionId));
+                            matchSession.JoinSession(matchLobby.Player1);
+
+                            if (matchLobby.Player2 is { IsBot: true } botOpponent)
+                            {
+                                matchSession.JoinSession(botOpponent);
+                            }
+                            else if (matchLobby.QueueKey.MatchModus == MatchModus.Bot)
+                            {
+                                // in a bot game, the player 2 is always the "bot"
+                                // we assign a fixed GUID to the bot player in order to track his stats and rating in the db
+                                // we recycle the same "bot connection" for all bot matches
+                                var botId = WellKnownBotPlayers.GetBotPlayerId(matchLobby.QueueKey.BotLevel);
+                                // All bot levels share a connection marker; their player IDs remain distinct for ratings.
+                                var botPlayer = _playerConnectionRepository.GetOrCreate(botId);
+                                botPlayer.SetConnectionId(WellKnownBotPlayers.ConnectionId);
+                                matchSession.JoinSession(botPlayer);
+                            }
+                        }
+
+                        if (matchLobby.Player2?.Id == playerIdGuid)
+                        {
+                            matchLobby.Player2.SetConnectionId(Context.ConnectionId);
+                            ArgumentNullException.ThrowIfNull(matchLobby.Player2.ConnectionId, nameof(matchLobby.Player2.ConnectionId));
+                            matchSession.JoinSession(matchLobby.Player2);
+                        }
+
+                        await matchLock.CommitAsync();
+                        Lifecycle.CancelTimersFor(matchSession.Id, playerIdGuid, CancellationTokenCategory.Turn);
+                        if (!Context.GetMatchId().HasValue)
+                        {
+                            await Groups.AddToGroupAsync(Context.ConnectionId, ConstructGroupName(matchLobby.MatchId));
+                        }
+
+                        if (matchSession.Player1.Id != Guid.Empty && matchSession.Player2.Id != Guid.Empty)
+                        {
+                            var matchLobbyPayload = new EventMatchLobbyPayload(matchLobby.MatchId, matchSession.Player1.Id, matchSession.Player2.Id);
+                            var matchLobbyContract = new EventResponseContract<EventMatchLobbyPayload>(ServerEventTypes.MatchLobbyFoundEvent, matchLobbyPayload);
+                            await _events.SendToGroupAsync(ConstructGroupName(matchSession.Id), ServerEventTypes.MatchLobbyFoundEvent, matchLobbyContract);
+                            await Lifecycle.SendMatchState(matchLock, ServerEventTypes.MatchWaitingForStartEvent, matchSession);
+                            // we set a timeout for the players to start the match
+                            await Lifecycle.StartTurnTimerAsync(matchSession, matchSession.Player1.Id);
+                            if (!matchLock.IsBotPlayer(matchSession.Player2.Id))
+                            {
+                                await Lifecycle.StartTurnTimerAsync(matchSession, matchSession.Player2.Id);
+                            }
+                        }
+                        else
+                        {
+                            var matchLobbyPayload = new EventMatchLobbyPayload(matchLobby.MatchId, matchLobby.Player1.Id, null);
+                            var matchLobbyContract = new EventResponseContract<EventMatchLobbyPayload>(ServerEventTypes.MatchLobbyWaitingEvent, matchLobbyPayload);
+                            await _events.SendToGroupAsync(ConstructGroupName(matchSession.Id), ServerEventTypes.MatchLobbyWaitingEvent, matchLobbyContract);
                         }
                     }
                     else
                     {
-                        var matchLobbyPayload = new EventMatchLobbyPayload(matchLobby.MatchId, matchLobby.Player1.Id, null);
-                        var matchLobbyContract = new EventResponseContract<EventMatchLobbyPayload>(ServerEventTypes.MatchLobbyWaitingEvent, matchLobbyPayload);
-                        await _events.SendToGroupAsync(ConstructGroupName(matchSession.Id), ServerEventTypes.MatchLobbyWaitingEvent, matchLobbyContract);
+                        await SendErrorEventAsync("LOBBY_ERROR", "No match lobby was found with the given matchId.", Context.ConnectionId);
                     }
-                }
-                else
-                {
-                    await SendErrorEventAsync("LOBBY_ERROR", "No match lobby was found with the given matchId.", Context.ConnectionId);
-                }
+                }, Context.ConnectionAborted);
             }
             catch (OperationCanceledException) when (Context.ConnectionAborted.IsCancellationRequested)
             {
@@ -479,109 +482,112 @@ namespace GammonX.Server
                     await SendErrorEventAsync("START_MATCH_ERROR", $"The given matchId '{matchId}' is not a valid GUID.", Context.ConnectionId);
                 }
 
-                await using var matchLock = await _matchRepository.AcquireStateAsync(matchGuid, Context.ConnectionAborted);
-                var matchSession = matchLock.Get();
-                if (matchSession != null)
+                await RunWithConflictRetryAsync(async () =>
                 {
-                    var player1 = matchSession.Player1;
-                    var player2 = matchSession.Player2;
-                    var callingPlayerId = matchLock.GetCallingPlayerId(Context.ConnectionId);
-
-                    if (!matchSession.IsAllowedCommand(callingPlayerId, ServerCommands.StartMatchCommand))
+                    await using var matchLock = await _matchRepository.AcquireStateAsync(matchGuid, Context.ConnectionAborted);
+                    var matchSession = matchLock.Get();
+                    if (matchSession != null)
                     {
-                        await SendErrorEventAsync("START_MATCH_ERROR", "You cannot start the match at this moment.", Context.ConnectionId);
-                        return;
-                    }
+                        var player1 = matchSession.Player1;
+                        var player2 = matchSession.Player2;
+                        var callingPlayerId = matchLock.GetCallingPlayerId(Context.ConnectionId);
 
-                    // both players roll their starting dice
-                    var startingRolls = _diceService.Roll(1, 6);
-                    SetStartRollForPlayer(matchSession, startingRolls[0]);
-
-                    if (player1.ConnectionId == Context.ConnectionId)
-                    {
-                        player1.AcceptNextGame();
-
-                        if (matchSession.Player2.IsBot)
+                        if (!matchSession.IsAllowedCommand(callingPlayerId, ServerCommands.StartMatchCommand))
                         {
-                            // in a bot game, the player 2 is always the "bot"
-                            var botStartingRoll = _diceService.Roll(1, 6);
-                            player2.SetStartDiceRoll(botStartingRoll[0]);
+                            await SendErrorEventAsync("START_MATCH_ERROR", "You cannot start the match at this moment.", Context.ConnectionId);
+                            return;
+                        }
+
+                        // both players roll their starting dice
+                        var startingRolls = _diceService.Roll(1, 6);
+                        SetStartRollForPlayer(matchSession, startingRolls[0]);
+
+                        if (player1.ConnectionId == Context.ConnectionId)
+                        {
+                            player1.AcceptNextGame();
+
+                            if (matchSession.Player2.IsBot)
+                            {
+                                // in a bot game, the player 2 is always the "bot"
+                                var botStartingRoll = _diceService.Roll(1, 6);
+                                player2.SetStartDiceRoll(botStartingRoll[0]);
+                                player2.AcceptNextGame();
+                            }
+                        }
+
+                        if (player2.ConnectionId == Context.ConnectionId)
+                        {
                             player2.AcceptNextGame();
                         }
-                    }
 
-                    if (player2.ConnectionId == Context.ConnectionId)
-                    {
-                        player2.AcceptNextGame();
-                    }
-
-                    if (player1.StartDiceRoll != null && player2.StartDiceRoll != null)
-                    {
-                        // we check if both players roll the same starting dice
-                        if (player1.StartDiceRoll == player2.StartDiceRoll)
+                        if (player1.StartDiceRoll != null && player2.StartDiceRoll != null)
                         {
-                            // re-roll is required in this case
-                            await matchLock.CommitAsync();
-                            Lifecycle.CancelTimersFor(matchSession.Id, callingPlayerId, CancellationTokenCategory.Turn);
-                            // Both players need a new deadline after their opening timers were canceled.
-                            await Lifecycle.StartTurnTimerAsync(matchSession, player1.Id);
-                            if (!player2.IsBot)
+                            // we check if both players roll the same starting dice
+                            if (player1.StartDiceRoll == player2.StartDiceRoll)
                             {
-                                await Lifecycle.StartTurnTimerAsync(matchSession, player2.Id);
-                            }
+                                // re-roll is required in this case
+                                await matchLock.CommitAsync();
+                                Lifecycle.CancelTimersFor(matchSession.Id, callingPlayerId, CancellationTokenCategory.Turn);
+                                // Both players need a new deadline after their opening timers were canceled.
+                                await Lifecycle.StartTurnTimerAsync(matchSession, player1.Id);
+                                if (!player2.IsBot)
+                                {
+                                    await Lifecycle.StartTurnTimerAsync(matchSession, player2.Id);
+                                }
 
-                            await Lifecycle.SendMatchState(matchLock, ServerEventTypes.MatchWaitingForStartEvent, matchSession);
+                                await Lifecycle.SendMatchState(matchLock, ServerEventTypes.MatchWaitingForStartEvent, matchSession);
+                            }
+                            else
+                            {
+                                if (matchSession.CanStartNextGame())
+                                {
+                                    var startingPlayerId = GetStartingPlayerId(matchSession);
+                                    var gameSession = matchSession.StartMatch(startingPlayerId);
+
+                                    var isWhite = matchLock.IsWhite(startingPlayerId);
+                                    // we set the opening dice rolls for the starting player
+                                    gameSession.SetDiceRolls([player1.StartDiceRoll.Value, player2.StartDiceRoll.Value], isWhite);
+
+                                    await matchLock.CommitAsync();
+                                    // A retry can resolve the starting roll tie while the opponent still has a reroll timer.
+                                    Lifecycle.CancelTimersFor(matchSession.Id, CancellationTokenCategory.Turn);
+                                    if (matchLock is not IDistributedMatchSessionLease)
+                                    {
+                                        await _matchmakingService.RemoveLobbyAsync(matchSession.Id);
+                                    }
+
+                                    if (matchLock.IsBotPlayer(startingPlayerId))
+                                    {
+                                        await Lifecycle.PerformBotTurnAsync(matchLock, matchSession, startingPlayerId, Context.ConnectionAborted, async () =>
+                                        {
+                                            await Lifecycle.SendMatchState(matchLock, ServerEventTypes.MatchStartedEvent, matchSession);
+                                            await Lifecycle.SendGameState(ServerEventTypes.GameStartedEvent, matchSession);
+                                        });
+                                    }
+                                    else
+                                    {
+                                        await Lifecycle.StartTurnTimerAsync(matchSession, startingPlayerId);
+                                        await Lifecycle.SendMatchState(matchLock, ServerEventTypes.MatchStartedEvent, matchSession);
+                                        await Lifecycle.SendGameState(ServerEventTypes.GameStartedEvent, matchSession);
+                                    }
+                                }
+                            }
                         }
                         else
                         {
-                            if (matchSession.CanStartNextGame())
-                            {
-                                var startingPlayerId = GetStartingPlayerId(matchSession);
-                                var gameSession = matchSession.StartMatch(startingPlayerId);
-
-                                var isWhite = matchLock.IsWhite(startingPlayerId);
-                                // we set the opening dice rolls for the starting player
-                                gameSession.SetDiceRolls([player1.StartDiceRoll.Value, player2.StartDiceRoll.Value], isWhite);
-
-                                await matchLock.CommitAsync();
-                                // A retry can resolve the starting roll tie while the opponent still has a reroll timer.
-                                Lifecycle.CancelTimersFor(matchSession.Id, CancellationTokenCategory.Turn);
-                                if (matchLock is not IDistributedMatchSessionLease)
-                                {
-                                    await _matchmakingService.RemoveLobbyAsync(matchSession.Id);
-                                }
-
-                                if (matchLock.IsBotPlayer(startingPlayerId))
-                                {
-                                    await Lifecycle.PerformBotTurnAsync(matchLock, matchSession, startingPlayerId, Context.ConnectionAborted, async () =>
-                                    {
-                                        await Lifecycle.SendMatchState(matchLock, ServerEventTypes.MatchStartedEvent, matchSession);
-                                        await Lifecycle.SendGameState(ServerEventTypes.GameStartedEvent, matchSession);
-                                    });
-                                }
-                                else
-                                {
-                                    await Lifecycle.StartTurnTimerAsync(matchSession, startingPlayerId);
-                                    await Lifecycle.SendMatchState(matchLock, ServerEventTypes.MatchStartedEvent, matchSession);
-                                    await Lifecycle.SendGameState(ServerEventTypes.GameStartedEvent, matchSession);
-                                }
-                            }
+                            // we wait for other player to roll his starting dice
+                            await matchLock.CommitAsync();
+                            Lifecycle.CancelTimersFor(matchSession.Id, callingPlayerId, CancellationTokenCategory.Turn);
+                            var matchPayload = matchSession.ToPayload(callingPlayerId);
+                            var matchContract = new EventResponseContract<EventMatchStatePayload>(ServerEventTypes.MatchWaitingEvent, matchPayload);
+                            await SendToCallerAsync(ServerEventTypes.MatchWaitingEvent, matchContract);
                         }
                     }
                     else
                     {
-                        // we wait for other player to roll his starting dice
-                        await matchLock.CommitAsync();
-                        Lifecycle.CancelTimersFor(matchSession.Id, callingPlayerId, CancellationTokenCategory.Turn);
-                        var matchPayload = matchSession.ToPayload(callingPlayerId);
-                        var matchContract = new EventResponseContract<EventMatchStatePayload>(ServerEventTypes.MatchWaitingEvent, matchPayload);
-                        await SendToCallerAsync(ServerEventTypes.MatchWaitingEvent, matchContract);
+                        await SendErrorEventAsync("START_MATCH_ERROR", "No match session was found with the given matchId.", Context.ConnectionId);
                     }
-                }
-                else
-                {
-                    await SendErrorEventAsync("START_MATCH_ERROR", "No match session was found with the given matchId.", Context.ConnectionId);
-                }
+                }, Context.ConnectionAborted);
             }
             catch (BotServiceException bse)
             {
@@ -616,65 +622,68 @@ namespace GammonX.Server
                     await SendErrorEventAsync("START_GAME_ERROR", $"The given matchId '{matchId}' is not a valid GUID.", Context.ConnectionId);
                 }
 
-                await using var matchLock = await _matchRepository.AcquireStateAsync(matchGuid, Context.ConnectionAborted);
-                var matchSession = matchLock.Get();
-                if (matchSession != null)
+                await RunWithConflictRetryAsync(async () =>
                 {
-                    var callingPlayerId = matchLock.GetCallingPlayerId(Context.ConnectionId);
-                    if (!matchSession.IsAllowedCommand(callingPlayerId, ServerCommands.StartGameCommand))
+                    await using var matchLock = await _matchRepository.AcquireStateAsync(matchGuid, Context.ConnectionAborted);
+                    var matchSession = matchLock.Get();
+                    if (matchSession != null)
                     {
-                        await SendErrorEventAsync("START_GAME_ERROR", "You cannot start the next game at this moment.", Context.ConnectionId);
-                        return;
-                    }
-
-                    if (matchSession.Player1.ConnectionId == Context.ConnectionId)
-                    {
-                        matchSession.Player1.AcceptNextGame();
-
-                        if (matchSession.Player2.IsBot)
+                        var callingPlayerId = matchLock.GetCallingPlayerId(Context.ConnectionId);
+                        if (!matchSession.IsAllowedCommand(callingPlayerId, ServerCommands.StartGameCommand))
                         {
-                            // in a bot game, the player 2 is always the "bot"
+                            await SendErrorEventAsync("START_GAME_ERROR", "You cannot start the next game at this moment.", Context.ConnectionId);
+                            return;
+                        }
+
+                        if (matchSession.Player1.ConnectionId == Context.ConnectionId)
+                        {
+                            matchSession.Player1.AcceptNextGame();
+
+                            if (matchSession.Player2.IsBot)
+                            {
+                                // in a bot game, the player 2 is always the "bot"
+                                matchSession.Player2.AcceptNextGame();
+                            }
+                        }
+
+                        if (matchSession.Player2.ConnectionId == Context.ConnectionId)
+                        {
                             matchSession.Player2.AcceptNextGame();
                         }
-                    }
 
-                    if (matchSession.Player2.ConnectionId == Context.ConnectionId)
-                    {
-                        matchSession.Player2.AcceptNextGame();
-                    }
-
-                    if (matchSession.CanStartNextGame())
-                    {
-                        var startingPlayerId = GetStartingPlayerId(matchSession);
-                        matchSession.StartNextGame(startingPlayerId);
-                        await matchLock.CommitAsync();
-                        Lifecycle.CancelTimersFor(matchSession.Id, callingPlayerId, CancellationTokenCategory.Turn);
-                        if (matchLock.IsBotPlayer(startingPlayerId))
+                        if (matchSession.CanStartNextGame())
                         {
-                            // we must send a fresh game state here because bot may offer double at game start
-                            await Lifecycle.PerformBotTurnAsync(matchLock, matchSession, startingPlayerId, Context.ConnectionAborted,
-                                () => Lifecycle.SendGameState(ServerEventTypes.GameStartedEvent, matchSession));
+                            var startingPlayerId = GetStartingPlayerId(matchSession);
+                            matchSession.StartNextGame(startingPlayerId);
+                            await matchLock.CommitAsync();
+                            Lifecycle.CancelTimersFor(matchSession.Id, callingPlayerId, CancellationTokenCategory.Turn);
+                            if (matchLock.IsBotPlayer(startingPlayerId))
+                            {
+                                // we must send a fresh game state here because bot may offer double at game start
+                                await Lifecycle.PerformBotTurnAsync(matchLock, matchSession, startingPlayerId, Context.ConnectionAborted,
+                                    () => Lifecycle.SendGameState(ServerEventTypes.GameStartedEvent, matchSession));
+                            }
+                            else
+                            {
+                                await Lifecycle.StartTurnTimerAsync(matchSession, startingPlayerId);
+                                await Lifecycle.SendGameState(ServerEventTypes.GameStartedEvent, matchSession);
+                            }
                         }
                         else
                         {
-                            await Lifecycle.StartTurnTimerAsync(matchSession, startingPlayerId);
-                            await Lifecycle.SendGameState(ServerEventTypes.GameStartedEvent, matchSession);
+                            await matchLock.CommitAsync();
+                            Lifecycle.CancelTimersFor(matchSession.Id, callingPlayerId, CancellationTokenCategory.Turn);
+                            callingPlayerId = matchLock.GetCallingPlayerId(Context.ConnectionId);
+                            var matchPayload = matchSession.ToPayload(callingPlayerId);
+                            var matchContract = new EventResponseContract<EventMatchStatePayload>(ServerEventTypes.GameWaitingEvent, matchPayload);
+                            await SendToCallerAsync(ServerEventTypes.GameWaitingEvent, matchContract);
                         }
                     }
                     else
                     {
-                        await matchLock.CommitAsync();
-                        Lifecycle.CancelTimersFor(matchSession.Id, callingPlayerId, CancellationTokenCategory.Turn);
-                        callingPlayerId = matchLock.GetCallingPlayerId(Context.ConnectionId);
-                        var matchPayload = matchSession.ToPayload(callingPlayerId);
-                        var matchContract = new EventResponseContract<EventMatchStatePayload>(ServerEventTypes.GameWaitingEvent, matchPayload);
-                        await SendToCallerAsync(ServerEventTypes.GameWaitingEvent, matchContract);
+                        await SendErrorEventAsync("START_GAME_ERROR", "No match session was found with the given matchId.", Context.ConnectionId);
                     }
-                }
-                else
-                {
-                    await SendErrorEventAsync("START_GAME_ERROR", "No match session was found with the given matchId.", Context.ConnectionId);
-                }
+                }, Context.ConnectionAborted);
             }
             catch (BotServiceException bse)
             {
@@ -711,17 +720,20 @@ namespace GammonX.Server
                     await SendErrorEventAsync("ROLL_ERROR", $"The given matchId '{matchId}' is not a valid GUID.", Context.ConnectionId);
                 }
 
-                await using var matchLock = await _matchRepository.AcquireStateAsync(matchGuid, Context.ConnectionAborted);
-                var matchSession = matchLock.Get();
-                if (matchSession != null)
+                await RunWithConflictRetryAsync(async () =>
                 {
-                    var callingPlayerId = matchLock.GetCallingPlayerId(Context.ConnectionId);
-                    await Lifecycle.PerformRollAsync(matchLock, matchSession, callingPlayerId);
-                }
-                else
-                {
-                    await SendErrorEventAsync("ROLL_ERROR", "No match session was found with the given matchId.", Context.ConnectionId);
-                }
+                    await using var matchLock = await _matchRepository.AcquireStateAsync(matchGuid, Context.ConnectionAborted);
+                    var matchSession = matchLock.Get();
+                    if (matchSession != null)
+                    {
+                        var callingPlayerId = matchLock.GetCallingPlayerId(Context.ConnectionId);
+                        await Lifecycle.PerformRollAsync(matchLock, matchSession, callingPlayerId);
+                    }
+                    else
+                    {
+                        await SendErrorEventAsync("ROLL_ERROR", "No match session was found with the given matchId.", Context.ConnectionId);
+                    }
+                }, Context.ConnectionAborted);
             }
             catch (OperationCanceledException) when (Context.ConnectionAborted.IsCancellationRequested)
             {
@@ -758,29 +770,34 @@ namespace GammonX.Server
                     await SendErrorEventAsync("MOVE_ERROR", $"The given matchId '{matchId}' is not a valid GUID.", Context.ConnectionId);
                 }
 
-                await using var matchLock = await _matchRepository.AcquireStateAsync(matchGuid, Context.ConnectionAborted);
-                var matchSession = matchLock.Get();
-                if (matchSession != null)
+                await RunWithConflictRetryAsync(async () =>
                 {
-                    // calling and active player must be the same
-                    var callingPlayerId = matchLock.GetCallingPlayerId(Context.ConnectionId);
-                    var isWhite = matchLock.IsWhite(callingPlayerId);
-                    if (!isWhite)
+                    await using var matchLock = await _matchRepository.AcquireStateAsync(matchGuid, Context.ConnectionAborted);
+                    var matchSession = matchLock.Get();
+                    if (matchSession != null)
                     {
-                        // we need to invert the from/to move back for black checkers
-                        // because the client always plays and acts with white checkers
-                        var invertedMove = InvertFromToMove(matchSession, from, to);
-                        from = invertedMove.Item1;
-                        to = invertedMove.Item2;
+                        // calling and active player must be the same
+                        var callingPlayerId = matchLock.GetCallingPlayerId(Context.ConnectionId);
+                        var isWhite = matchLock.IsWhite(callingPlayerId);
+                        // Use locals: a conflict retry runs this body again and must start from the client's move.
+                        var moveFrom = from;
+                        var moveTo = to;
+                        if (!isWhite)
+                        {
+                            // we need to invert the from/to move back for black checkers
+                            // because the client always plays and acts with white checkers
+                            var invertedMove = InvertFromToMove(matchSession, from, to);
+                            moveFrom = invertedMove.Item1;
+                            moveTo = invertedMove.Item2;
+                        }
 
+                        await Lifecycle.PerformMoveAsync(matchLock, matchSession, callingPlayerId, moveFrom, moveTo);
                     }
-
-                    await Lifecycle.PerformMoveAsync(matchLock, matchSession, callingPlayerId, from, to);
-                }
-                else
-                {
-                    await SendErrorEventAsync("MOVE_ERROR", "No match session was found with the given matchId.", Context.ConnectionId);
-                }
+                    else
+                    {
+                        await SendErrorEventAsync("MOVE_ERROR", "No match session was found with the given matchId.", Context.ConnectionId);
+                    }
+                }, Context.ConnectionAborted);
             }
             catch (OperationCanceledException) when (Context.ConnectionAborted.IsCancellationRequested)
             {
@@ -807,26 +824,29 @@ namespace GammonX.Server
                     await SendErrorEventAsync("UNDO_MOVE_ERROR", $"The given matchId '{matchId}' is not a valid GUID.", Context.ConnectionId);
                 }
 
-                await using var matchLock = await _matchRepository.AcquireStateAsync(matchGuid, Context.ConnectionAborted);
-                var matchSession = matchLock.Get();
-                if (matchSession != null)
+                await RunWithConflictRetryAsync(async () =>
                 {
-                    var callingPlayerId = matchLock.GetCallingPlayerId(Context.ConnectionId);
-
-                    if (!matchSession.CanUndoLastMove(callingPlayerId))
+                    await using var matchLock = await _matchRepository.AcquireStateAsync(matchGuid, Context.ConnectionAborted);
+                    var matchSession = matchLock.Get();
+                    if (matchSession != null)
                     {
-                        await SendErrorEventAsync("UNDO_MOVE_ERROR", "You cannot undo a move at this moment.", Context.ConnectionId);
-                        return;
-                    }
+                        var callingPlayerId = matchLock.GetCallingPlayerId(Context.ConnectionId);
 
-                    matchSession.UndoLastMove(callingPlayerId);
-                    await matchLock.CommitAsync();
-                    await Lifecycle.SendGameState(ServerEventTypes.GameStateEvent, matchSession);
-                }
-                else
-                {
-                    await SendErrorEventAsync("UNDO_MOVE_ERROR", "No match session was found with the given matchId.", Context.ConnectionId);
-                }
+                        if (!matchSession.CanUndoLastMove(callingPlayerId))
+                        {
+                            await SendErrorEventAsync("UNDO_MOVE_ERROR", "You cannot undo a move at this moment.", Context.ConnectionId);
+                            return;
+                        }
+
+                        matchSession.UndoLastMove(callingPlayerId);
+                        await matchLock.CommitAsync();
+                        await Lifecycle.SendGameState(ServerEventTypes.GameStateEvent, matchSession);
+                    }
+                    else
+                    {
+                        await SendErrorEventAsync("UNDO_MOVE_ERROR", "No match session was found with the given matchId.", Context.ConnectionId);
+                    }
+                }, Context.ConnectionAborted);
             }
             catch (OperationCanceledException) when (Context.ConnectionAborted.IsCancellationRequested)
             {
@@ -856,37 +876,40 @@ namespace GammonX.Server
                     await SendErrorEventAsync("END_TURN_ERROR", $"The given matchId '{matchId}' is not a valid GUID.", Context.ConnectionId);
                 }
 
-                await using var matchLock = await _matchRepository.AcquireStateAsync(matchGuid, Context.ConnectionAborted);
-                var matchSession = matchLock.Get();
-                if (matchSession != null)
+                await RunWithConflictRetryAsync(async () =>
                 {
-                    var callingPlayerId = matchLock.GetCallingPlayerId(Context.ConnectionId);
-                    var otherPlayerId = matchLock.GetOtherPlayerId(callingPlayerId);
-
-                    if (!matchSession.CanEndTurn(callingPlayerId))
+                    await using var matchLock = await _matchRepository.AcquireStateAsync(matchGuid, Context.ConnectionAborted);
+                    var matchSession = matchLock.Get();
+                    if (matchSession != null)
                     {
-                        await SendErrorEventAsync("END_TURN_ERROR", "You cannot end your turn at this moment.", Context.ConnectionId);
-                        return;
-                    }
+                        var callingPlayerId = matchLock.GetCallingPlayerId(Context.ConnectionId);
+                        var otherPlayerId = matchLock.GetOtherPlayerId(callingPlayerId);
 
-                    matchSession.EndTurn(callingPlayerId);
-                    await matchLock.CommitAsync();
-                    Lifecycle.CancelTimersFor(matchSession.Id, callingPlayerId, CancellationTokenCategory.Turn);
+                        if (!matchSession.CanEndTurn(callingPlayerId))
+                        {
+                            await SendErrorEventAsync("END_TURN_ERROR", "You cannot end your turn at this moment.", Context.ConnectionId);
+                            return;
+                        }
 
-                    if (matchLock.IsBotPlayer(otherPlayerId))
-                    {
-                        await Lifecycle.PerformBotTurnAsync(matchLock, matchSession, otherPlayerId, Context.ConnectionAborted);
+                        matchSession.EndTurn(callingPlayerId);
+                        await matchLock.CommitAsync();
+                        Lifecycle.CancelTimersFor(matchSession.Id, callingPlayerId, CancellationTokenCategory.Turn);
+
+                        if (matchLock.IsBotPlayer(otherPlayerId))
+                        {
+                            await Lifecycle.PerformBotTurnAsync(matchLock, matchSession, otherPlayerId, Context.ConnectionAborted);
+                        }
+                        else
+                        {
+                            await Lifecycle.StartTurnTimerAsync(matchSession, otherPlayerId);
+                            await Lifecycle.SendGameState(ServerEventTypes.GameStateEvent, matchSession);
+                        }
                     }
                     else
                     {
-                        await Lifecycle.StartTurnTimerAsync(matchSession, otherPlayerId);
-                        await Lifecycle.SendGameState(ServerEventTypes.GameStateEvent, matchSession);
+                        await SendErrorEventAsync("END_TURN_ERROR", "No match session was found with the given matchId.", Context.ConnectionId);
                     }
-                }
-                else
-                {
-                    await SendErrorEventAsync("END_TURN_ERROR", "No match session was found with the given matchId.", Context.ConnectionId);
-                }
+                }, Context.ConnectionAborted);
             }
             catch (BotServiceException bse)
             {
@@ -917,29 +940,33 @@ namespace GammonX.Server
                     await SendErrorEventAsync("RESIGN_MATCH_ERROR", $"The given matchId '{matchId}' is not a valid GUID.", Context.ConnectionId);
                 }
 
-                await using var matchLock = await _matchRepository.AcquireStateAsync(matchGuid, Context.ConnectionAborted);
-                var matchSession = matchLock.Get();
-                if (matchSession != null)
+                await RunWithConflictRetryAsync(async () =>
                 {
-                    var callingPlayerId = matchLock.GetCallingPlayerId(Context.ConnectionId);
-                    if (matchLock is IDistributedMatchSessionLease && matchSession.StartedAt == null)
+                    await using var matchLock = await _matchRepository.AcquireStateAsync(matchGuid, Context.ConnectionAborted);
+                    var matchSession = matchLock.Get();
+                    if (matchSession != null)
                     {
-                        if (!await Lifecycle.CleanUpMatchAsync(matchLock, matchSession, ConstructGroupName(matchGuid), Context.ConnectionAborted))
+                        var callingPlayerId = matchLock.GetCallingPlayerId(Context.ConnectionId);
+                        if (matchLock is IDistributedMatchSessionLease && matchSession.StartedAt == null)
                         {
-                            throw new InvalidOperationException("Failed to clean up the match.");
+                            if (!await Lifecycle.CleanUpMatchAsync(matchLock, matchSession, ConstructGroupName(matchGuid), Context.ConnectionAborted))
+                            {
+                                // Nothing was removed or sent yet. Reload: the match may have started or ended meanwhile.
+                                throw new MatchSessionConflictException(beforeFirstCommit: true);
+                            }
+
+                            return;
                         }
 
-                        return;
+                        matchSession.ResignMatch(callingPlayerId);
+                        await matchLock.CommitAsync();
+                        await Lifecycle.SendMatchState(matchLock, ServerEventTypes.MatchEndedEvent, matchSession);
                     }
-
-                    matchSession.ResignMatch(callingPlayerId);
-                    await matchLock.CommitAsync();
-                    await Lifecycle.SendMatchState(matchLock, ServerEventTypes.MatchEndedEvent, matchSession);
-                }
-                else
-                {
-                    await SendErrorEventAsync("RESIGN_MATCH_ERROR", "No match session was found with the given matchId.", Context.ConnectionId);
-                }
+                    else
+                    {
+                        await SendErrorEventAsync("RESIGN_MATCH_ERROR", "No match session was found with the given matchId.", Context.ConnectionId);
+                    }
+                }, Context.ConnectionAborted);
             }
             catch (OperationCanceledException) when (Context.ConnectionAborted.IsCancellationRequested)
             {
@@ -966,27 +993,30 @@ namespace GammonX.Server
                     await SendErrorEventAsync("RESIGN_GAME_ERROR", $"The given matchId '{matchId}' is not a valid GUID.", Context.ConnectionId);
                 }
 
-                await using var matchLock = await _matchRepository.AcquireStateAsync(matchGuid, Context.ConnectionAborted);
-                var matchSession = matchLock.Get();
-                if (matchSession != null)
+                await RunWithConflictRetryAsync(async () =>
                 {
-                    var callingPlayerId = matchLock.GetCallingPlayerId(Context.ConnectionId);
-                    matchSession.ResignGame(callingPlayerId);
-                    await matchLock.CommitAsync();
-                    // check if this was the last game round of the match
-                    if (matchSession.IsMatchOver())
+                    await using var matchLock = await _matchRepository.AcquireStateAsync(matchGuid, Context.ConnectionAborted);
+                    var matchSession = matchLock.Get();
+                    if (matchSession != null)
                     {
-                        await Lifecycle.SendMatchState(matchLock, ServerEventTypes.MatchEndedEvent, matchSession);
+                        var callingPlayerId = matchLock.GetCallingPlayerId(Context.ConnectionId);
+                        matchSession.ResignGame(callingPlayerId);
+                        await matchLock.CommitAsync();
+                        // check if this was the last game round of the match
+                        if (matchSession.IsMatchOver())
+                        {
+                            await Lifecycle.SendMatchState(matchLock, ServerEventTypes.MatchEndedEvent, matchSession);
+                        }
+                        else
+                        {
+                            await Lifecycle.SendMatchState(matchLock, ServerEventTypes.GameEndedEvent, matchSession);
+                        }
                     }
                     else
                     {
-                        await Lifecycle.SendMatchState(matchLock, ServerEventTypes.GameEndedEvent, matchSession);
+                        await SendErrorEventAsync("RESIGN_GAME_ERROR", "No match session was found with the given matchId.", Context.ConnectionId);
                     }
-                }
-                else
-                {
-                    await SendErrorEventAsync("RESIGN_GAME_ERROR", "No match session was found with the given matchId.", Context.ConnectionId);
-                }
+                }, Context.ConnectionAborted);
             }
             catch (OperationCanceledException) when (Context.ConnectionAborted.IsCancellationRequested)
             {
@@ -1082,24 +1112,27 @@ namespace GammonX.Server
                     await SendErrorEventAsync("OFFER_DOUBLE_ERROR", $"The given matchId '{matchId}' is not a valid GUID.", Context.ConnectionId);
                 }
 
-                await using var matchLock = await _matchRepository.AcquireStateAsync(matchGuid, Context.ConnectionAborted);
-                var matchSession = matchLock.Get();
-                if (matchSession != null && matchSession is IDoubleCubeMatchSession doubleCubeSession)
+                await RunWithConflictRetryAsync(async () =>
                 {
-                    var callingPlayerId = matchLock.GetCallingPlayerId(Context.ConnectionId);
-
-                    if (!doubleCubeSession.CanOfferDouble(callingPlayerId))
+                    await using var matchLock = await _matchRepository.AcquireStateAsync(matchGuid, Context.ConnectionAborted);
+                    var matchSession = matchLock.Get();
+                    if (matchSession != null && matchSession is IDoubleCubeMatchSession doubleCubeSession)
                     {
-                        await SendErrorEventAsync("OFFER_DOUBLE_ERROR", $"The player with the id '{callingPlayerId}' cannot offer a double at the moment.", Context.ConnectionId);
-                        return;
-                    }
+                        var callingPlayerId = matchLock.GetCallingPlayerId(Context.ConnectionId);
 
-                    await Lifecycle.PerformOfferDoubleAsync(matchLock, matchSession, doubleCubeSession, callingPlayerId, Context.ConnectionAborted);
-                }
-                else
-                {
-                    await SendErrorEventAsync("OFFER_DOUBLE_ERROR", "No double cube match session was found with the given matchId.", Context.ConnectionId);
-                }
+                        if (!doubleCubeSession.CanOfferDouble(callingPlayerId))
+                        {
+                            await SendErrorEventAsync("OFFER_DOUBLE_ERROR", $"The player with the id '{callingPlayerId}' cannot offer a double at the moment.", Context.ConnectionId);
+                            return;
+                        }
+
+                        await Lifecycle.PerformOfferDoubleAsync(matchLock, matchSession, doubleCubeSession, callingPlayerId, Context.ConnectionAborted);
+                    }
+                    else
+                    {
+                        await SendErrorEventAsync("OFFER_DOUBLE_ERROR", "No double cube match session was found with the given matchId.", Context.ConnectionId);
+                    }
+                }, Context.ConnectionAborted);
             }
             catch (BotServiceException bse)
             {
@@ -1130,24 +1163,27 @@ namespace GammonX.Server
                     await SendErrorEventAsync("ACCEPT_DOUBLE_ERROR", $"The given matchId '{matchId}' is not a valid GUID.", Context.ConnectionId);
                 }
 
-                await using var matchLock = await _matchRepository.AcquireStateAsync(matchGuid, Context.ConnectionAborted);
-                var matchSession = matchLock.Get();
-                if (matchSession != null)
+                await RunWithConflictRetryAsync(async () =>
                 {
-                    var callingPlayerId = matchLock.GetCallingPlayerId(Context.ConnectionId);
-                    if (matchSession is IDoubleCubeMatchSession doubleCubeSession)
+                    await using var matchLock = await _matchRepository.AcquireStateAsync(matchGuid, Context.ConnectionAborted);
+                    var matchSession = matchLock.Get();
+                    if (matchSession != null)
                     {
-                        await Lifecycle.PerformAcceptDoubleAsync(matchLock, matchSession, doubleCubeSession, callingPlayerId, Context.ConnectionAborted);
+                        var callingPlayerId = matchLock.GetCallingPlayerId(Context.ConnectionId);
+                        if (matchSession is IDoubleCubeMatchSession doubleCubeSession)
+                        {
+                            await Lifecycle.PerformAcceptDoubleAsync(matchLock, matchSession, doubleCubeSession, callingPlayerId, Context.ConnectionAborted);
+                        }
+                        else
+                        {
+                            await SendErrorEventAsync("ACCEPT_DOUBLE_ERROR", $"The match with matchId '{matchSession.Id}' does not support doubling cubes.", Context.ConnectionId);
+                        }
                     }
                     else
                     {
-                        await SendErrorEventAsync("ACCEPT_DOUBLE_ERROR", $"The match with matchId '{matchSession.Id}' does not support doubling cubes.", Context.ConnectionId);
+                        await SendErrorEventAsync("ACCEPT_DOUBLE_ERROR", "No match session was found with the given matchId.", Context.ConnectionId);
                     }
-                }
-                else
-                {
-                    await SendErrorEventAsync("ACCEPT_DOUBLE_ERROR", "No match session was found with the given matchId.", Context.ConnectionId);
-                }
+                }, Context.ConnectionAborted);
             }
             catch (BotServiceException bse)
             {
@@ -1178,24 +1214,27 @@ namespace GammonX.Server
                     await SendErrorEventAsync("DECLINE_DOUBLE_ERROR", $"The given matchId '{matchId}' is not a valid GUID.", Context.ConnectionId);
                 }
 
-                await using var matchLock = await _matchRepository.AcquireStateAsync(matchGuid, Context.ConnectionAborted);
-                var matchSession = matchLock.Get();
-                if (matchSession != null)
+                await RunWithConflictRetryAsync(async () =>
                 {
-                    var callingPlayerId = matchLock.GetCallingPlayerId(Context.ConnectionId);
-                    if (matchSession is IDoubleCubeMatchSession doubleCubeSession)
+                    await using var matchLock = await _matchRepository.AcquireStateAsync(matchGuid, Context.ConnectionAborted);
+                    var matchSession = matchLock.Get();
+                    if (matchSession != null)
                     {
-                        await Lifecycle.PerformDeclineDoubleAsync(matchLock, matchSession, doubleCubeSession, callingPlayerId);
+                        var callingPlayerId = matchLock.GetCallingPlayerId(Context.ConnectionId);
+                        if (matchSession is IDoubleCubeMatchSession doubleCubeSession)
+                        {
+                            await Lifecycle.PerformDeclineDoubleAsync(matchLock, matchSession, doubleCubeSession, callingPlayerId);
+                        }
+                        else
+                        {
+                            await SendErrorEventAsync("DECLINE_DOUBLE_ERROR", $"The match with matchId '{matchSession.Id}' does not support doubling cubes.", Context.ConnectionId);
+                        }
                     }
                     else
                     {
-                        await SendErrorEventAsync("DECLINE_DOUBLE_ERROR", $"The match with matchId '{matchSession.Id}' does not support doubling cubes.", Context.ConnectionId);
+                        await SendErrorEventAsync("DECLINE_DOUBLE_ERROR", "No match session was found with the given matchId.", Context.ConnectionId);
                     }
-                }
-                else
-                {
-                    await SendErrorEventAsync("DECLINE_DOUBLE_ERROR", "No match session was found with the given matchId.", Context.ConnectionId);
-                }
+                }, Context.ConnectionAborted);
             }
             catch (OperationCanceledException) when (Context.ConnectionAborted.IsCancellationRequested)
             {
@@ -1210,6 +1249,37 @@ namespace GammonX.Server
         #endregion Doubling Cube Commands
 
         #endregion Commands
+
+        /// <summary>
+        /// Runs a leased command again with fresh state when its first commit loses a revision race,
+        /// e.g. both players send the command at the same time to different game servers.
+        /// </summary>
+        /// <remarks>
+        /// Only use this for commands whose first commit happens before any client notification or
+        /// other non-idempotent side effect. A conflict after an earlier commit is not retried.
+        /// </remarks>
+        /// <param name="command">The command; it must acquire and dispose its own lease.</param>
+        /// <param name="cancellationToken">Cancels the backoff between attempts.</param>
+        /// <returns>A task to be awaited.</returns>
+        private static async Task RunWithConflictRetryAsync(Func<Task> command, CancellationToken cancellationToken)
+        {
+            const int maxAttempts = 3;
+
+            for (var attempt = 1; ; attempt++)
+            {
+                try
+                {
+                    await command();
+                    return;
+                }
+                catch (MatchSessionConflictException conflict) when (conflict.BeforeFirstCommit && attempt < maxAttempts)
+                {
+                    // Nothing was committed or sent yet. Back off briefly so the competing writer can finish.
+                    var backoff = TimeSpan.FromMilliseconds(Random.Shared.Next(10, 50) * attempt);
+                    await Task.Delay(backoff, cancellationToken);
+                }
+            }
+        }
 
         private static Guid GetStartingPlayerId(IMatchSessionModel matchSession)
         {

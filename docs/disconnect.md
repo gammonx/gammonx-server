@@ -159,6 +159,20 @@ The callback must not restart grace handling or be treated as a cleanup failure.
 - Matchmaking and session state are read from and committed to DynamoDB through
   Lambda. Session mutations and their turn-deadline/presence changes are
   conditionally committed together.
+- Within one game server, match leases are exclusive per match, as in `LOCAL`:
+  a lease loads the session only after earlier leases of that match are
+  disposed. Across game servers, a commit fails with a conflict when the
+  committed revision changed since the lease loaded it.
+- When the first commit of a hub command conflicts, the hub runs the command
+  again with a fresh lease, up to three attempts. This covers every command
+  that changes the match, from `JoinMatch` to the doubling-cube commands. Each
+  of them commits before it notifies clients or calls the bot, so a repeated
+  attempt cannot apply anything twice. A conflict after an earlier commit, for
+  example in the bot turn that follows a player's command, is not retried.
+- When the attempts run out, the client receives the command's error event and
+  should read the current state again. `OnConnectedAsync` and
+  `OnDisconnectedAsync` are not retried, because they update presence and
+  timers before they commit.
 - Each game server scans due turn registrations at startup and every second.
   It claims a due warning when its delivery provider resolves the current
   recipient. If delivery is interrupted, another attempt can claim the
