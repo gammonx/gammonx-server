@@ -56,6 +56,7 @@ have an `ItemType`.
 - Session snapshots and lobby results are JSON serialized and stored as
   strings. Snapshot pages store serialized history chunks as base64 strings.
   Receipt fingerprints are SHA-256 hex strings.
+- `Ttl` is a number in Unix epoch seconds; see [Expiration](#expiration).
 
 ## Matchmaking
 
@@ -363,6 +364,28 @@ use the inclusive upper bound `{CutoffUtcTicks:D19}#~`.
 
 ## Expiration
 
-The initializer leaves DynamoDB TTL disabled. Repository conditions enforce
-ticket inactivity, lobby expiry, and turn timeouts. Session revisions and
-history pages have no automatic expiration.
+Repository conditions enforce ticket inactivity, lobby expiry, and turn
+timeouts; those items, turn registrations, presence rows, player indexes, and
+pending publications are deleted explicitly. Items without an explicit delete
+path carry a DynamoDB TTL attribute instead:
+
+| Item | Retention after the last write |
+| --- | --- |
+| Lobby receipt (`REQUEST#…`) | 1 day |
+| Session mutation receipt (`MUTATION#…`) | 1 day |
+| Session head (`SESSION`), including a retired head | 7 days |
+| Session revision (`REV#…`) | 7 days |
+| Snapshot page (`PAGE#…`) | 7 days |
+
+- `Ttl` is a DynamoDB number holding the expiry in Unix epoch seconds.
+- The Lambda initializer enables TTL on `Ttl` for the cache table only, never
+  for the storage table. Startup fails if the cache table already expires items
+  by another attribute.
+- A live session rewrites its head and adds a revision on every commit, and
+  turn deadlines keep commits minutes apart, so a live session's items never
+  approach their expiry. Superseded revisions, orphaned pages, and receipts
+  expire on their own.
+- DynamoDB deletes expired items in the background, typically within a few
+  days of expiry. Repository logic never relies on an expired item being gone.
+- The game server skips writing a page whose address it already read or wrote
+  in the same lease, so finished games are not rewritten on every commit.

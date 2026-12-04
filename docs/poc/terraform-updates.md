@@ -8,6 +8,7 @@
         - GAME_SERVICE__CACHE_TIMEOUT_SECONDS (default 5), 
         - GAME_SERVICE__CACHE_MAX_RETRY_ATTEMPTS (default 3), 
         - GAME_SERVICE__CACHE_RETRY_BASE_DELAY_MILLISECONDS (default 100)
-- create new dynamodb table for cache (GAME_SERVICE__CACHE_TYPE)
+- create new dynamodb table for cache
+    - enable TTL on attribute `Ttl` (the Lambda initializer does this too, but only when it creates or checks the table itself) (GAME_SERVICE__CACHE_TYPE)
 - api gateway: `POST /lobby/{operation}` and `POST /session/{operation}` with authorization `AWS_IAM`
 - game service task role policy allow `execute-api:Invoke` on `arn:aws:execute-api:{region}:{account}:{api-id}/{stage}/POST/lobby/*` and `.../POST/session/*`

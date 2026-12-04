@@ -70,8 +70,8 @@ internal sealed class DistMatchSessionRepository(
 
         try
         {
-            var (match, revision) = await LoadAsync(matchId, cancellationToken);
-            return new DistLease(this, matchId, match, revision, gate, cancellationToken);
+            var (match, revision, pages) = await LoadAsync(matchId, cancellationToken);
+            return new DistLease(this, matchId, match, revision, pages, gate, cancellationToken);
         }
         catch
         {
@@ -93,7 +93,7 @@ internal sealed class DistMatchSessionRepository(
 
     internal async Task<MatchSession> LoadPublicationAsync(TerminalSessionResult publication, CancellationToken token)
     {
-        var (match, _) = await LoadAsync(publication.MatchId, token, publication.Revision);
+        var (match, _, _) = await LoadAsync(publication.MatchId, token, publication.Revision);
         return match ?? throw new InvalidDataException("Missing source revision for pending result.");
     }
 
@@ -107,7 +107,8 @@ internal sealed class DistMatchSessionRepository(
         long revision,
         Guid requestId,
         CancellationToken token,
-        SessionDeadlineFence? deadline = null)
+        SessionDeadlineFence? deadline = null,
+        ISet<string>? storedPages = null)
     {
         if (match.StartedAt != null)
         {
@@ -121,11 +122,21 @@ internal sealed class DistMatchSessionRepository(
             {
                 var chunk = new GameHistoryChunk(entries, game.HistoryHead);
                 var hash = chunk.Address();
-                var staged = await client.SendAsync<DistSessionCommand, DistSessionResult>(SessionCommands.WriteHistory, new(match.Id, Hash: hash, History: chunk), null, token);
-                if (staged.Outcome != CacheOperationOutcome.Ok)
+                // Pages are content-addressed, so a page this lease already read or wrote is stored with these bytes.
+                // This skips rewriting every finished game on each commit.
+                var alreadyStored = storedPages?.Contains(hash) == true;
+                if (!alreadyStored)
                 {
-                    throw new InvalidDataException("Could not persist game history.");
+                    var write = new DistSessionCommand(match.Id, Hash: hash, History: chunk);
+                    var staged = await client.SendAsync<DistSessionCommand, DistSessionResult>(SessionCommands.WriteHistory, write, null, token);
+                    if (staged.Outcome != CacheOperationOutcome.Ok)
+                    {
+                        throw new InvalidDataException("Could not persist game history.");
+                    }
+
+                    storedPages?.Add(hash);
                 }
+
                 game.HistoryHead = hash;
             }
             game.Events = [];
@@ -140,12 +151,13 @@ internal sealed class DistMatchSessionRepository(
         return result;
     }
 
-    private async Task<(MatchSession? Match, long Revision)> LoadAsync(Guid id, CancellationToken token, long revision = 0)
+    private async Task<(MatchSession? Match, long Revision, HashSet<string> Pages)> LoadAsync(Guid id, CancellationToken token, long revision = 0)
     {
+        var pages = new HashSet<string>(StringComparer.Ordinal);
         var result = await SendAsync(SessionCommands.Read, new(id, revision), token);
         if (result.Outcome == CacheOperationOutcome.Missing)
         {
-            return (null, result.Revision);
+            return (null, result.Revision, pages);
         }
         var state = result.State;
         if (state == null || state.Id != id)
@@ -165,6 +177,7 @@ internal sealed class DistMatchSessionRepository(
                     throw new InvalidDataException("Missing or corrupt game history.");
                 }
                 events.AddRange(chunk.Events);
+                pages.Add(next);
                 next = chunk.Next;
             }
             game.Events = events.ToArray();
@@ -172,7 +185,7 @@ internal sealed class DistMatchSessionRepository(
         var match = MatchSessionFactory.Restore(state, games);
         match.Player1.BindConnection(connections);
         match.Player2.BindConnection(connections);
-        return (match, result.Revision);
+        return (match, result.Revision, pages);
     }
 
     /// <inheritdoc />
@@ -181,6 +194,7 @@ internal sealed class DistMatchSessionRepository(
         Guid id,
         MatchSession? match,
         long revision,
+        HashSet<string> storedPages,
         MatchGate gate,
         CancellationToken token)
         : IDistributedMatchSessionLease
@@ -328,7 +342,7 @@ internal sealed class DistMatchSessionRepository(
                 return null;
             }
 
-            var result = await owner.PublishAsync(match!, revision, Guid.NewGuid(), token, _deadline);
+            var result = await owner.PublishAsync(match!, revision, Guid.NewGuid(), token, _deadline, storedPages);
             if (result.Outcome != CacheOperationOutcome.Ok)
             {
                 return result.Outcome;

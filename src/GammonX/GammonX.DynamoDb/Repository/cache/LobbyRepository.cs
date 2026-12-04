@@ -107,7 +107,8 @@ public sealed partial class LobbyRepository(
             // Store the successful result in the same transaction as the state changes, making retries replay it.
             if (mutation)
             {
-                writes.Add(Put(new LobbyReceipt(lobbyCommand.RequestId, fingerprint!, JsonSerializer.Serialize(result)), Absent));
+                var newReceipt = new LobbyReceipt(lobbyCommand.RequestId, fingerprint!, JsonSerializer.Serialize(result));
+                writes.Add(Put(newReceipt, Absent).ExpireAfter(now, CacheRetention.Receipts));
             }
             if (writes.Count == 0)
             {

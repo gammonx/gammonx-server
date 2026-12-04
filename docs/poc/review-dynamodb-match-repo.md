@@ -261,12 +261,28 @@ on load and timing:
 - Each commit rebuilds the current game's history page from scratch, because
   `GameSessionImpl.Capture` always returns `HistoryHead = null` with the full
   event list. Storage therefore grows roughly with moves² per game.
-- [ ] Add an epoch TTL attribute and enable TTL in `DynamoDbInitializer`.
-- [ ] Give receipts a short TTL. Set TTL on revisions and pages when a session
-      retires or its publication is acknowledged. Keep retired heads longer,
-      because they block late writes.
-- [ ] Keep the history head and persisted event count, and write only the new
-      tail chunk.
+- **Resolution:**
+  - [x] Epoch-seconds `Ttl` attribute; `DynamoDbInitializer` enables TTL on it
+        for the cache table only (`CacheRetention`).
+  - [x] Receipts (lobby and session mutation) expire 1 day after they are
+        written; session heads, revisions, and pages expire 7 days after their
+        last write. Instead of setting the TTL at retirement or publication
+        acknowledgement, every write sets it: a live session rewrites its head
+        and adds a revision on every commit, so only superseded, orphaned, or
+        retired items ever reach their expiry. This needs no extra writes.
+        A retired head keeps fencing late writes for 7 days.
+  - [x] Writing only a new tail chunk would need a different page format,
+        because pages are chained forward from a game's first page. With up to
+        1024 events per page a game normally fits one page, so the cost was the
+        rewrite of every finished game on each commit. The lease now remembers
+        the page addresses it read or wrote and skips those writes, so a commit
+        writes only the active game's page. The superseded page expires.
+  - [x] Tests: `SessionTests.CacheItemsExpireAndFinishedGamesAreNotWrittenAgain`
+        (one page write with a finished and an active game; TTL ranges on head,
+        revisions, pages and receipts; none on turn registrations) and
+        `DynamoDbStartUpTests` (TTL on the cache table only, repeatable).
+  - [ ] Infrastructure: enable TTL on `Ttl` for the cache table in Terraform
+        ([terraform-updates.md](./terraform-updates.md)).
 
 ### M3. A shared session counter causes false 409s under load
 

@@ -170,6 +170,8 @@ public sealed partial class SessionRepository(
                 ? await repository.ReadAsync<LobbyItem>(command.Id, CacheKeyFactory.LobbySortKey, token)
                 : null;
             var writes = new List<TransactWriteItem>();
+            // Items without an explicit delete path carry a TTL so the cache table cannot grow without bound.
+            var now = clock.GetUtcNow();
             var next = updatingPresence ? observed : checked(observed + 1);
             var terminal = state?.EndedAt != null;
             var retiring = terminal || operation == SessionCommands.Remove;
@@ -221,7 +223,8 @@ public sealed partial class SessionRepository(
                     }
                 }
 
-                writes.Add(Put(new MatchSessionRevisionItem(command.Id, next, Convert.ToBase64String(bytes!)), Absent));
+                var revisionItem = new MatchSessionRevisionItem(command.Id, next, Convert.ToBase64String(bytes!));
+                writes.Add(Put(revisionItem, Absent).ExpireAfter(now, CacheRetention.Sessions));
                 // Publish only a newly completed game round or a terminal match, in the same transaction as its snapshot.
                 var gameRound = CompletedGameRound(previous, state);
                 if (gameRound != 0 || terminal)
@@ -292,7 +295,8 @@ public sealed partial class SessionRepository(
             else
             {
                 // A negative head marks retirement; ordinary commits advance it and update player/count indexes.
-                var headWrite = Put(new MatchSessionHeadItem(command.Id, nextHead), headCondition);
+                // A retired head keeps fencing late writes until it expires with the rest of the session.
+                var headWrite = Put(new MatchSessionHeadItem(command.Id, nextHead), headCondition).ExpireAfter(now, CacheRetention.Sessions);
                 headWrite.Put.ExpressionAttributeValues = headValues;
                 writes.Add(headWrite);
                 IndexChanges(writes, command.Id, previous, terminal ? null : state);
@@ -301,6 +305,7 @@ public sealed partial class SessionRepository(
             var mutation = MutationKey(command);
             mutation["Fingerprint"] = new(fingerprint);
             mutation["Revision"] = Number(committed);
+            CacheRetention.ExpireAfter(mutation, now, CacheRetention.Receipts);
             // Persist the receipt atomically with the mutation so retries can replay its committed revision.
             writes.Add(new() { Put = new() { TableName = _table, Item = mutation, ConditionExpression = Absent } });
 
@@ -546,7 +551,9 @@ public sealed partial class SessionRepository(
         
         // Identical addresses have identical bytes and successors, including on retry.
         var page = new SessionPageItem(request.Id, request.Hash!, chunk.Next, Convert.ToBase64String(bytes));
-        await repository.TransactWriteAsync(DynamoDbTableType.DistCache, [Put(page, null)], token);
+        // Pages of earlier revisions are never deleted explicitly; rewriting a page refreshes its expiry.
+        var pageWrite = Put(page, null).ExpireAfter(clock.GetUtcNow(), CacheRetention.Sessions);
+        await repository.TransactWriteAsync(DynamoDbTableType.DistCache, [pageWrite], token);
         return new(CacheOperationOutcome.Ok);
     }
 

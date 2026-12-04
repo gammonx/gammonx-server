@@ -91,6 +91,16 @@ public class DynamoDbStartUpTests
             {
                 await repository!.SaveAsync(reservation);
                 Assert.Equal(reservation, await repository.ReadAsync<PlayerParticipationItem>(player.Id, reservation.SK, token));
+                // Only the cache table expires items, on its epoch-seconds Ttl attribute.
+                var cacheExpiry = await DescribeTimeToLiveAsync(client!, cacheName, token);
+                Assert.Contains(cacheExpiry.TimeToLiveStatus, new[] { TimeToLiveStatus.ENABLED, TimeToLiveStatus.ENABLING });
+                Assert.Equal("Ttl", cacheExpiry.AttributeName);
+            }
+
+            if (storage)
+            {
+                var storageExpiry = await DescribeTimeToLiveAsync(client!, storageName, token);
+                Assert.Equal(TimeToLiveStatus.DISABLED, storageExpiry.TimeToLiveStatus);
             }
 
             if (storage && cache)
@@ -194,6 +204,12 @@ public class DynamoDbStartUpTests
     private static Dictionary<string, AttributeValue> Key(DistCacheItem item)
     {
         return new() { ["PK"] = new(item.PK), ["SK"] = new(item.SK) };
+    }
+
+    private static async Task<TimeToLiveDescription> DescribeTimeToLiveAsync(IAmazonDynamoDB client, string tableName, CancellationToken token)
+    {
+        var request = new DescribeTimeToLiveRequest { TableName = tableName };
+        return (await client.DescribeTimeToLiveAsync(request, token)).TimeToLiveDescription;
     }
 
     private static async Task DeleteTestTableAsync(IAmazonDynamoDB client, string name)

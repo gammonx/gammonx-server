@@ -48,6 +48,7 @@ internal sealed class DistMatchmakingStub : IAsyncDisposable
     private readonly Dictionary<Uri, Process> _servers = new();
     private readonly ILambdaContext _context;
     private int _cacheRequests;
+    private int _historyWrites;
     private int _dropJoin;
     private string? _dropCommit;
 
@@ -55,6 +56,7 @@ internal sealed class DistMatchmakingStub : IAsyncDisposable
     internal ConcurrentDictionary<Guid, int> RatingReads { get; } = new();
     internal bool FailStatusReads { get; set; }
     internal int CacheRequests => Volatile.Read(ref _cacheRequests);
+    internal int HistoryWrites => Volatile.Read(ref _historyWrites);
     internal Func<CancellationToken, Task>? BeforeTimeoutCommit { get; set; }
     internal HttpClient Gateway { get; } = new();
     internal Guid? DroppedRequest { get; private set; }
@@ -107,6 +109,19 @@ internal sealed class DistMatchmakingStub : IAsyncDisposable
     {
         using var scope = _gateway.Services.CreateScope();
         return await scope.ServiceProvider.GetRequiredService<IDynamoDbRepository>().ReadAsync<T>(id, sortKey, token);
+    }
+
+    internal async Task<List<Dictionary<string, AttributeValue>>> ReadCachePartitionAsync(string partitionKey, CancellationToken token)
+    {
+        var dynamoDb = _gateway.Services.GetRequiredService<IAmazonDynamoDB>();
+        var query = new QueryRequest
+        {
+            TableName = _table,
+            ConsistentRead = true,
+            KeyConditionExpression = "PK = :pk",
+            ExpressionAttributeValues = new() { [":pk"] = new(partitionKey) }
+        };
+        return (await dynamoDb.QueryAsync(query, token)).Items;
     }
 
     internal Task<SQSBatchResponse> DispatchResultsAsync(SQSEvent messages)
@@ -264,6 +279,11 @@ internal sealed class DistMatchmakingStub : IAsyncDisposable
     private async Task DispatchAsync(HttpContext http)
     {
         Interlocked.Increment(ref _cacheRequests);
+        if (http.Request.Path == $"/session/{SessionCommands.WriteHistory}")
+        {
+            Interlocked.Increment(ref _historyWrites);
+        }
+
         if (FailStatusReads && http.Request.Path == $"/lobby/{LobbyCommands.Status}")
         {
             http.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;

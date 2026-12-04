@@ -1,12 +1,15 @@
 ﻿using Amazon.DynamoDBv2;
 using Amazon.DynamoDBv2.Model;
 
+using GammonX.DynamoDb.Items;
+
 namespace GammonX.DynamoDb.Services
 {
 	public static class DynamoDbInitializer
 	{
 		/// <summary>
-        /// Creates each configured table and waits for its indexes to become usable.
+        /// Creates each configured table and waits for its indexes to become usable. The cache table also gets
+        /// TTL enabled on <c>Ttl</c>, so expired receipts, revisions, and history pages are removed.
         /// </summary>
         /// <param name="client">DynamoDB client.</param>
         /// <param name="options">Configured physical table names.</param>
@@ -14,11 +17,16 @@ namespace GammonX.DynamoDb.Services
         /// <returns>A task completing once the tables and indexes are active.</returns>
         public static async Task EnsureTablesExistAsync(IAmazonDynamoDB client, DynamoDbOptions options, CancellationToken cancellationToken = default)
         {
-            foreach (var name in options.GetTableNames().Values)
+            foreach (var (type, name) in options.GetTableNames())
             {
                 if (!string.IsNullOrEmpty(name))
                 {
                     await EnsureTableAsync(client, name, cancellationToken);
+                    // Only the cache holds disposable items; the storage table keeps its records.
+                    if (type == DynamoDbTableType.DistCache)
+                    {
+                        await EnsureTimeToLiveAsync(client, name, cancellationToken);
+                    }
                 }
             }
         }
@@ -66,6 +74,47 @@ namespace GammonX.DynamoDb.Services
 
                 await Task.Delay(TimeSpan.FromMilliseconds(500), token);
             }
+        }
+
+        private static async Task EnsureTimeToLiveAsync(IAmazonDynamoDB client, string tableName, CancellationToken cancellationToken)
+        {
+            var describe = new DescribeTimeToLiveRequest { TableName = tableName };
+            var description = (await client.DescribeTimeToLiveAsync(describe, cancellationToken)).TimeToLiveDescription;
+            var status = description?.TimeToLiveStatus;
+            var active = status == TimeToLiveStatus.ENABLED || status == TimeToLiveStatus.ENABLING;
+            if (active)
+            {
+                if (description!.AttributeName != CacheRetention.TimeToLiveAttribute)
+                {
+                    throw new InvalidOperationException(
+                        $"Table '{tableName}' expires items by '{description.AttributeName}' instead of '{CacheRetention.TimeToLiveAttribute}'.");
+                }
+
+                return;
+            }
+
+            var specification = new TimeToLiveSpecification { Enabled = true, AttributeName = CacheRetention.TimeToLiveAttribute };
+            var update = new UpdateTimeToLiveRequest { TableName = tableName, TimeToLiveSpecification = specification };
+            try
+            {
+                await client.UpdateTimeToLiveAsync(update, cancellationToken);
+            }
+            catch (AmazonDynamoDBException)
+            {
+                // A concurrent initializer may have enabled it in the meantime; anything else is a real failure.
+                if (!await IsTimeToLiveActiveAsync(client, describe, cancellationToken))
+                {
+                    throw;
+                }
+            }
+        }
+
+        private static async Task<bool> IsTimeToLiveActiveAsync(IAmazonDynamoDB client, DescribeTimeToLiveRequest describe, CancellationToken cancellationToken)
+        {
+            var description = (await client.DescribeTimeToLiveAsync(describe, cancellationToken)).TimeToLiveDescription;
+            var status = description?.TimeToLiveStatus;
+            return (status == TimeToLiveStatus.ENABLED || status == TimeToLiveStatus.ENABLING) &&
+                description!.AttributeName == CacheRetention.TimeToLiveAttribute;
         }
 
         private static bool HasKeys(List<KeySchemaElement> keys, string partition, string sort)
