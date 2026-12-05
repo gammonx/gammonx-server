@@ -71,7 +71,7 @@ namespace GammonX.Server.Tests.Hubs
 
             var stubRepoClient = new SimpleRepositoryClient();
 
-            _rankedService = new LocalRankedMatchmakingService(_playerConnRepo, stubRepoClient);
+            _rankedService = new LocalRankedMatchmakingService(_playerConnRepo, stubRepoClient) { BotFallbackGrace = TimeSpan.Zero };
             _botMatchService = new LocalBotMatchmakingService(_playerConnRepo);
             var compositeService = new LocalCompositeMatchmakingService(_playerConnRepo);
             compositeService.AddService(MatchModus.Normal, _normalService);

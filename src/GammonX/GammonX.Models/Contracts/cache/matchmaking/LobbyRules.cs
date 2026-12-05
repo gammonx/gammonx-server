@@ -9,6 +9,9 @@ public static class LobbyRules
     /// <summary>Maximum pre-start lifetime of a published lobby.</summary>
     public static readonly TimeSpan StartTimeout = TimeSpan.FromMinutes(5);
 
+    /// <summary>Minimum time a ranked ticket waits for a human opponent before it is paired with a bot.</summary>
+    public static readonly TimeSpan RankedBotGrace = TimeSpan.FromSeconds(5);
+
     /// <summary>Checks both players' ranked rating windows at the pairing instant.</summary>
     /// <param name="firstRating">First player's rating.</param>
     /// <param name="firstEnqueued">First admission time.</param>

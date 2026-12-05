@@ -21,7 +21,7 @@ public class RankedBotMatchmakingTests
     {
         // Arrange
         var repository = new Mock<IRepositoryClient>();
-        var service = new LocalRankedMatchmakingService(new LocalPlayerConnectionRepository(), repository.Object);
+        var service = new LocalRankedMatchmakingService(new LocalPlayerConnectionRepository(), repository.Object) { BotFallbackGrace = TimeSpan.Zero };
         var playerId = Guid.NewGuid();
         var ticket = await service.JoinQueueAsync(playerId, Key, TestContext.Current.CancellationToken);
         await service.MatchQueuedPlayersAsync(TestContext.Current.CancellationToken);
@@ -54,7 +54,7 @@ public class RankedBotMatchmakingTests
     {
         // Arrange.
         var repository = new Mock<IRepositoryClient>();
-        var service = new LocalRankedMatchmakingService(new LocalPlayerConnectionRepository(), repository.Object);
+        var service = new LocalRankedMatchmakingService(new LocalPlayerConnectionRepository(), repository.Object) { BotFallbackGrace = TimeSpan.Zero };
         var ticket = Enqueue(service, rating);
 
         // Act.
@@ -88,7 +88,7 @@ public class RankedBotMatchmakingTests
         SetRating(repository, BotLevel.Expert, expert, true);
         SetRating(repository, BotLevel.Hard, 1600, false);
         SetRating(repository, BotLevel.Medium, 1600, null);
-        var service = new LocalRankedMatchmakingService(new LocalPlayerConnectionRepository(), repository.Object);
+        var service = new LocalRankedMatchmakingService(new LocalPlayerConnectionRepository(), repository.Object) { BotFallbackGrace = TimeSpan.Zero };
         var ticket = Enqueue(service, 1600);
 
         // Act.
@@ -109,7 +109,7 @@ public class RankedBotMatchmakingTests
         // Arrange.
         var repository = new Mock<IRepositoryClient>();
         SetRating(repository, BotLevel.Easy, 1200, recorded);
-        var service = new LocalRankedMatchmakingService(new LocalPlayerConnectionRepository(), repository.Object);
+        var service = new LocalRankedMatchmakingService(new LocalPlayerConnectionRepository(), repository.Object) { BotFallbackGrace = TimeSpan.Zero };
         var ticket = Enqueue(service, 1200);
 
         // Act.
@@ -124,7 +124,7 @@ public class RankedBotMatchmakingTests
     {
         // Arrange.
         var repository = new Mock<IRepositoryClient>();
-        var service = new LocalRankedMatchmakingService(new LocalPlayerConnectionRepository(), repository.Object);
+        var service = new LocalRankedMatchmakingService(new LocalPlayerConnectionRepository(), repository.Object) { BotFallbackGrace = TimeSpan.Zero };
         var first = await service.JoinQueueAsync(Guid.NewGuid(), Key with { BotLevel = BotLevel.Easy }, TestContext.Current.CancellationToken);
         var second = await service.JoinQueueAsync(Guid.NewGuid(), Key with { BotLevel = BotLevel.Expert }, TestContext.Current.CancellationToken);
 
@@ -144,7 +144,7 @@ public class RankedBotMatchmakingTests
     public async Task IncompatibleCandidateRemainsAvailableToLaterPlayer()
     {
         // Arrange.
-        var service = new LocalRankedMatchmakingService(new LocalPlayerConnectionRepository(), new SimpleRepositoryClient());
+        var service = new LocalRankedMatchmakingService(new LocalPlayerConnectionRepository(), new SimpleRepositoryClient()) { BotFallbackGrace = TimeSpan.Zero };
         var first = Enqueue(service, 800);
         var skipped = Enqueue(service, 1800);
         var partner = Enqueue(service, 820);
@@ -167,7 +167,7 @@ public class RankedBotMatchmakingTests
         var repository = new Mock<IRepositoryClient>();
         SetRating(repository, BotLevel.Medium, 1200, true);
         var connections = new LocalPlayerConnectionRepository();
-        var service = new LocalRankedMatchmakingService(connections, repository.Object);
+        var service = new LocalRankedMatchmakingService(connections, repository.Object) { BotFallbackGrace = TimeSpan.Zero };
         var first = Enqueue(service, 800);
         var second = Enqueue(service, 1800);
 
@@ -192,7 +192,7 @@ public class RankedBotMatchmakingTests
         var repository = new Mock<IRepositoryClient>();
         repository.Setup(value => value.GetRatingAsync(It.IsAny<Guid>(), Key.MatchVariant, Key.MatchType, It.IsAny<CancellationToken>()))
             .Returns(pending.Task);
-        var service = new LocalRankedMatchmakingService(new LocalPlayerConnectionRepository(), repository.Object);
+        var service = new LocalRankedMatchmakingService(new LocalPlayerConnectionRepository(), repository.Object) { BotFallbackGrace = TimeSpan.Zero };
         var ticket = Enqueue(service, 1200);
 
         // Act.
@@ -207,10 +207,31 @@ public class RankedBotMatchmakingTests
     }
 
     [Fact]
-    public async Task ConcurrentPassesPublishOnlyOneLobby()
+    public async Task BotFallbackWaitsForGracePeriod()
     {
         // Arrange.
         var service = new LocalRankedMatchmakingService(new LocalPlayerConnectionRepository(), new SimpleRepositoryClient());
+        var waiting = Enqueue(service, 1200);
+        var expired = Enqueue(service, 1800);
+        expired.EnqueuedAtUtc = DateTime.UtcNow - LobbyRules.RankedBotGrace;
+
+        // Act.
+        await service.MatchQueuedPlayersAsync(TestContext.Current.CancellationToken);
+        var queuedDuringGrace = service.GetTickets().Contains(waiting);
+        var human = Enqueue(service, 1210);
+        await service.MatchQueuedPlayersAsync(TestContext.Current.CancellationToken);
+
+        // Assert.
+        Assert.True(queuedDuringGrace);
+        Assert.Same(GetLobby(service, waiting), GetLobby(service, human));
+        Assert.True(GetLobby(service, expired).Player2!.IsBot);
+    }
+
+    [Fact]
+    public async Task ConcurrentPassesPublishOnlyOneLobby()
+    {
+        // Arrange.
+        var service = new LocalRankedMatchmakingService(new LocalPlayerConnectionRepository(), new SimpleRepositoryClient()) { BotFallbackGrace = TimeSpan.Zero };
         Enqueue(service, 1200);
 
         // Act.
@@ -226,7 +247,7 @@ public class RankedBotMatchmakingTests
         // Arrange.
         var repository = new Mock<IRepositoryClient>();
         SetRating(repository, BotLevel.Easy, 1200, true);
-        var service = new LocalRankedMatchmakingService(new LocalPlayerConnectionRepository(), repository.Object);
+        var service = new LocalRankedMatchmakingService(new LocalPlayerConnectionRepository(), repository.Object) { BotFallbackGrace = TimeSpan.Zero };
         var first = Enqueue(service, 1200);
         var otherVariant = await service.JoinQueueAsync(Guid.NewGuid(), Key with { MatchVariant = MatchVariant.Tavla }, TestContext.Current.CancellationToken);
         var otherType = await service.JoinQueueAsync(Guid.NewGuid(), Key with { MatchType = MatchType.SevenPointGame }, TestContext.Current.CancellationToken);
@@ -247,7 +268,7 @@ public class RankedBotMatchmakingTests
         var repository = new Mock<IRepositoryClient>();
         repository.Setup(value => value.GetRatingAsync(It.IsAny<Guid>(), Key.MatchVariant, Key.MatchType, It.IsAny<CancellationToken>()))
             .ThrowsAsync(new InvalidOperationException("read failed"));
-        var service = new LocalRankedMatchmakingService(new LocalPlayerConnectionRepository(), repository.Object);
+        var service = new LocalRankedMatchmakingService(new LocalPlayerConnectionRepository(), repository.Object) { BotFallbackGrace = TimeSpan.Zero };
         var ticket = Enqueue(service, 1200);
 
         // Act.

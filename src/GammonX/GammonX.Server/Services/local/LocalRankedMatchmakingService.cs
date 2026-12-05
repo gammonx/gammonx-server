@@ -16,6 +16,11 @@ namespace GammonX.Server.Services
         // <inheritdoc />
         public override MatchModus Modus => MatchModus.Ranked;
 
+        /// <summary>
+        /// Gets the time a ticket waits for a human opponent before it is paired with a bot.
+        /// </summary>
+        internal TimeSpan BotFallbackGrace { get; init; } = LobbyRules.RankedBotGrace;
+
         public LocalRankedMatchmakingService(IPlayerConnectionRepository playerConnectionRepository, IRepositoryClient client, LocalMatchParticipation? participation = null)
             : base(playerConnectionRepository, participation)
         {
@@ -70,6 +75,14 @@ namespace GammonX.Server.Services
                         {
                             MatchQueuedTickets(queueKey with { BotLevel = BotLevel.Unknown }, firstTicket, secondTicket);
 
+                            continue;
+                        }
+
+                        // Keep the ticket queued for a short grace period so a human opponent can still join.
+                        var botFallbackDue = DateTime.UtcNow - firstTicket.EnqueuedAtUtc >= BotFallbackGrace;
+                        if (!botFallbackDue)
+                        {
+                            queue.Enqueue(firstTicket.Id);
                             continue;
                         }
 

@@ -48,7 +48,7 @@ namespace GammonX.Server.Tests.Services
             LocalMatchmakingServiceBase mode = modus switch
             {
                 MatchModus.Normal => new LocalNormalMatchmakingService(_connections),
-                MatchModus.Ranked => new LocalRankedMatchmakingService(_connections, repository.Object),
+                MatchModus.Ranked => new LocalRankedMatchmakingService(_connections, repository.Object) { BotFallbackGrace = TimeSpan.Zero },
                 _ => new LocalBotMatchmakingService(_connections)
             };
             var key = new QueueKey(MatchVariant.Backgammon, modus, MatchType.SevenPointGame, BotLevel.Hard);

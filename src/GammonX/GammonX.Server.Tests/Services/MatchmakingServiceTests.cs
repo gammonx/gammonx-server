@@ -25,7 +25,7 @@ namespace GammonX.Server.Tests.Services
             LocalMatchmakingServiceBase mode = modus switch
             {
                 MatchModus.Normal => new LocalNormalMatchmakingService(connections),
-                MatchModus.Ranked => new LocalRankedMatchmakingService(connections, new Mock<IRepositoryClient>().Object),
+                MatchModus.Ranked => new LocalRankedMatchmakingService(connections, new Mock<IRepositoryClient>().Object) { BotFallbackGrace = TimeSpan.Zero },
                 _ => new LocalBotMatchmakingService(connections)
             };
             var matcher = new LocalCompositeMatchmakingService(connections);
@@ -181,7 +181,7 @@ namespace GammonX.Server.Tests.Services
                     It.IsAny<CancellationToken>()))
                 .ReturnsAsync(new PlayerRatingResponseContract { Rating = 1375 });
             
-            var service = new LocalRankedMatchmakingService(new LocalPlayerConnectionRepository(), repository.Object);
+            var service = new LocalRankedMatchmakingService(new LocalPlayerConnectionRepository(), repository.Object) { BotFallbackGrace = TimeSpan.Zero };
             var queueKey = new QueueKey(MatchVariant.Tavli, MatchModus.Ranked, MatchType.FivePointGame, BotLevel.Hard);
 
             var ticket = await service.JoinQueueAsync(playerId, queueKey, TestContext.Current.CancellationToken);
@@ -222,7 +222,7 @@ namespace GammonX.Server.Tests.Services
         {
             // setup services
             var playerConnRepo = new LocalPlayerConnectionRepository();
-            var rankedMatcher = new LocalRankedMatchmakingService(playerConnRepo, new SimpleRepositoryClient());
+            var rankedMatcher = new LocalRankedMatchmakingService(playerConnRepo, new SimpleRepositoryClient()) { BotFallbackGrace = TimeSpan.Zero };
             var normalMatcher = new LocalNormalMatchmakingService(playerConnRepo);
             var botMatcher = new LocalBotMatchmakingService(playerConnRepo);
             var matcher = new LocalCompositeMatchmakingService(playerConnRepo);
@@ -306,7 +306,7 @@ namespace GammonX.Server.Tests.Services
         {
             // setup services
             var playerConnRepo = new LocalPlayerConnectionRepository();
-            var rankedMatcher = new LocalRankedMatchmakingService(playerConnRepo, new SimpleRepositoryClient());
+            var rankedMatcher = new LocalRankedMatchmakingService(playerConnRepo, new SimpleRepositoryClient()) { BotFallbackGrace = TimeSpan.Zero };
             var normalMatcher = new LocalNormalMatchmakingService(playerConnRepo);
             var botMatcher = new LocalBotMatchmakingService(playerConnRepo);
             var matcher = new LocalCompositeMatchmakingService(playerConnRepo);
@@ -356,7 +356,7 @@ namespace GammonX.Server.Tests.Services
         public async Task LongWaitingPlayerEventuallyMatches()
         {
             var playerConnRepo = new LocalPlayerConnectionRepository();
-            var matcher = new LocalRankedMatchmakingService(playerConnRepo, new SimpleRepositoryClient());
+            var matcher = new LocalRankedMatchmakingService(playerConnRepo, new SimpleRepositoryClient()) { BotFallbackGrace = TimeSpan.Zero };
             var queueKey = new QueueKey(MatchVariant.Backgammon, MatchModus.Ranked, MatchType.CashGame, BotLevel.Hard);
 
             var oldPlayer = CreateTicket(queueKey, 1200);
@@ -380,7 +380,7 @@ namespace GammonX.Server.Tests.Services
         {
             // Arrange
             var playerConnRepo = new LocalPlayerConnectionRepository();
-            var matcher = new LocalRankedMatchmakingService(playerConnRepo, new SimpleRepositoryClient());
+            var matcher = new LocalRankedMatchmakingService(playerConnRepo, new SimpleRepositoryClient()) { BotFallbackGrace = TimeSpan.Zero };
             var queueKey = new QueueKey(MatchVariant.Backgammon, MatchModus.Ranked, MatchType.CashGame, BotLevel.Hard);
             var ticket = CreateTicket(queueKey, 1200);
             var lastSeenUtc = DateTime.UtcNow - TimeSpan.FromSeconds(10);
@@ -399,7 +399,7 @@ namespace GammonX.Server.Tests.Services
         public async Task QueueCleansUpExpiredEntries()
         {
             var playerConnRepo = new LocalPlayerConnectionRepository();
-            var matcher = new LocalRankedMatchmakingService(playerConnRepo, new SimpleRepositoryClient());
+            var matcher = new LocalRankedMatchmakingService(playerConnRepo, new SimpleRepositoryClient()) { BotFallbackGrace = TimeSpan.Zero };
             var queueKey = new QueueKey(MatchVariant.Backgammon, MatchModus.Ranked, MatchType.CashGame, BotLevel.Hard);
             var ticket = CreateTicket(queueKey, 1200);
             matcher.Enqueue(ticket);
@@ -554,7 +554,7 @@ namespace GammonX.Server.Tests.Services
         public async Task RankedMatchmakingRatingDifference(double rating1, double rating2, int secondsWaiting)
         {
             var playerConnRepo = new LocalPlayerConnectionRepository();
-            var matcher = new LocalRankedMatchmakingService(playerConnRepo, new SimpleRepositoryClient());
+            var matcher = new LocalRankedMatchmakingService(playerConnRepo, new SimpleRepositoryClient()) { BotFallbackGrace = TimeSpan.Zero };
             var queueKey = new QueueKey(MatchVariant.Backgammon, MatchModus.Ranked, MatchType.CashGame, BotLevel.Hard);
 
             var entry1 = CreateTicket(queueKey, rating1);
@@ -589,7 +589,7 @@ namespace GammonX.Server.Tests.Services
         public async Task RankedOldPlayerExpandsSearchRadius()
         {
             var playerConnRepo = new LocalPlayerConnectionRepository();
-            var matcher = new LocalRankedMatchmakingService(playerConnRepo, new SimpleRepositoryClient());
+            var matcher = new LocalRankedMatchmakingService(playerConnRepo, new SimpleRepositoryClient()) { BotFallbackGrace = TimeSpan.Zero };
             var queueKey = new QueueKey(MatchVariant.Backgammon, MatchModus.Ranked, MatchType.CashGame, BotLevel.Hard);
 
             // we enqueue old player with rating 1500
@@ -615,7 +615,7 @@ namespace GammonX.Server.Tests.Services
         public async Task RankedBothOldPlayersMatch()
         {
             var playerConnRepo = new LocalPlayerConnectionRepository();
-            var matcher = new LocalRankedMatchmakingService(playerConnRepo, new SimpleRepositoryClient());
+            var matcher = new LocalRankedMatchmakingService(playerConnRepo, new SimpleRepositoryClient()) { BotFallbackGrace = TimeSpan.Zero };
             var queueKey = new QueueKey(MatchVariant.Backgammon, MatchModus.Ranked, MatchType.CashGame, BotLevel.Hard);
 
             // we enqueue two old players with different ratings

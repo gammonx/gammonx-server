@@ -256,6 +256,14 @@ internal sealed class DistMatchmakingService(
             }
             else if (queue.Mode == MatchModus.Ranked)
             {
+                // Keep the ticket queued for a short grace period so a human opponent can still join. Later tickets
+                // were already checked against this one, so they only need to look for each other.
+                var botFallbackDue = clock.GetUtcNow() - first.EnqueuedAt >= LobbyRules.RankedBotGrace;
+                if (!botFallbackDue)
+                {
+                    continue;
+                }
+
                 botRatings ??= await RankedBotRatings.GetBotRatingsAsync(ratings, queue.Variant, queue.Type, cancellationToken);
                 level = RankedBotRatings.SelectBotLevel(first.Rating, botRatings);
             }

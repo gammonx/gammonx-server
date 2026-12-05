@@ -204,9 +204,12 @@ enqueue order. The worker claims two tickets and publishes one lobby.
 variant/type queue. The allowed rating difference widens with the wait of the
 later-enqueued ticket: 50 points for under 5 seconds, 100 under 15 seconds,
 200 under 30 seconds, and 400 thereafter. If no eligible human is found in
-that pass, the worker selects a bot difficulty using the player's rating and
-the available bot ratings. There is no separate minimum wait before this bot
-fallback.
+that pass, the ticket stays queued until it has waited at least 5 seconds
+(`LobbyRules.RankedBotGrace`, currently hardcoded), so a human opponent still has
+a chance to join. After that grace period, the first pass without an eligible human selects a bot
+difficulty using the player's rating and the available bot ratings. With the
+two-second worker interval, the bot fallback happens roughly 5 to 7 seconds
+after admission.
 
 In local mode, pairing and reservation updates run under a shared
 participation lock. A lobby is published before its pending tickets are
