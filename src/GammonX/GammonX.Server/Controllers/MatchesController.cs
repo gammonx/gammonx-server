@@ -8,6 +8,8 @@ using GammonX.Server.Services;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 
+using System.Security.Claims;
+
 namespace GammonX.Server.Controllers
 {
     [ApiController]
@@ -35,29 +37,22 @@ namespace GammonX.Server.Controllers
             {
                 var queueKey = new QueueKey(req.MatchVariant, req.MatchModus, req.MatchType, req.BotLevel ?? BotLevel.Unknown);
                 var matchMakingService = _serviceProvider.GetRequiredKeyedService<IMatchmakingService>(queueKey.MatchModus);
-                // TODO: we have to check if the requesting player is already part of an active match
-                // if yes he may corrupt the player connection repository entry
-                var queueEntry = await matchMakingService.JoinQueueAsync(req.PlayerId, queueKey);
-                
-                RequestQueueEntryPayload payload;
-                if (req.MatchModus == MatchModus.Bot && matchMakingService.TryFindMatchLobby(queueEntry.Id, out var lobby) && lobby != null)
+
+                if (!IsCaller(req.PlayerId))
                 {
-                    // we can directly return a proper match lobby id for bot modus joins
-                    payload = lobby.ToPayload();
-                }
-                else
-                {
-                    payload = queueEntry.ToPayload();
+                    return Forbid();
                 }
 
-                var response = new ResponseContract<RequestQueueEntryPayload>("OK", payload);
+                var ticket = await matchMakingService.JoinQueueAsync(req.PlayerId, queueKey, HttpContext.RequestAborted);
+                // Clients expect a queue ID from every join, even for an immediately paired bot lobby;
+                // the first status poll then returns the match ID.
+                var payload = ticket.ToPayload();
+                var response = new ResponseContract<RequestTicketPayload>("OK", payload);
                 return Ok(response);
             }
-            catch (Exception e)
+            catch (Exception e) when (!HttpContext.RequestAborted.IsCancellationRequested)
             {
-                var payload = new RequestErrorPayload("JOIN_ERROR", e.Message);
-                var response = new ResponseContract<RequestErrorPayload>("ERROR", payload);
-                return BadRequest(response);
+                return MatchmakingError("JOIN_ERROR", e);
             }
         }
 
@@ -67,69 +62,108 @@ namespace GammonX.Server.Controllers
             try
             {
                 var matchMakingService = _serviceProvider.GetRequiredKeyedService<IMatchmakingService>(req.MatchModus);
-                if (matchMakingService.TryFindQueueEntry(queueId, out var queueEntry) && 
-                    queueEntry != null &&
-                    await matchMakingService.LeaveQueueAsync(queueEntry))
+                if (!IsCaller(req.PlayerId))
                 {
-                    var payload = queueEntry.ToPayload();
-                    payload.Status = QueueEntryStatus.Discarded;
-                    var response = new ResponseContract<RequestQueueEntryPayload>("OK", payload);
+                    return Forbid();
+                }
+                if (await matchMakingService.FindPendingAsync(req.PlayerId, queueId, renew: false, HttpContext.RequestAborted) is { } ticket &&
+                    await matchMakingService.LeaveQueueAsync(ticket, HttpContext.RequestAborted))
+                {
+                    var payload = ticket.ToPayload();
+                    payload.Status = TicketStatus.Discarded;
+                    var response = new ResponseContract<RequestTicketPayload>("OK", payload);
                     return Ok(response);
                 }
-                if (matchMakingService.TryFindMatchLobby(queueId, out _))
+                if (await matchMakingService.FindParticipantMatchAsync(req.PlayerId, queueId, HttpContext.RequestAborted) is Guid matchId)
                 {
-                    var payloadError = new RequestErrorPayload("QUEUE_ERROR", "Unable to cancel the queue entry. Matchlobby was already created");
+                    // Before the start, cancelling abandons the lobby for both players so neither stays reserved.
+                    var lobbyCleanup = _serviceProvider.GetRequiredService<LobbyCleanupService>();
+                    if (await lobbyCleanup.TryCancelUnstartedAsync(matchId, HttpContext.RequestAborted))
+                    {
+                        var payload = new RequestTicketPayload { QueueId = queueId, MatchId = matchId, Status = TicketStatus.Discarded };
+                        var response = new ResponseContract<RequestTicketPayload>("OK", payload);
+                        return Ok(response);
+                    }
+
+                    var payloadError = new RequestErrorPayload("QUEUE_ERROR", "Unable to cancel the ticket. The match has already started.");
                     var responseError = new ResponseContract<RequestErrorPayload>("ERROR", payloadError);
                     return BadRequest(responseError);
                 }
 
-                var error = new RequestErrorPayload("QUEUE_ERROR", "No queue entry found with the given queue id");
+                var error = new RequestErrorPayload("QUEUE_ERROR", "No ticket found with the given queue id");
                 return BadRequest(new ResponseContract<RequestErrorPayload>("ERROR", error));
             }
-            catch (Exception e)
+            catch (Exception e) when (!HttpContext.RequestAborted.IsCancellationRequested)
             {
-                var payload = new RequestErrorPayload("QUEUE_ERROR", e.Message);
-                var response = new ResponseContract<RequestErrorPayload>("ERROR", payload);
-                return BadRequest(response);
+                return MatchmakingError("QUEUE_ERROR", e);
             }
         }
 
         [HttpPost("queues/{queueId}")]
-        public IActionResult GetStatusAsync([FromRoute] Guid queueId, [FromBody] StatusRequest req)
+        public async Task<IActionResult> GetStatusAsync([FromRoute] Guid queueId, [FromBody] StatusRequest req)
         {
             try
             {
                 var matchMakingService = _serviceProvider.GetRequiredKeyedService<IMatchmakingService>(req.MatchModus);
                 // A missing pending entry can already have a published lobby under the same ID.
-                if (matchMakingService.TryFindQueueEntry(queueId, out var queueEntry) && queueEntry != null)
+                if (!IsCaller(req.PlayerId))
                 {
-                    // renew TTL
-                    matchMakingService.TouchQueueEntry(queueId);
-                    // match lobby was not yet created, return queue id
-                    var payload = queueEntry.ToPayload();
-                    var response = new ResponseContract<RequestQueueEntryPayload>("OK", payload);
+                    return Forbid();
+                }
+                if (await matchMakingService.FindPendingAsync(req.PlayerId, queueId, renew: true, HttpContext.RequestAborted) is { } ticket)
+                {
+                    var payload = ticket.ToPayload();
+                    var response = new ResponseContract<RequestTicketPayload>("OK", payload);
                     return Ok(response);
                 }
 
-                if (matchMakingService.TryFindMatchLobby(queueId, out var matchLobby) && matchLobby != null)
+                if (await matchMakingService.FindParticipantMatchAsync(req.PlayerId, queueId, HttpContext.RequestAborted) is Guid matchId)
                 {
-                    var payload = matchLobby.ToPayload();
-                    var response = new ResponseContract<RequestQueueEntryPayload>("OK", payload);
+                    var payload = Matched(matchId);
+                    var response = new ResponseContract<RequestTicketPayload>("OK", payload);
                     
                     return Ok(response);
                 }
 
-                var payloadError = new RequestErrorPayload("QUEUE_ERROR", "No queue entry or match lobby found with the given queue id");
+                var payloadError = new RequestErrorPayload("QUEUE_ERROR", "No ticket or match lobby found with the given queue id");
                 var responseError = new ResponseContract<RequestErrorPayload>("ERROR", payloadError);
                 
                 return BadRequest(responseError);
             }
-            catch (Exception e)
+            catch (Exception e) when (!HttpContext.RequestAborted.IsCancellationRequested)
             {
-                var payload = new RequestErrorPayload("QUEUE_ERROR", e.Message);
-                var response = new ResponseContract<RequestErrorPayload>("ERROR", payload);
-                return BadRequest(response);
+                return MatchmakingError("QUEUE_ERROR", e);
             }
+        }
+
+        private IActionResult MatchmakingError(string code, Exception error)
+        {
+            if (error is HttpRequestException or IOException or OperationCanceledException or System.Text.Json.JsonException)
+            {
+                var unavailable = new RequestErrorPayload(code, "The matchmaking service is temporarily unavailable.");
+                return StatusCode(StatusCodes.Status503ServiceUnavailable, new ResponseContract<RequestErrorPayload>("ERROR", unavailable));
+            }
+
+            return BadRequest(new ResponseContract<RequestErrorPayload>("ERROR", new RequestErrorPayload(code, error.Message)));
+        }
+
+        private static RequestTicketPayload Matched(Guid matchId)
+        {
+            return new() { MatchId = matchId, Status = TicketStatus.OpponentFound };
+        }
+
+        private bool IsCaller(Guid playerId)
+        {
+            var user = HttpContext.User;
+            if (user.Identity?.IsAuthenticated != true)
+            {
+                // The development policy permits callers without a signed-in identity.
+                return true;
+            }
+
+            var claim = user.FindFirst("playerId") ?? user.FindFirst(ClaimTypes.NameIdentifier) ?? user.FindFirst("sub");
+
+            return Guid.TryParse(claim?.Value, out var caller) && caller == playerId;
         }
     }
 }

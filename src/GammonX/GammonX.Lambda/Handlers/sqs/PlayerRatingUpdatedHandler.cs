@@ -27,7 +27,7 @@ namespace GammonX.Lambda.Handlers
         private const int MaxRatingUpdateAttempts = 3;
 
         /// <summary>
-        /// Default constructor for container based lambda execution. 
+        /// Default constructor for container based lambda execution.
         /// This constructor is used by Lambda to construct the instance. When invoked in a Lambda environment
         /// the AWS credentials will come from the IAM role associated with the function and the AWS region will be set to the
         /// region the Lambda function is executed in.
@@ -98,11 +98,6 @@ namespace GammonX.Lambda.Handlers
 			var wonMatchItem = wonMatch.ToMatch(wonParsedHistory);
             var lostMatchItem = lostMatch.ToMatch(wonParsedHistory);
 
-            if (Repo is not IDynamoDbTransactionWriter transactionWriter)
-            {
-                throw new InvalidOperationException("Rating persistence requires transaction support.");
-            }
-
             return await ExecuteRatingUpdateAsync(
                 wonMatch.Id,
                 () => GetRatingPeriodStateAsync(Repo, wonMatch.PlayerId, lostMatch.PlayerId, periodSk),
@@ -117,7 +112,7 @@ namespace GammonX.Lambda.Handlers
                         DynamoDbPutOperation.Create(loserResult.Period, "attribute_not_exists(PK)")
                     ];
                 },
-                operations => transactionWriter.TransactPutAsync(operations));
+                operations => Repo.TransactPutAsync(operations));
 		}
 
         internal static async Task<bool> ExecuteRatingUpdateAsync(
@@ -198,16 +193,9 @@ namespace GammonX.Lambda.Handlers
             Guid loserId,
             string periodSk)
         {
-            var winnerPeriods = await GetItemsAsync<RatingPeriodItem>(repo, winnerId, periodSk);
-            var loserPeriods = await GetItemsAsync<RatingPeriodItem>(repo, loserId, periodSk);
+            var winnerPeriods = await repo.GetItemsConsistentlyAsync<RatingPeriodItem>(winnerId, periodSk);
+            var loserPeriods = await repo.GetItemsConsistentlyAsync<RatingPeriodItem>(loserId, periodSk);
             return (winnerPeriods.Any(), loserPeriods.Any());
-        }
-
-        private static Task<IEnumerable<T>> GetItemsAsync<T>(IDynamoDbRepository repo, Guid id, string sk)
-        {
-            return repo is IDynamoDbConsistentReader consistentReader
-                ? consistentReader.GetItemsConsistentlyAsync<T>(id, sk)
-                : repo.GetItemsAsync<T>(id, sk);
         }
 	}
 }

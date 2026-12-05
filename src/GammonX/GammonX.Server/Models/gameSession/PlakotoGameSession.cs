@@ -1,4 +1,5 @@
-﻿using GammonX.Engine.Models;
+using GammonX.Models.Contracts;
+using GammonX.Engine.Models;
 using GammonX.Engine.Services;
 
 using GammonX.Models.Enums;
@@ -12,6 +13,11 @@ namespace GammonX.Server.Models
 	/// </summary>
 	public sealed class PlakotoGameSession : GameSessionImpl
 	{
+        internal PlakotoGameSession(Guid matchId, GameSessionState state, IBoardService boardService, IDiceService diceService)
+            : base(matchId, state, boardService, diceService)
+        {
+        }
+
 		private PlakotoGameSession(PlakotoGameSession source) : base(source)
 		{
 			// pass

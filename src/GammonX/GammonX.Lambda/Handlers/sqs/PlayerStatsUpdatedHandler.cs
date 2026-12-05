@@ -119,9 +119,7 @@ namespace GammonX.Lambda.Handlers
 			if (sourceMatch == null)
 			{
 				// We first fall back to a consistent read to try and retrieve the source match.
-				var consistentlyReadMatches = Repo is IDynamoDbConsistentReader consistentReader
-					? await consistentReader.GetItemsConsistentlyAsync<MatchItem>(newMatchId, matchItemFactory.SKPrefix)
-					: Enumerable.Empty<MatchItem>();
+				var consistentlyReadMatches = await Repo.GetItemsConsistentlyAsync<MatchItem>(newMatchId, matchItemFactory.SKPrefix);
 
 				sourceMatch = (consistentlyReadMatches ?? Enumerable.Empty<MatchItem>())
 					.Where(match => match is not null)
@@ -158,14 +156,9 @@ namespace GammonX.Lambda.Handlers
             // We set the EndedAt time stamp as the marker in order to identify if the stat update is stale or a duplicate.
 			playerStatsItem.SourceMatchEndedAt = sourceMatch.EndedAt;
 
-			if (Repo is not IDynamoDbTransactionWriter transactionWriter)
-			{
-				throw new InvalidOperationException("Stats persistence requires transaction support.");
-			}
-
 			try
 			{
-				await transactionWriter.TransactPutAsync([CreateStatsPutOperation(playerStatsItem)]);
+				await Repo.TransactPutAsync([CreateStatsPutOperation(playerStatsItem)]);
 			}
 			catch (TransactionCanceledException)
 			{
@@ -201,9 +194,7 @@ namespace GammonX.Lambda.Handlers
 
 		internal static async Task<bool> IsStaleOrDuplicateAsync(IDynamoDbRepository repo, PlayerStatsItem candidate)
 		{
-			var existingItems = repo is IDynamoDbConsistentReader consistentReader
-				? await consistentReader.GetItemsConsistentlyAsync<PlayerStatsItem>(candidate.PlayerId, candidate.SK)
-				: await repo.GetItemsAsync<PlayerStatsItem>(candidate.PlayerId, candidate.SK);
+			var existingItems = await repo.GetItemsConsistentlyAsync<PlayerStatsItem>(candidate.PlayerId, candidate.SK);
 
 			var existing = existingItems.SingleOrDefault();
 

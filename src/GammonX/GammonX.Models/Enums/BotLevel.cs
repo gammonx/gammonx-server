@@ -32,6 +32,21 @@
     /// </summary>
     public static class BotLevelExtensions
     {
+        /// <summary>Gets the stable participant used in lobbies and historical ratings.</summary>
+        /// <param name="level">Bot difficulty.</param>
+        /// <returns>The reserved player identifier.</returns>
+        public static Guid GetPlayerId(this BotLevel level)
+        {
+            return level switch
+            {
+                BotLevel.Easy => new Guid("3ab8c995-d304-4680-a106-fbc4c56d4e99"),
+                BotLevel.Medium => new Guid("94c286c5-ee56-4991-8da0-83e2cb21c440"),
+                BotLevel.Hard => new Guid("5320200d-2c28-4d02-a2eb-e4e739ae0ac6"),
+                BotLevel.Expert => new Guid("43557e28-09c4-4625-8c29-9001f0b61ea6"),
+                _ => throw new ArgumentException("Unknown bot level provided.", nameof(level))
+            };
+        }
+
         /// <summary>
         /// Converts the bot level to its corresponding search depth.
         /// </summary>

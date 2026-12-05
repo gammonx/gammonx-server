@@ -3,6 +3,7 @@ using GammonX.Engine.Models;
 using GammonX.Engine.Services;
 
 using GammonX.Models;
+using GammonX.Models.Contracts;
 using GammonX.Models.Enums;
 
 using GammonX.Server.Contracts;
@@ -71,6 +72,43 @@ namespace GammonX.Server.Models
 				return Math.Max(0L, elapsedTicks / TimeSpan.TicksPerMillisecond);
 			}
 		}
+
+        internal GameSessionState Capture(Guid black)
+        {
+            var state = new GameSessionState
+            {
+                Inverted = ActivePlayer == black, OtherPlayer = OtherPlayer, StartedAt = StartedAt, EndedAt = EndedAt,
+                Winner = Result.WinnerId, WinnerResult = Result.WinnerResult, LoserResult = Result.LoserResult,
+                Points = Result.Points, Undo = ActiveUndoStack.Reverse().Select(step => new UndoStep(step.From, step.To, step.DieIndex)).ToArray(),
+                Events = BoardModel.History.Events.Reverse().Select(BoardEventMapping.Capture).ToArray()
+            };
+            EventGameStatePayload.Populate(state, this, state.Inverted);
+            return state;
+        }
+
+        internal GameSessionImpl(Guid matchId, GameSessionState state, IBoardService boardService, IDiceService diceService)
+        {
+            Id = state.Id;
+            MatchId = matchId;
+            Modus = state.Modus;
+            BoardService = boardService;
+            DiceService = diceService;
+            var board = boardService.CreateBoard(state.BoardState);
+            BoardModel = state.Inverted ? board.InvertBoard() : board;
+            foreach (var entry in state.Events)
+            {
+                BoardModel.History.Events.Push(entry.Restore());
+            }
+            ActivePlayer = state.ActiveTurn;
+            OtherPlayer = state.OtherPlayer;
+            TurnNumber = state.TurnNumber;
+            Phase = state.Phase;
+            StartedAt = state.StartedAt;
+            EndedAt = state.EndedAt;
+            Result = new(state.Winner, state.WinnerResult, state.LoserResult, state.Points);
+            DiceRolls = [.. state.DiceRolls];
+            ActiveUndoStack = new(state.Undo.Select(step => (step.From, step.To, step.DieIndex)));
+        }
 
 		private protected GameSessionImpl(GameSessionImpl source)
 		{

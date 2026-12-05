@@ -1,4 +1,4 @@
-﻿using GammonX.Models.Contracts;
+using GammonX.Models.Contracts;
 
 using GammonX.Engine.Models;
 using GammonX.Engine.Extensions;
@@ -12,43 +12,16 @@ using System.Runtime.Serialization;
 namespace GammonX.Server.Contracts
 {
 	[DataContract]
-	public sealed class EventGameStatePayload : EventPayloadBase
+	public sealed class EventGameStatePayload : GameStatePayload
 	{
 		private const bool FullMoveSequences = false;
 
-		[DataMember(Name = "modus")]
-		public GameModus Modus { get; set; }
-
-		[DataMember(Name = "matchId")]
-		public Guid MatchId { get; set; }
-
-		[DataMember(Name = "id")]
-		public Guid Id { get; set; }
-
-		[DataMember(Name = "phase")]
-		public GamePhase Phase { get; set; }
-
-		[DataMember(Name = "activeTurn")]
-		public Guid ActiveTurn { get; set; }
-
-		[DataMember(Name = "turnNumber")]
-		public int TurnNumber { get; set; }
-
-        /// <summary>
-        /// Gets or sets the dice rolls of the current turn.
-        /// </summary>
-        [DataMember(Name = "diceRolls")]
-		public DiceRollContract[] DiceRolls { get; set; }
-
-        /// <summary>
+		        /// <summary>
         /// Gets or sets the recipients move hints. Direct hints contain one legal command per sequence.
         /// A waiting player receives an empty array.
         /// </summary>
 		[DataMember(Name = "moveSequences")]
 		public MoveSequenceModel[] MoveSequences { get; set; }
-
-		[DataMember(Name = "boardState")]
-		public BoardModelContract BoardState { get; set; }
 
 		public EventGameStatePayload(params string[] allowedCommands) : base(allowedCommands)
 		{
@@ -117,6 +90,16 @@ namespace GammonX.Server.Contracts
 			bool inverted, 
 			params string[] allowedCommands)
 		{
+            var payload = new EventGameStatePayload(allowedCommands)
+            {
+                MoveSequences = moveSequences?.ToContract(inverted, model.Modus) ?? []
+            };
+            Populate(payload, model, inverted);
+            return payload;
+        }
+
+        internal static void Populate(GameStatePayload payload, IGameSessionModel model, bool inverted)
+        {
 			var boardState = model.BoardModel.ToContract(inverted);
             
 			// Responses may outlive the repository read; never expose stored arrays.
@@ -126,18 +109,14 @@ namespace GammonX.Server.Contracts
                 boardState.PinnedFields = boardState.PinnedFields?.ToArray();
             }
 
-			return new EventGameStatePayload(allowedCommands)
-			{
-				Modus = model.Modus,
-				MatchId = model.MatchId,
-				Id = model.Id,
-				Phase = model.Phase,
-				ActiveTurn = model.ActivePlayer,
-				TurnNumber = model.TurnNumber,
-				DiceRolls = ((DiceRollsModel)model.DiceRolls.Clone()).ToArray(),
-				MoveSequences = moveSequences?.ToContract(inverted, model.Modus) ?? [],
-				BoardState = boardState,
-			};
-		}
-	}
+            payload.Id = model.Id;
+            payload.MatchId = model.MatchId;
+            payload.Modus = model.Modus;
+            payload.Phase = model.Phase;
+            payload.ActiveTurn = model.ActivePlayer;
+            payload.TurnNumber = model.TurnNumber;
+            payload.BoardState = boardState;
+            payload.DiceRolls = ((DiceRollsModel)model.DiceRolls.Clone()).ToArray();
+        }
+    }
 }

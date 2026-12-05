@@ -1,4 +1,4 @@
-﻿using Amazon.DynamoDBv2;
+using Amazon.DynamoDBv2;
 using Amazon.DynamoDBv2.DataModel;
 using Amazon.DynamoDBv2.Model;
 
@@ -8,25 +8,41 @@ using Microsoft.Extensions.Options;
 
 namespace GammonX.DynamoDb.Repository
 {
-	// <inheritdoc />
-	public class DynamoDbRepository : IDynamoDbRepository, IDynamoDbBatchWriter, IDynamoDbTransactionWriter, IDynamoDbConsistentReader
+	/// <inheritdoc />
+	public class DynamoDbRepository : IDynamoDbRepository
 	{
 		private const int MaxBatchWriteAttempts = 5;
 
 		private readonly IAmazonDynamoDB _client;
 
-		private readonly string _tableName;
+		private readonly IReadOnlyDictionary<DynamoDbTableType, string> _tables;
 
-		public DynamoDbRepository(IAmazonDynamoDB client, IDynamoDBContext context, IOptions<DynamoDbOptions> options)
+		/// <summary>Routes operations using the table assigned to each item factory.</summary>
+		/// <param name="client">DynamoDB client.</param>
+		/// <param name="tables">Configured physical names indexed by logical table.</param>
+		public DynamoDbRepository(IAmazonDynamoDB client, IReadOnlyDictionary<DynamoDbTableType, string> tables)
 		{
 			_client = client;
-			_ = context;
-			_tableName = options.Value.DYNAMODB_TABLENAME;
+			_tables = tables;
+		}
+
+		/// <summary>
+		/// Constructs the repository from the existing context and options registration.
+		/// </summary>
+		/// <param name="client">DynamoDB client.</param>
+		/// <param name="context">Existing DynamoDB context.</param>
+		/// <param name="options">Configured table names.</param>
+		public DynamoDbRepository(
+			IAmazonDynamoDB client,
+			IDynamoDBContext context,
+			IOptions<DynamoDbOptions> options)
+			: this(client, options.Value.GetTableNames())
+		{
 		}
 
 		#region Generic ItemType
 
-		// <inheritdoc />
+		/// <inheritdoc />
 		public async Task<IEnumerable<T>> GetItemsAsync<T>(Guid pkId)
 		{
 			var factory = ItemFactoryCreator.Create<T>();
@@ -34,8 +50,8 @@ namespace GammonX.DynamoDb.Repository
 			var sk = factory.SKPrefix;
 			var request = new QueryRequest
 			{
-				TableName = _tableName,
-				KeyConditionExpression = "PK = :pk and begins_with(SK, :skPrefix)",
+				TableName = TableName(factory.TableType),
+				KeyConditionExpression = $"{KeyAttributes.PK} = :pk and begins_with({KeyAttributes.SK}, :skPrefix)",
 				ExpressionAttributeValues = new Dictionary<string, AttributeValue>
 				{
 					{ ":pk", new AttributeValue(pk) },
@@ -45,37 +61,19 @@ namespace GammonX.DynamoDb.Repository
 			return await QueryAllAsync(request, factory);
 		}
 
-		// <inheritdoc />
+		/// <inheritdoc />
 		public async Task<IEnumerable<T>> GetItemsAsync<T>(Guid pkId, string sk)
 		{
 			return await GetItemsAsync<T>(pkId, sk, false);
 		}
 
-		// <inheritdoc />
+		/// <inheritdoc />
 		public async Task<IEnumerable<T>> GetItemsConsistentlyAsync<T>(Guid pkId, string sk)
 		{
 			return await GetItemsAsync<T>(pkId, sk, true);
 		}
 
-		private async Task<IEnumerable<T>> GetItemsAsync<T>(Guid pkId, string sk, bool consistentRead)
-		{
-			var factory = ItemFactoryCreator.Create<T>();
-			var pk = string.Format(factory.PKFormat, pkId);
-			var request = new QueryRequest
-			{
-				TableName = _tableName,
-				ConsistentRead = consistentRead,
-				KeyConditionExpression = "PK = :pk and begins_with(SK, :skPrefix)",
-				ExpressionAttributeValues = new Dictionary<string, AttributeValue>
-				{
-					{ ":pk", new AttributeValue(pk) },
-					{ ":skPrefix", new AttributeValue(sk) }
-				}
-			};
-			return await QueryAllAsync(request, factory);
-		}
-
-		// <inheritdoc />
+		/// <inheritdoc />
 		public async Task<IEnumerable<T>> GetItemsByGSIPKAsync<T>(Guid gsi1PkId)
 		{
 			var factory = ItemFactoryCreator.Create<T>();
@@ -83,9 +81,9 @@ namespace GammonX.DynamoDb.Repository
 			var gsi1SK = factory.GSI1SKPrefix;
 			var request = new QueryRequest
 			{
-				TableName = _tableName,
+				TableName = TableName(factory.TableType),
 				IndexName = "GSI1",
-				KeyConditionExpression = "GSI1PK = :gsi1pk and begins_with(GSI1SK, :gsi1skPrefix)",
+				KeyConditionExpression = $"{KeyAttributes.GSI1PK} = :gsi1pk and begins_with({KeyAttributes.GSI1SK}, :gsi1skPrefix)",
 				ExpressionAttributeValues = new Dictionary<string, AttributeValue>
 				{
 					{ ":gsi1pk", new AttributeValue(gsi1PK) },
@@ -95,16 +93,16 @@ namespace GammonX.DynamoDb.Repository
 			return await QueryAllAsync(request, factory);
 		}
 
-		// <inheritdoc />
+		/// <inheritdoc />
 		public async Task<IEnumerable<T>> GetItemsByGSIPKAsync<T>(Guid gsi1PkId, string gsi1Sk)
 		{
 			var factory = ItemFactoryCreator.Create<T>();
 			var gsi1PK = string.Format(factory.GSI1PKFormat, gsi1PkId);
 			var request = new QueryRequest
 			{
-				TableName = _tableName,
+				TableName = TableName(factory.TableType),
 				IndexName = "GSI1",
-				KeyConditionExpression = "GSI1PK = :gsi1pk and begins_with(GSI1SK, :gsi1sk)",
+				KeyConditionExpression = $"{KeyAttributes.GSI1PK} = :gsi1pk and begins_with({KeyAttributes.GSI1SK}, :gsi1sk)",
 				ExpressionAttributeValues = new Dictionary<string, AttributeValue>
 				{
 					{ ":gsi1pk", new AttributeValue(gsi1PK) },
@@ -114,36 +112,37 @@ namespace GammonX.DynamoDb.Repository
 			return await QueryAllAsync(request, factory);
 		}
 
-		// <inheritdoc />
+		/// <inheritdoc />
 		public async Task SaveAsync<T>(T item)
 		{
 			var factory = ItemFactoryCreator.Create<T>();
 			var itemDict = factory.CreateItem(item);
 			var request = new PutItemRequest
 			{
-				TableName = _tableName,
+				TableName = TableName(factory.TableType),
 				Item = itemDict
 			};
 			await _client.PutItemAsync(request);
 		}
 
-		// <inheritdoc />
+		/// <inheritdoc />
 		public async Task<bool> DeleteAsync<T>(Guid pkId, string sk)
 		{
 			var factory = ItemFactoryCreator.Create<T>();
 			var deletePlayerReq = new DeleteItemRequest
 			{
-				TableName = _tableName,
+				TableName = TableName(factory.TableType),
 				Key = CreateKey(factory, pkId, sk)
 			};
 			var response = await _client.DeleteItemAsync(deletePlayerReq);
 			return response.HttpStatusCode == System.Net.HttpStatusCode.OK;
 		}
 
-		// <inheritdoc />
+		/// <inheritdoc />
 		public async Task BatchDeleteAsync<T>(IEnumerable<(Guid PkId, string Sk)> keys)
 		{
 			var factory = ItemFactoryCreator.Create<T>();
+			var tableName = TableName(factory.TableType);
 			var writeRequests = keys.Select(key => new WriteRequest
 			{
 				DeleteRequest = new DeleteRequest
@@ -159,17 +158,19 @@ namespace GammonX.DynamoDb.Repository
 				for (var attempt = 1; pending.Count > 0; attempt++)
 				{
 					if (attempt > MaxBatchWriteAttempts)
+					{
 						throw new InvalidOperationException($"Failed to delete {pending.Count} '{typeof(T).Name}' items after {MaxBatchWriteAttempts} attempts.");
+					}
 
 					var response = await _client.BatchWriteItemAsync(new BatchWriteItemRequest
 					{
 						RequestItems = new Dictionary<string, List<WriteRequest>>
 						{
-							{ _tableName, pending }
+							{ tableName, pending }
 						}
 					});
-                    
-					pending = response.UnprocessedItems.TryGetValue(_tableName, out var unprocessed)
+
+					pending = response.UnprocessedItems.TryGetValue(tableName, out var unprocessed)
 						? unprocessed
 						: [];
 
@@ -182,40 +183,136 @@ namespace GammonX.DynamoDb.Repository
 			}
 		}
 
-		// <inheritdoc />
+		/// <inheritdoc />
 		public async Task TransactPutAsync(IEnumerable<DynamoDbPutOperation> operations)
 		{
-			var transactionItems = operations.Select(operation =>
+			var puts = operations.ToList();
+			if (puts.Count is 0 or > 100)
+			{
+				throw new ArgumentOutOfRangeException(nameof(operations));
+			}
+
+			var tableType = puts[0].TableType;
+			if (puts.Any(put => put.TableType != tableType))
+			{
+				throw new ArgumentException("A transaction must target one logical table.", nameof(operations));
+			}
+
+			var tableName = TableName(tableType);
+			var transactionItems = puts.Select(operation =>
 			{
 				var put = new Put
 				{
-					TableName = _tableName,
+					TableName = tableName,
 					Item = operation.Item,
 					ConditionExpression = operation.ConditionExpression
 				};
 
 				if (operation.ExpressionAttributeNames.Count > 0)
 				{
-                    put.ExpressionAttributeNames = new Dictionary<string, string>(operation.ExpressionAttributeNames);
+					put.ExpressionAttributeNames = new Dictionary<string, string>(operation.ExpressionAttributeNames);
 				}
 
 				if (operation.ExpressionAttributeValues.Count > 0)
 				{
-                    put.ExpressionAttributeValues = new Dictionary<string, AttributeValue>(operation.ExpressionAttributeValues);
+					put.ExpressionAttributeValues = new Dictionary<string, AttributeValue>(operation.ExpressionAttributeValues);
 				}
 
 				return new TransactWriteItem { Put = put };
 			}).ToList();
 
-			if (transactionItems.Count is 0 or > 100)
+			await TransactWriteAsync(tableType, transactionItems);
+		}
+
+		/// <inheritdoc />
+		public Task TransactWriteAsync(
+			DynamoDbTableType tableType,
+			IReadOnlyCollection<TransactWriteItem> operations,
+			CancellationToken cancellationToken = default)
+		{
+			var tableName = TableName(tableType);
+			ArgumentNullException.ThrowIfNull(operations);
+
+			if (operations.Count is 0 or > 100)
 			{
-                throw new ArgumentOutOfRangeException(nameof(operations), "A DynamoDB transaction must contain between 1 and 100 operations.");
+				throw new ArgumentOutOfRangeException(nameof(operations), "A DynamoDB transaction must contain between 1 and 100 operations.");
 			}
 
-			await _client.TransactWriteItemsAsync(new TransactWriteItemsRequest
+			foreach (var item in operations)
 			{
-				TransactItems = transactionItems
-			});
+				if ((item.Put != null && item.Put.TableName != tableName) ||
+					(item.Update != null && item.Update.TableName != tableName) ||
+					(item.Delete != null && item.Delete.TableName != tableName) ||
+					(item.ConditionCheck != null && item.ConditionCheck.TableName != tableName))
+				{
+					throw new ArgumentException("Transaction actions must target the configured table.", nameof(operations));
+				}
+			}
+
+			return _client.TransactWriteItemsAsync(new TransactWriteItemsRequest { TransactItems = operations.ToList() }, cancellationToken);
+		}
+
+		/// <inheritdoc />
+		public async Task<T?> ReadAsync<T>(Guid partitionId, string sortKey, CancellationToken cancellationToken = default) where T : class
+		{
+			var factory = ItemFactoryCreator.Create<T>();
+			var result = await _client.GetItemAsync(new GetItemRequest
+			{
+				TableName = TableName(factory.TableType),
+				Key = CreateKey(factory, partitionId, sortKey),
+				ConsistentRead = true
+			}, cancellationToken);
+			return result.Item is { Count: > 0 } ? factory.CreateItem(result.Item) : null;
+		}
+
+		/// <inheritdoc />
+		public Task<QueryResponse> QueryIndexPageAsync<T>(string partition, int limit, string? upperBound = null,
+			Dictionary<string, AttributeValue>? cursor = null, CancellationToken cancellationToken = default)
+		{
+			ArgumentOutOfRangeException.ThrowIfNegativeOrZero(limit);
+			var request = new QueryRequest
+			{
+				TableName = TableName(ItemFactoryCreator.Create<T>().TableType),
+				IndexName = "GSI1",
+				Limit = limit,
+				ExclusiveStartKey = cursor,
+				KeyConditionExpression = $"{KeyAttributes.GSI1PK} = :pk",
+				ExpressionAttributeValues = new() { [":pk"] = new(partition) }
+			};
+			if (upperBound != null)
+			{
+				request.KeyConditionExpression += $" AND {KeyAttributes.GSI1SK} <= :end";
+				request.ExpressionAttributeValues[":end"] = new(upperBound);
+			}
+			return _client.QueryAsync(request, cancellationToken);
+		}
+
+		private async Task<IEnumerable<T>> GetItemsAsync<T>(Guid pkId, string sk, bool consistentRead)
+		{
+			var factory = ItemFactoryCreator.Create<T>();
+			var pk = string.Format(factory.PKFormat, pkId);
+			var request = new QueryRequest
+			{
+				TableName = TableName(factory.TableType),
+				ConsistentRead = consistentRead,
+				KeyConditionExpression = $"{KeyAttributes.PK} = :pk and begins_with({KeyAttributes.SK}, :skPrefix)",
+				ExpressionAttributeValues = new Dictionary<string, AttributeValue>
+				{
+					{ ":pk", new AttributeValue(pk) },
+					{ ":skPrefix", new AttributeValue(sk) }
+				}
+			};
+			return await QueryAllAsync(request, factory);
+		}
+
+		private string TableName(DynamoDbTableType type)
+		{
+			if (_tables.TryGetValue(type, out var table) && !string.IsNullOrEmpty(table))
+			{
+				return table;
+			}
+
+			throw new InvalidOperationException($"The {type} DynamoDB table is not configured.");
 		}
 
 		private async Task<IEnumerable<T>> QueryAllAsync<T>(QueryRequest request, IItemFactory<T> factory)
@@ -236,8 +333,8 @@ namespace GammonX.DynamoDb.Repository
 		{
 			return new Dictionary<string, AttributeValue>
 			{
-				{ "PK", new AttributeValue(string.Format(factory.PKFormat, pkId)) },
-				{ "SK", new AttributeValue(sk) }
+				{ KeyAttributes.PK, new AttributeValue(string.Format(factory.PKFormat, pkId)) },
+				{ KeyAttributes.SK, new AttributeValue(sk) }
 			};
 		}
 

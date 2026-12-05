@@ -39,7 +39,7 @@ namespace GammonX.Server.Repository
                 var rating = JsonSerializer.Deserialize<PlayerRatingResponseContract>(responseJson, JsonOptions);
                 return rating;
             }
-            catch (Exception ex)
+            catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
             {
                 Serilog.Log.Error(ex, "An error occurred while requesting rating for '{PlayerId}', variant '{Variant}', and type '{Type}'", playerId, variant, type);
                 return null;

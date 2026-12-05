@@ -4,11 +4,11 @@ using GammonX.Engine.Services;
 
 using GammonX.Hosting;
 
-using GammonX.Models.Enums;
 using GammonX.Models.Helpers;
 
 using GammonX.Server;
 using GammonX.Server.Bot;
+using GammonX.Server.Controllers;
 using GammonX.Diagnostics.Server;
 using GammonX.Server.Extensions;
 using GammonX.Server.Queue;
@@ -68,21 +68,21 @@ builder.Services.AddRepositoryServices(builder.Configuration.GetSection("REPOSIT
 // -------------------------------------------------------------------------------
 // DEPENDENCY INJECTION
 // -------------------------------------------------------------------------------
-builder.Services.AddKeyedSingleton<IMatchmakingService, NormalMatchmakingService>(MatchModus.Normal);
-builder.Services.AddKeyedSingleton<IMatchmakingService, BotMatchmakingService>(MatchModus.Bot);
-builder.Services.AddKeyedSingleton<IMatchmakingService, RankedMatchmakingService>(MatchModus.Ranked);
-builder.Services.AddKeyedSingleton<IMatchmakingService, UnknownMatchmakingService>(MatchModus.Unknown);
-builder.Services.AddSingleton<IMatchmakingService, CompositeMatchmakingService>();
+// development allows plain HTTP and unsigned cache requests to non-loopback hosts such as LocalStack in docker compose
+var isDevelopment = builder.Environment.IsDevelopment();
+builder.Services.AddMatchmakingServices(builder.Configuration, allowHttp: isDevelopment, requireSignedRequests: !isDevelopment);
 builder.Services.AddHostedService<RankedMatchmakingWorker>();
 builder.Services.AddHostedService<NormalMatchmakingWorker>();
 builder.Services.AddHostedService<BotMatchmakingWorker>();
-builder.Services.AddSingleton<MatchLobbyCleanupService>();
-builder.Services.AddSingleton<MatchSessionRepository>();
-builder.Services.AddSingleton<PlayerConnectionRepository>();
+builder.Services.AddSingleton<LobbyCleanupService>();
+builder.Services.AddSingleton<IPlayerConnectionRepository, LocalPlayerConnectionRepository>();
 builder.Services.AddSingleton<IMatchSessionFactory, MatchSessionFactory>();
 builder.Services.AddSingleton<IGameSessionFactory, GameSessionFactory>();
 builder.Services.AddSingleton<IDiceServiceFactory, DiceServiceFactory>();
-builder.Services.AddSingleton<ICancellationTokenService, CancellationTokenServiceImpl>();
+builder.Services.AddSingleton<ICancellationTokenService, LocalCancelTokenService>();
+builder.Services.AddSingleton<MatchEventDelivery>();
+builder.Services.AddSingleton<IMatchEventDelivery>(services => services.GetRequiredService<MatchEventDelivery>());
+builder.Services.AddSingleton<IDeadlineEventDelivery>(services => services.GetRequiredService<MatchEventDelivery>());
 builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddSingleton<MatchLifecycleService>();
 builder.Services.AddHostedService(services => services.GetRequiredService<MatchLifecycleService>());
@@ -149,8 +149,13 @@ builder.Services.Configure<ForwardedHeadersOptions>(options =>
     options.KnownProxies.Clear();
 });
 
-builder.Services.AddControllers();
-builder.Services.AddSignalR(options => options.AddFilter<MetricsHubFilter>())
+// Hub and controller usage keeps the polling background workers running. Health checks deliberately do not.
+builder.Services.AddControllers(options => options.Filters.Add<WorkerActivityActionFilter>());
+builder.Services.AddSignalR(options =>
+    {
+        options.AddFilter<MetricsHubFilter>();
+        options.AddFilter<WorkerActivityHubFilter>();
+    })
     .AddJsonProtocol(options =>
     {
         options.PayloadSerializerOptions.Converters.Add(new UtcDateTimeJsonConverter());
@@ -160,12 +165,10 @@ builder.Services.Replace(ServiceDescriptor.Singleton<IHubProtocol, MetricsJsonHu
 
 builder.Services.AddHostedService(services =>
 {
-    var matches = services.GetRequiredService<MatchSessionRepository>();
-    var timers = (CancellationTokenServiceImpl)services.GetRequiredService<ICancellationTokenService>();
-    var normal = (MatchmakingServiceBaseImpl)services.GetRequiredKeyedService<IMatchmakingService>(MatchModus.Normal);
-    var ranked = (MatchmakingServiceBaseImpl)services.GetRequiredKeyedService<IMatchmakingService>(MatchModus.Ranked);
-    var bot = (MatchmakingServiceBaseImpl)services.GetRequiredKeyedService<IMatchmakingService>(MatchModus.Bot);
-    return new ServerStateMetrics(() => matches.Count, () => timers.Count, () => normal.LobbyCount + ranked.LobbyCount + bot.LobbyCount);
+    var matches = services.GetRequiredService<IMatchSessionRepository>();
+    var timers = services.GetRequiredService<ICancellationTokenService>();
+    var matchmaking = services.GetRequiredService<IMatchmakingService>();
+    return new ServerStateMetrics(() => matches.Count, () => timers.Count, () => matchmaking.LobbyCount);
 });
 // we add a health check for the game server itself
 builder.Services.AddHealthChecks()

@@ -1,4 +1,6 @@
-﻿using GammonX.Server.Models;
+﻿using GammonX.Models.Contracts;
+
+using GammonX.Server.Models;
 
 using GammonX.Server.Services;
 
@@ -97,51 +99,20 @@ namespace GammonX.Server
                 var player1 = match.Player1;
                 var player2 = match.Player2;
 
-                // bot players joined the match
-                if (player1.Id == callingPlayerId && player1.Claimed)
+                var player = player1.Id == callingPlayerId ? player1 : player2;
+                if (player.Claimed && player.Id == callingPlayerId)
                 {
-                    // player 1 has started, player 2 not yet
-                    if (player1.Id == callingPlayerId && player1.NextGameAccepted && !player2.NextGameAccepted)
-                    {
-                        return new string[] { ResignGameCommand, ResignMatchCommand };
-                    }
-                    // player 1 has to start the match and the first game with his initial roll or force reroll if equals
-                    else if (previousCommand.Equals(JoinMatchCommand) || player1.StartDiceRoll == player2.StartDiceRoll)
-                    {
-                        return new string[] { StartMatchCommand, ResignGameCommand, ResignMatchCommand };
-                    }
-                    else
-                    {
-                        return new string[] { ResignGameCommand, ResignMatchCommand };
-                    }
-                }
-                else if (!player1.Claimed)
-                {
-                    // waiting for all players to join the match
-                    return new string[] { JoinMatchCommand, ResignGameCommand, ResignMatchCommand };
+                    var opponent = player == player1 ? player2 : player1;
+                    // Once both dice are present, the hub completes StartMatch for the winner.
+                    var waitingForOpponentRoll = player.StartDiceRoll.HasValue && !opponent.StartDiceRoll.HasValue;
+                    return waitingForOpponentRoll
+                        ? [ResignGameCommand, ResignMatchCommand]
+                        : [StartMatchCommand, ResignGameCommand, ResignMatchCommand];
                 }
 
-                if (player2.Id == callingPlayerId && player2.Claimed)
+                if (!player1.Claimed || !player2.Claimed)
                 {
-                    // player 2 has started, player 1 not yet
-                    if (player2.Id == callingPlayerId && player2.NextGameAccepted && !player1.NextGameAccepted)
-                    {
-                        return new string[] { ResignGameCommand, ResignMatchCommand };
-                    }
-                    // player 2 has to start the match and the first game with his initial roll or forcereroll if equals
-                    else if (previousCommand.Equals(JoinMatchCommand) || player1.StartDiceRoll == player2.StartDiceRoll)
-                    {
-                        return new string[] { StartMatchCommand, ResignGameCommand, ResignMatchCommand };
-                    }
-                    else
-                    {
-                        return new string[] { ResignGameCommand, ResignMatchCommand };
-                    }
-                }
-                else if (!player2.Claimed)
-                {
-                    // waiting for all players to join the match
-                    return new string[] { JoinMatchCommand, ResignGameCommand, ResignMatchCommand };
+                    return [JoinMatchCommand, ResignGameCommand, ResignMatchCommand];
                 }
             }
 

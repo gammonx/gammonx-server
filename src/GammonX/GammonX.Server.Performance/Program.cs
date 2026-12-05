@@ -19,14 +19,14 @@ if (args.FirstOrDefault() == "nn")
     return await NeuralCommands.RunAsync(args[1..]);
 }
 
-var supportedOptions = new HashSet<string>(["--output", "--iterations", "--warmup", "--telemetry", "--compare", "--cpu-limit", "--memory-limit-mb", "--bot-turns", "--next-actions"]);
+var supportedOptions = new HashSet<string>(["--output", "--iterations", "--warmup", "--telemetry", "--compare", "--cpu-limit", "--memory-limit-mb", "--bot-turns", "--next-actions", "--cache-type", "--repository-url", "--repository-region"]);
 var options = new Dictionary<string, string>(StringComparer.Ordinal);
 // we parse the cli arguments
 for (var i = 0; i < args.Length; i += 2)
 {
     if (i + 1 == args.Length || !supportedOptions.Contains(args[i]))
     {
-        throw new ArgumentException("Use --output path --iterations 30 --warmup 5 --telemetry off|on --compare path (optional) --cpu-limit value --memory-limit-mb value.");
+        throw new ArgumentException("Use --output path --iterations 30 --warmup 5 --telemetry off|on --compare path (optional) --cpu-limit value --memory-limit-mb value --cache-type local|distributed --repository-url url --repository-region region.");
     }
     options.Add(args[i], args[i + 1]);
 }
@@ -57,6 +57,19 @@ var nextActions = options.GetValueOrDefault("--next-actions", "off") switch
     "off" => false,
     _ => throw new ArgumentException("--next-actions supports on or off for standard fixtures.")
 };
+// we select the match session repository
+var cacheType = options.GetValueOrDefault("--cache-type", "local") switch
+{
+    "local" => "local",
+    "distributed" => "distributed",
+    _ => throw new ArgumentException("--cache-type must be local or distributed.")
+};
+var distributed = cacheType == "distributed";
+var repositoryUrl = distributed ? options.GetValueOrDefault("--repository-url", "http://localhost:4566/restapis/gammonx/dev/_user_request_/") : null;
+var repositoryRegion = distributed ? options.GetValueOrDefault("--repository-region", "eu-central-1") : null;
+// Cache continuations allocate on thread-pool threads, so the distributed mode counts process-wide allocations.
+var allocationScope = distributed ? "process" : "current-thread";
+Func<long> readAllocatedBytes = distributed ? () => GC.GetTotalAllocatedBytes(true) : GC.GetAllocatedBytesForCurrentThread;
 if (options.TryGetValue("--compare", out var comparisonPath)
     && string.Equals(Path.GetFullPath(comparisonPath), outputPath, StringComparison.OrdinalIgnoreCase))
 {
@@ -97,6 +110,22 @@ fixtures.Add(new RunSimulationModel("Backgammon-history1000-12", GameModus.Backg
 if (nextActions)
 {
     NextActionExperiment.VerifySpecialPositions(fixtures[0]);
+}
+
+using var repositories = distributed
+    ? RepositoryProvider.CreateDistributed(repositoryUrl!, repositoryRegion)
+    : RepositoryProvider.CreateLocal();
+if (distributed)
+{
+    // A full turn creates, commits and removes one match; it fails fast if the gateway is unreachable.
+    try
+    {
+        fixtures[0].PrepareTurn(repositories)();
+    }
+    catch (Exception ex)
+    {
+        throw new InvalidOperationException($"The cache gateway {repositoryUrl} did not complete a probe turn. Start aws-stack-local and dynamodb-local first.", ex);
+    }
 }
 
 // we initialize some metrics counter
@@ -161,11 +190,15 @@ foreach (var fixture in fixtures)
     });
     if (fixture.Variant == GameModus.Backgammon)
     {
-        RunSimulation("repository-turn", () => fixture.PrepareTurn());
-        var activeQuery = fixture.PrepareQuery(RunSimulationModel.Player);
-        RunSimulation("active-query", () => activeQuery);
-        var waitingQuery = fixture.PrepareQuery(RunSimulationModel.Opponent);
-        RunSimulation("waiting-query", () => waitingQuery);
+        RunSimulation("repository-turn", () => fixture.PrepareTurn(repositories));
+        using (var activeQuery = fixture.PrepareQuery(repositories, activePlayer: true))
+        {
+            RunSimulation("active-query", () => activeQuery.Run);
+        }
+        using (var waitingQuery = fixture.PrepareQuery(repositories, activePlayer: false))
+        {
+            RunSimulation("waiting-query", () => waitingQuery.Run);
+        }
     }
 
     if (nextActions)
@@ -182,7 +215,7 @@ foreach (var fixture in fixtures)
             protocol.GetMessageBytes(NextActionExperiment.DirectMessage(game)).Length);
         if (fixture.Variant == GameModus.Backgammon)
         {
-            RunSimulation("next-action-turn", () => fixture.PrepareTurn(true), compactBytes);
+            RunSimulation("next-action-turn", () => fixture.PrepareTurn(repositories, true), compactBytes);
         }
     }
 
@@ -199,11 +232,11 @@ foreach (var fixture in fixtures)
         for (var i = 0; i < iterations; i++)
         {
             var action = prepare(); // Fixture/reset costs are outside each timed/allocated sample.
-            var allocated = GC.GetAllocatedBytesForCurrentThread();
+            var allocated = readAllocatedBytes();
             var started = Stopwatch.GetTimestamp();
             action();
             times[i] = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
-            bytes += GC.GetAllocatedBytesForCurrentThread() - allocated;
+            bytes += readAllocatedBytes() - allocated;
         }
 
         Array.Sort(times);
@@ -275,13 +308,18 @@ var metadata = new
     Telemetry = telemetry,
     BotTurns = botTurns,
     NextActions = nextActions,
+    CacheType = cacheType,
+    AllocationScope = allocationScope,
+    RepositoryUrl = repositoryUrl,
     ServerGc = GCSettings.IsServerGC,
     TieredCompilation = AppContext.GetData("System.Runtime.TieredCompilation")?.ToString(),
     ServerAssembly = typeof(GammonX.Server.MatchLobbyHub).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion,
     ServerModuleId = typeof(GammonX.Server.MatchLobbyHub).Module.ModuleVersionId,
     EngineModuleId = typeof(BoardServiceFactory).Module.ModuleVersionId,
     BenchmarkModuleId = Assembly.GetExecutingAssembly().ManifestModule.ModuleVersionId,
-    Note = "Local synchronous component benchmark; no host, transport, AWS or Mars. Runtime totals include preparation/warmup/harness; stage samples exclude preparation."
+    Note = distributed
+        ? "Component benchmark; repository stages call the distributed cache gateway synchronously (no host, SignalR transport or Mars). Runtime totals include preparation/warmup/harness; stage samples exclude preparation."
+        : "Local synchronous component benchmark; no host, transport, AWS or Mars. Runtime totals include preparation/warmup/harness; stage samples exclude preparation."
 };
 // we prepare the sandbox
 Directory.CreateDirectory(Path.GetDirectoryName(outputPath)!);

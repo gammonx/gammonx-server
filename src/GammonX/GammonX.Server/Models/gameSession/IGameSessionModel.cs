@@ -2,6 +2,7 @@
 using GammonX.Engine.Services;
 
 using GammonX.Models;
+using GammonX.Models.Contracts;
 using GammonX.Models.Enums;
 
 using GammonX.Server.Contracts;

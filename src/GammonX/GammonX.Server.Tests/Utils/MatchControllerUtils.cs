@@ -12,7 +12,7 @@ namespace GammonX.Server.Tests.Utils
 {
 	public static class MatchControllerUtils
 	{
-		public static async Task<RequestQueueEntryPayload> PollAsync(this HttpClient client, Guid playerId, Guid queueId, MatchModus modus)
+		public static async Task<RequestTicketPayload> PollAsync(this HttpClient client, Guid playerId, Guid queueId, MatchModus modus)
 		{
 			try
 			{
@@ -20,14 +20,14 @@ namespace GammonX.Server.Tests.Utils
                 var response = await client.PostAsJsonAsync($"/api/matches/queues/{queueId}", req);
                 var statusJson = await response.Content.ReadAsStringAsync();
                 Assert.NotNull(statusJson);
-                var status = JsonConvert.DeserializeObject<ResponseContract<RequestQueueEntryPayload>>(statusJson);
+                var status = JsonConvert.DeserializeObject<ResponseContract<RequestTicketPayload>>(statusJson);
                 Assert.NotNull(status);
                 return status.Payload;
             }
             catch (Exception)
             {
                 //  sometimes the timing is a bit off with the integration tests, so we just retry once
-                return new RequestQueueEntryPayload() { MatchId = null, QueueId = queueId, Status = QueueEntryStatus.WaitingForOpponent};
+                return new RequestTicketPayload() { MatchId = null, QueueId = queueId, Status = TicketStatus.WaitingForOpponent};
             }
         }
 	}

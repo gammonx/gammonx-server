@@ -1,6 +1,7 @@
 ﻿using GammonX.Engine.Models;
 using GammonX.Engine.Services;
 
+using GammonX.Models.Contracts;
 using GammonX.Models.Enums;
 
 using Moq;
@@ -26,6 +27,10 @@ namespace GammonX.Server.Tests.Utils
 			var boardService = BoardServiceFactory.Create(modus);
 			var boardServiceMock = new Mock<IBoardService>();
 			boardServiceMock.Setup(x => x.Modus).Returns(modus);
+			// Restoring a persisted game rebuilds its board from the stored positions.
+			boardServiceMock
+				.Setup(x => x.CreateBoard(It.IsAny<BoardModelContract>()))
+				.Returns<BoardModelContract>(boardService.CreateBoard);
 			boardServiceMock
 				.Setup(x => x.CanUseAnyRoll(It.IsAny<IBoardModel>(), It.IsAny<bool>(), It.IsAny<int[]>()))
 				.Returns<IBoardModel, bool, int[]>(boardService.CanUseAnyRoll);

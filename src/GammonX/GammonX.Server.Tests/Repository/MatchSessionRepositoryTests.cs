@@ -16,6 +16,31 @@ namespace GammonX.Server.Tests.Repository
     {
         private readonly QueueKey _defaultKey = new(MatchVariant.Tavli, MatchModus.Normal, MatchType.FivePointGame);
 
+        [Fact]
+        public async Task RepositoryContractKeepsWorkingChangesPrivateUntilCommit()
+        {
+            // Arrange
+            IMatchSessionRepository repository = CreateRepo();
+            var matchId = Guid.NewGuid();
+            var player = new PlayerConnection(Guid.NewGuid(), "first");
+            await using var lease = await repository.AcquireStateAsync(matchId, TestContext.Current.CancellationToken);
+            var working = await lease.GetOrCreateAsync(_defaultKey);
+
+            // Act
+            working.JoinSession(player);
+            var before = await repository.GetPlayersMatchAsync(player.Id, TestContext.Current.CancellationToken);
+            Assert.True(await lease.TryCommitAsync());
+            var after = await repository.GetPlayersMatchAsync(player.Id, TestContext.Current.CancellationToken);
+
+            // Assert
+            Assert.Null(before);
+            Assert.NotNull(after);
+            Assert.NotSame(working, after);
+            Assert.Equal(matchId, after.Id);
+            Assert.True(await lease.TryRemoveAsync());
+            Assert.Null(await repository.GetAsync(matchId, TestContext.Current.CancellationToken));
+        }
+
         [Theory]
         [InlineData(false)]
         [InlineData(true)]
@@ -158,9 +183,9 @@ namespace GammonX.Server.Tests.Repository
             Assert.False(query.Commit()); // A state query never loads a working match.
         }
 
-        private static MatchSessionRepository CreateRepo()
+        private static LocalMatchSessionRepository CreateRepo()
         {
-            return new MatchSessionRepository(new MatchSessionFactory(new GameSessionFactory(new DiceServiceFactory())));
+            return new LocalMatchSessionRepository(new MatchSessionFactory(new GameSessionFactory(new DiceServiceFactory())));
         }
 
         [Fact]

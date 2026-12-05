@@ -1,0 +1,40 @@
+using GammonX.Server.Models;
+
+namespace GammonX.Server.Services;
+
+/// <summary>
+/// Resolves the current turn deadline so the host can schedule warning and expiry callbacks.
+/// </summary>
+internal interface ITurnDeadlineRegistration
+{
+    /// <summary>
+    /// Gets a host timer for the player's current obligation. In distributed mode the session transaction owns its durable registration.
+    /// </summary>
+    /// <param name="key">The key for the turn deadline.</param>
+    /// <param name="obligation">The turn obligation.</param>
+    /// <param name="connectionId">The connection ID of the player.</param>
+    /// <param name="warnAt">The time at which to warn the player.</param>
+    /// <param name="expiresAt">The time at which the turn expires.</param>
+    /// <returns>The deadline to schedule, or null when the obligation has been superseded or suppressed.</returns>
+    ValueTask<TurnDeadline?> RegisterAsync(
+        CancellationTokenKey key,
+        TurnObligation obligation,
+        string connectionId,
+        DateTimeOffset warnAt,
+        DateTimeOffset expiresAt);
+
+    /// <summary>
+    /// Updates the presence of a player in a match session. In distributed mode the session transaction owns its durable registration.
+    /// </summary>
+    /// <param name="matchId">The ID of the match session.</param>
+    /// <param name="playerId">The ID of the player.</param>
+    /// <param name="generation">The generation of the player's connection.</param>
+    /// <param name="connected">Indicates whether the player is connected.</param>
+    /// <param name="gracePeriod">
+    /// The player's remaining disconnect grace period when <paramref name="connected"/> is <c>false</c>; otherwise <c>null</c>.
+    /// In distributed mode it bounds the durable reconnect deadline.
+    /// </param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns><c>true</c> if the presence change was accepted; otherwise <c>false</c>.</returns>
+    Task<bool> UpdatePresenceAsync(Guid matchId, Guid playerId, Guid generation, bool connected, TimeSpan? gracePeriod, CancellationToken cancellationToken);
+}

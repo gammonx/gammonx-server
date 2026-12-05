@@ -1,4 +1,5 @@
-﻿using GammonX.Models.Enums;
+﻿using GammonX.Models.Contracts;
+using GammonX.Models.Enums;
 using GammonX.Models.Helpers;
 
 using System.Text;
@@ -43,7 +44,10 @@ namespace GammonX.Server.Models
 
 		public static IMatchHistory Create(IMatchSessionModel model)
 		{
-			var playedGames = model.GetGameSessions().Where(gs => gs != null && gs.Phase == GamePhase.GameOver);
+			var playedGames = model.GetGameSessions()
+				.OfType<IGameSessionModel>()
+				.Where(gs => gs.Phase == GamePhase.GameOver)
+				.ToArray();
 			return new MatchHistoryImpl()
 			{
 				Id = model.Id,
@@ -52,7 +56,7 @@ namespace GammonX.Server.Models
 				Player2 = model.Player2.Id,
 				StartedAt = model.StartedAt ?? throw new InvalidOperationException("Cannot create history for a match that has not started."),
 				EndedAt = model.EndedAt ?? throw new InvalidOperationException("Cannot create history for a match that has not ended."),
-				Length = playedGames.Count(),
+				Length = playedGames.Length,
 				Games = playedGames.Select(gs => gs.GetHistory(model.Player1.Id, model.Player2.Id)).ToArray()
 			};
 

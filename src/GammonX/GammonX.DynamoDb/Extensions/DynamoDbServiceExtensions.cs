@@ -1,4 +1,4 @@
-﻿using Amazon;
+using Amazon;
 using Amazon.DynamoDBv2;
 using Amazon.DynamoDBv2.DataModel;
 using Amazon.Runtime;
@@ -16,9 +16,11 @@ namespace GammonX.DynamoDb.Extensions
 		public static void AddConditionalDynamoDb(this IServiceCollection services, IConfiguration dynamoDbOptions)
 		{
 			services.Configure<DynamoDbOptions>(dynamoDbOptions);
-			// we check manually if a dynamo config is required
-			var tableName = Environment.GetEnvironmentVariable("AWS__DYNAMODB_TABLENAME");
-			if (string.IsNullOrEmpty(tableName))
+			var tables = dynamoDbOptions.Get<DynamoDbOptions>() ?? new DynamoDbOptions();
+
+			var tableNames = tables.GetTableNames();
+
+			if (!tables.Required)
 			{
 				return;
 			}
@@ -27,21 +29,11 @@ namespace GammonX.DynamoDb.Extensions
 			{
 				var options = sp.GetRequiredService<IOptions<DynamoDbOptions>>().Value;
 
-#if DEBUG
-				Console.WriteLine($"{options.DYNAMODB_TABLENAME}");
-				Console.WriteLine($"{options.DYNAMODB_SERVICEURL}");
-				Console.WriteLine($"{options.AWS_ACCESS_KEY_ID}");
-				Console.WriteLine($"{options.AWS_SECRET_ACCESS_KEY}");
-				Console.WriteLine($"{options.REGION}");
-#endif
-
 				var isLocal = string.IsNullOrEmpty(options.REGION);
 				var keyAuth = !string.IsNullOrEmpty(options.AWS_ACCESS_KEY_ID) && !string.IsNullOrEmpty(options.AWS_SECRET_ACCESS_KEY);
 				if (isLocal)
 				{
 					// local docker instance
-					var accessKeyId = options.AWS_ACCESS_KEY_ID;
-					var secretAccessKey = options.AWS_SECRET_ACCESS_KEY;
 					var config = new AmazonDynamoDBConfig
 					{
 						ServiceURL = options.DYNAMODB_SERVICEURL
@@ -75,6 +67,7 @@ namespace GammonX.DynamoDb.Extensions
 					return new AmazonDynamoDBClient(config);
 				}
 			});
+
 			services.AddSingleton<IDynamoDBContext>(sp =>
 			{
 				var client = sp.GetRequiredService<IAmazonDynamoDB>();
@@ -83,7 +76,13 @@ namespace GammonX.DynamoDb.Extensions
 				return contextBuilder.Build();
 			});
 
-			services.AddScoped<IDynamoDbRepository, DynamoDbRepository>();
+			services.AddScoped(sp =>
+			{
+				var client = sp.GetRequiredService<IAmazonDynamoDB>();
+				return new DynamoDbRepository(client, tableNames);
+			});
+
+            services.AddScoped<IDynamoDbRepository>(sp => sp.GetRequiredService<DynamoDbRepository>());
 		}
 	}
 }

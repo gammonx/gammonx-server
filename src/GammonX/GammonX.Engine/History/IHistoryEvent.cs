@@ -1,4 +1,4 @@
-﻿namespace GammonX.Engine.History
+namespace GammonX.Engine.History
 {
 	/// <summary>
 	/// Represents an event that can happen during a board game.
@@ -22,13 +22,5 @@
 		/// Can be e.g. be two rolls <c>2</c>/<c>6</c> or multiple moves <c>8/10</c>/<c>8/14</c>.
 		/// </remarks>
 		IHistoryEventValue Value { get; }
-	}
-
-	public enum HistoryEventType
-	{
-		Roll = 0,
-		Move = 1,
-		Hit = 2,
-		Cube = 3,
 	}
 }

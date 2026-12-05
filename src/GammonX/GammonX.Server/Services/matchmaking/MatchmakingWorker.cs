@@ -1,4 +1,5 @@
-﻿using GammonX.Models.Enums;
+﻿using GammonX.Models.Contracts;
+using GammonX.Models.Enums;
 
 using Serilog;
 
@@ -36,17 +37,20 @@ namespace GammonX.Server.Services
 	{
 		private readonly IMatchmakingService _matchmakingService;
 
-        private readonly MatchLobbyCleanupService _lobbyCleanup;
+        private readonly LobbyCleanupService _lobbyCleanup;
+
+		private readonly WorkerActivityGate _activity;
 
 		private readonly TimeSpan _interval = TimeSpan.FromSeconds(2);
 		
 		private readonly MatchModus _modus;
 
-		public MatchmakingWorker(IServiceProvider serviceProvider, MatchModus matchModus)
+		protected MatchmakingWorker(IServiceProvider serviceProvider, MatchModus matchModus)
 		{
 			_modus = matchModus;
 			_matchmakingService = serviceProvider.GetRequiredKeyedService<IMatchmakingService>(matchModus);
-            _lobbyCleanup = serviceProvider.GetRequiredService<MatchLobbyCleanupService>();
+            _lobbyCleanup = serviceProvider.GetRequiredService<LobbyCleanupService>();
+			_activity = serviceProvider.GetRequiredService<WorkerActivityGate>();
 		}
 
 		// <inheritdoc />
@@ -57,9 +61,10 @@ namespace GammonX.Server.Services
 			{
 				try
 				{
-					_matchmakingService.CleanupExpiredQueueEntries(TimeSpan.FromSeconds(30));
+					await _activity.WaitUntilActiveAsync(stoppingToken);
+					await _matchmakingService.ExpireTicketsAsync(LobbyRules.Inactivity, stoppingToken);
                     await _lobbyCleanup.CleanupExpiredAsync(_matchmakingService, DateTime.UtcNow, stoppingToken);
-                    await _matchmakingService.MatchQueuedPlayersAsync();
+                    await _matchmakingService.MatchQueuedPlayersAsync(stoppingToken);
 				}
 				catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
 				{

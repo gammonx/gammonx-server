@@ -1,4 +1,5 @@
-﻿using GammonX.Models;
+using GammonX.Models.Contracts;
+using GammonX.Models;
 using GammonX.Models.Enums;
 
 using GammonX.Server.Contracts;
@@ -65,6 +66,55 @@ namespace GammonX.Server.Models
 
 		// <inheritdoc />
 		public MatchPlayerModel Player2 { get; protected set; }
+
+        internal SessionState Capture()
+        {
+            var rounds = GameSessions.OfType<IGameSessionModel>().Select(game =>
+                game is GameSessionSnapshot shared ? shared.Capture(Player2.Id) : ((GameSessionImpl)game).Capture(Player2.Id));
+            var state = new SessionState
+            {
+                BotLevel = BotLevel, LastCommand = LastExecutedCommand, StartedAt = StartedAt, EndedAt = EndedAt,
+                First = Player1.Capture(), Second = Player2.Capture(),
+                CubeOffer = (this as BackgammonMatchSession)?.CubeOfferPlayerId, Games = rounds.ToArray()
+            };
+            PopulateMatchState(state, GetGameSession(GameRound)?.ActivePlayer ?? Player1.Id);
+            return state;
+        }
+
+        private protected MatchSession(SessionState state, IGameSessionFactory games)
+        {
+            Id = state.Id;
+            Variant = state.Variant;
+            Modus = state.Modus;
+            Type = state.Type;
+            BotLevel = state.BotLevel;
+            _isMatchOver = Type.GetMatchOverFunc();
+            _gameSessionFactory = games;
+            Rounds = GetGameModusList(Type);
+            GameSessions = new IGameSessionModel[Rounds.Length];
+
+            if (state.GameRound < 1 || state.GameRound > Rounds.Length ||
+                state.Games.Length != state.GameRound && !(state.Games.Length == 0 && state.GameRound == 1))
+            {
+                throw new InvalidDataException("Invalid round sequence.");
+            }
+
+            GameRound = state.GameRound;
+            LastExecutedCommand = state.LastCommand;
+            StartedAt = state.StartedAt;
+            EndedAt = state.EndedAt;
+            Player1 = MatchPlayerModel.Restore(state.Player1!, state.First);
+            Player2 = MatchPlayerModel.Restore(state.Player2!, state.Second);
+
+            for (var index = 0; index < state.Games.Length; index++)
+            {
+                if (state.Games[index].Modus != Rounds[index])
+                {
+                    throw new InvalidDataException("Game rules differ from the scheduled round.");
+                }
+                GameSessions[index] = games.Restore(Id, state.Games[index]);
+            }
+        }
 
 		private protected MatchSession(MatchSession source)
 		{
@@ -490,23 +540,22 @@ namespace GammonX.Server.Models
 		// <inheritdoc />
 		public EventMatchStatePayload ToPayload(Guid callingPlayerId)
 		{
-			var allowedCommands = ServerCommands.GetAllowedCommands(this, callingPlayerId, LastExecutedCommand);
-			var payload = new EventMatchStatePayload()
-			{
-				Id = Id,
-				Player1 = Player1.ToContract(),
-				Player2 = Player2.ToContract(),
-				GameRound = GameRound,
-				GameRounds = GetGameRoundContracts(),
-				Variant = Variant,
-				Modus = Modus,
-				Type = Type,
-				AllowedCommands = allowedCommands,
-				Winner = null,
-				WinnerPoints = null,
-				Loser = null,
-				LoserPoints = null
-			};
+            var payload = new EventMatchStatePayload();
+            PopulateMatchState(payload, callingPlayerId);
+            return payload;
+        }
+
+        private void PopulateMatchState(MatchStatePayload payload, Guid callingPlayerId)
+        {
+            payload.Id = Id;
+            payload.Player1 = Player1.ToContract();
+            payload.Player2 = Player2.ToContract();
+            payload.GameRound = GameRound;
+            payload.GameRounds = GetGameRoundContracts();
+            payload.Variant = Variant;
+            payload.Modus = Modus;
+            payload.Type = Type;
+            payload.AllowedCommands = ServerCommands.GetAllowedCommands(this, callingPlayerId, LastExecutedCommand);
 
 			if (_isMatchOver.Invoke(this))
 			{
@@ -516,7 +565,6 @@ namespace GammonX.Server.Models
 				payload.LoserPoints = Player1.Points < Player2.Points ? Player1.Points : Player2.Points;
 			}
 
-			return payload;
 		}
 
 		// <inheritdoc />
@@ -548,19 +596,13 @@ namespace GammonX.Server.Models
 			var game = GetGameSession(GameRound);
 			var player = GetPlayer(callingPlayerId);
 
-			// not game started yet, waiting for all palyers to actually start the match
+			// Each claimed player owes one roll in the current opening round.
 			if (game == null)
 			{
-				var tiedOpening =
-					Player1.StartDiceRoll.HasValue &&
-					Player1.StartDiceRoll == Player2.StartDiceRoll &&
-					Player1.NextGameAccepted &&
-					Player2.NextGameAccepted;
-
 				var matchNotStarted =
 					StartedAt == null &&
 					Player1.Claimed && Player2.Claimed &&
-					(!player.NextGameAccepted || tiedOpening);
+					!player.StartDiceRoll.HasValue;
 
 				if (matchNotStarted)
 				{

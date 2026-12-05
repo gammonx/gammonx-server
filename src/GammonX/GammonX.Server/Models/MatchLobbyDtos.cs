@@ -28,19 +28,19 @@ namespace GammonX.Server.Models
     /// <param name="MatchVariant">Match variant.</param>
     /// <param name="MatchModus">Match type.</param>
     /// <param name="MatchType">Match type to play.</param>
-    /// <param name="BotLevel">Bot opponents level, including server-selected ranked opponents. Unknown for human opponents.</param>
+    /// <param name="BotLevel">Bot opponents level, including server-selected ranked opponents. Unknown for player opponents.</param>
     public record QueueKey(MatchVariant MatchVariant, MatchModus MatchModus, MatchType MatchType, BotLevel BotLevel = BotLevel.Unknown);
 
     /// <summary>
-    /// Internal queue entry for a player in the matchmaking queue.
+    /// Internal ticket for a player in the matchmaking queue.
     /// </summary>
-    public sealed class QueueEntry
+    public sealed class LobbyTicket
     {
         // volatile-like semantics via Interlocked
         private long _lastSeenTicks;
 
         /// <summary>
-        /// Gets the id of the queue entry.
+        /// Gets the id of the ticket.
         /// </summary>
         public Guid Id { get; }
 
@@ -50,7 +50,7 @@ namespace GammonX.Server.Models
         public Guid PlayerId { get; }
 
         /// <summary>
-        /// Gets the queue key defining the variant, mode and type of the queue entry.
+        /// Gets the queue key defining the variant, mode and type of the ticket.
         /// </summary>
         public QueueKey QueueKey { get; }
 
@@ -81,14 +81,14 @@ namespace GammonX.Server.Models
         }
 
         /// <summary>
-        /// Creates a new queue entry.
+        /// Creates a new ticket.
         /// </summary>
-        /// <param name="id">Id of the queue entry.</param>
-        /// <param name="playerId">Player of the queue entry.</param>
-        /// <param name="queueKey">Constructed key of the queue entry.</param>
+        /// <param name="id">Id of the ticket.</param>
+        /// <param name="playerId">Player of the ticket.</param>
+        /// <param name="queueKey">Constructed key of the ticket.</param>
         /// <param name="enqueuedAtUtc">Time of enqueuing.</param>
         /// <param name="currentRating">Ranked rating for the given variant.</param>
-        public QueueEntry(Guid id, Guid playerId, QueueKey queueKey, DateTime enqueuedAtUtc, double currentRating)
+        public LobbyTicket(Guid id, Guid playerId, QueueKey queueKey, DateTime enqueuedAtUtc, double currentRating)
         {
             Id = id;
             PlayerId = playerId;

@@ -1,7 +1,9 @@
-﻿using Amazon.Lambda.APIGatewayEvents;
+using Amazon.Lambda.APIGatewayEvents;
 using Amazon.Lambda.Core;
 
 using GammonX.Lambda.Handlers;
+
+using GammonX.Models.Contracts;
 
 using Microsoft.Extensions.DependencyInjection;
 
@@ -9,7 +11,7 @@ namespace GammonX.Lambda.Services
 {
 	internal static class LambdaFunctionFactory
 	{
-		private static readonly HashSet<string> _wellKnownSqsFunctions =
+		private static readonly HashSet<string> WellKnownSqsFunctions =
 		[
 			LambdaFunctions.GameCompletedFunc,
 			LambdaFunctions.PlayerRatingUpdatedFunc,
@@ -20,7 +22,7 @@ namespace GammonX.Lambda.Services
 
 		public static ISqsLambdaHandler CreateSqsHandler(IServiceProvider services, string functionName)
 		{
-			if (_wellKnownSqsFunctions.Contains(functionName))
+			if (WellKnownSqsFunctions.Contains(functionName))
 				return services.GetRequiredKeyedService<ISqsLambdaHandler>(functionName);
 
 			throw new InvalidOperationException($"unknown lambda function with name '{functionName}'");
@@ -41,7 +43,6 @@ namespace GammonX.Lambda.Services
 		public static IApiLambdaHandler? CreateApiHandler(APIGatewayProxyRequest request, IServiceProvider services, ILambdaContext context)
 		{
 			context.Logger.LogInformation($"CreateApiHandler called with HttpMethod: '{request.HttpMethod}', Path: '{request.Path}', Resource: '{request.Resource}'");
-			context.Logger.LogInformation($"Available routes: {string.Join(", ", ApiRoutes.Keys.Select(k => $"({k.method} {k.pattern})"))}");
 
 			// we match against the actual path using pattern matching
 			foreach (var route in ApiRoutes)
@@ -57,7 +58,14 @@ namespace GammonX.Lambda.Services
 						context.Logger.LogInformation($"Extracted path parameters: {string.Join(", ", pathParameters.Select(kvp => $"{kvp.Key}={kvp.Value}"))}");
 					}
 
-					var handler = services.GetRequiredKeyedService<IApiLambdaHandler>(route.Value);
+					// The lobby and session handlers are only registered with the DISTRIBUTED cache type.
+					var handler = services.GetKeyedService<IApiLambdaHandler>(route.Value);
+					if (handler == null)
+					{
+						context.Logger.LogWarning($"Route '{route.Key.pattern}' is disabled by the configured cache type. Returning null (404).");
+						return null;
+					}
+
 					context.Logger.LogInformation("Handler instance created successfully");
 					return handler;
 				}
@@ -106,12 +114,28 @@ namespace GammonX.Lambda.Services
 			return true;
 		}
 
-        private static readonly Dictionary<(string method, string pattern), Type> ApiRoutes =
-			new()
+		private static readonly Dictionary<(string method, string pattern), Type> ApiRoutes = CreateApiRoutes();
+
+		private static Dictionary<(string method, string pattern), Type> CreateApiRoutes()
+		{
+			var routes = new Dictionary<(string method, string pattern), Type>
 			{
 				{ ("GET", "/players/{id}/rating/{variant}/{type}"), typeof(GetPlayerRatingHandler) },
 				{ ("GET", "/players/{id}/games"), typeof(GetPlayerGamesHandler) },
 				{ ("GET", "/auth/config"), typeof(AuthConfigHandler) },
 			};
-    }
+
+			foreach (var command in LobbyCommands.All)
+			{
+				routes.Add(("POST", $"/lobby/{command}"), typeof(LobbyHandler));
+			}
+
+            foreach (var command in SessionCommands.All)
+            {
+                routes.Add(("POST", $"/session/{command}"), typeof(SessionHandler));
+            }
+
+			return routes;
+		}
+	}
 }

@@ -20,6 +20,8 @@ dotnet run --project src/GammonX/GammonX.Server.Performance/GammonX.Server.Perfo
 
 Run sequentially, with tests/builds and other CPU-intensive work stopped. For optimization comparisons, use the same `--telemetry` value, environment, fixture version, warmup, and repetitions on both revisions. The off/on comparison above specifically estimates the cost of an attached lightweight metric listener; it is not an optimization result or an exporter overhead measurement.
 
+`--cache-type local|distributed` (default `local`) selects the match session repository used by the repository stages; see [Cache type](#cache-type).
+
 `--cpu-limit` and `--memory-limit-mb` record descriptive resource limits; they do not enforce them. Supply the actual limits when running inside a constrained container. `LogicalProcessors` records what the runtime sees, which is not necessarily the CPU quota. The project disables tiered compilation for stable small samples, and records the runtime, OS, architecture, GC mode, build configuration, assembly revision and module IDs. Uncommitted source changes are reflected by module IDs; assembly revision alone does not identify the working tree.
 
 The executable refuses Debug builds. Default warmup is 5 and measured repetitions are 30. Output is a machine-readable JSON file plus a console table. `--compare` also writes `<output>.comparison.json` with absolute measurements and percentage changes; positive changes mean increases. It checks fixture identities, dice, history, sequence counts, warmup and iterations. It permits payload sizes to change, so future wire-format optimizations can be compared. Compare the recorded environment metadata before interpreting timings.
@@ -48,11 +50,28 @@ The turn stage exercises the repository/model/serialization path without a Signa
 
 `FullGenerations` counts full server enumerations in a separate untimed replay. The direct engine `generate` stage performs one enumeration. `LeaseHoldMs` sums repository lease time in that replay. The timed samples run with the selected telemetry setting.
 
-`AllocatedBytes` uses current-thread allocation around synchronous operations only. The turn stage checks that uncontended lease acquisition completes synchronously. Do not extend these measurements across arbitrary asynchronous I/O without changing the allocation method. Mean/p95 are descriptive measurements, never unit-test timing thresholds.
+With `--cache-type local`, `AllocatedBytes` uses current-thread allocation around synchronous operations only, and the repository stages check that uncontended lease acquisition completes synchronously. The repository stages go through `IMatchSessionRepository`, like the hub does; this adds 72 bytes per lease acquisition compared with calling the concrete repository. Do not extend these measurements across arbitrary asynchronous I/O without changing the allocation method. Mean/p95 are descriptive measurements, never unit-test timing thresholds.
 
 `WireBytes` is the prepared rolled active-player **SignalR message** size, including its envelope/separator, repeated as fixture metadata on each stage. It is not the cumulative traffic of a full turn. It differs from the earlier handover probe, which serialized a bare payload using default JSON options.
 
 Runtime totals cover the entire run, including warmup, fixture preparation, sampling and console output. They include CPU seconds/core equivalents, total allocation/rate, GC pauses/collections, first-chance exception count, and thread-pool queue length sampled every 100 ms. Short queue spikes can be missed. These totals must not be presented as the cost of measured stage operations alone. The normal production app does not install the benchmark's first-chance exception handler or sampling timer.
+
+## Cache type
+
+`--cache-type` mirrors `GAME_SERVICE__CACHE_TYPE`. Only `repository-turn`, `active-query` and `waiting-query` use the repository. The other stages are the same in both modes and serve as a noise control when the two runs are compared.
+
+- `local` uses `LocalMatchSessionRepository` with fixed match and player IDs. Lease acquisition must complete synchronously.
+- `distributed` uses `DistMatchSessionRepository`, wired through the production `AddMatchmakingServices`, so it gets the same HTTP client, SigV4 signing, timeouts and retries as the game server. `--repository-url` (default `http://localhost:4566/restapis/gammonx/dev/_user_request_/`) and `--repository-region` (default `eu-central-1`) correspond to `REPOSITORY__BASEURL` and `REPOSITORY__REGION`. Requests are signed with the fixed LocalStack key `local`; the default AWS credential chain is never consulted.
+  - Each prepared match first pairs two fresh players through the lobby `join` and `pair` operations, because a distributed session may only start from a live lobby. The lobby ID becomes the match ID.
+  - Lobby setup, match creation and cleanup are part of the untimed preparation. Query matches are removed after their stage, and turn matches at the end of each turn.
+  - `AllocatedBytes` counts process-wide allocations (`GC.GetTotalAllocatedBytes(true)`), because HTTP continuations run on thread-pool threads. It therefore includes background allocations of the harness and HTTP stack. Metadata records `CacheType`, `AllocationScope` and `RepositoryUrl`.
+  - Distributed mode needs the LocalStack API Gateway and DynamoDB Local (`docker compose up -d aws-stack-local dynamodb-local`, with `src/GammonX/GammonX.Lambda/bin/zip/lambda.zip` built by `scripts/lambda-zip.sh`). The runner aborts with a clear error if a probe turn fails.
+
+```powershell
+dotnet run --project src/GammonX/GammonX.Server.Performance/GammonX.Server.Performance.csproj -c Release --no-build -- --cache-type distributed --iterations 30 --warmup 5 --telemetry off --compare out/performance/cache-local.json --output out/performance/cache-distributed.json --cpu-limit unconstrained-local --memory-limit-mb unconstrained-local
+```
+
+Recorded results and their interpretation: [cache type performance baseline](../../../docs/performance-cache-type.md).
 
 ## Paired bot-turn diagnostic
 
@@ -107,7 +126,7 @@ References: [dotnet-counters](https://learn.microsoft.com/en-us/dotnet/core/diag
 ## Focused correctness checks
 
 ```powershell
-dotnet test src/GammonX/GammonX.Server.Tests/GammonX.Server.Tests.csproj --filter "FullyQualifiedName~ServerMetricsTests|FullyQualifiedName~MatchSessionRepositoryTests|FullyQualifiedName~CancellationTokenServiceTests|FullyQualifiedName~MatchLobbyCleanupTests|FullyQualifiedName~SqsWorkQueueTests|FullyQualifiedName~MarsClientTests"
+dotnet test src/GammonX/GammonX.Server.Tests/GammonX.Server.Tests.csproj --filter "FullyQualifiedName~ServerMetricsTests|FullyQualifiedName~MatchSessionRepositoryTests|FullyQualifiedName~CancellationTokenServiceTests|FullyQualifiedName~LobbyCleanupTests|FullyQualifiedName~SqsWorkQueueTests|FullyQualifiedName~MarsClientTests"
 ```
 
 The tests verify unchanged protocol bytes and parsing, one serialization per message, duration recording on failure, single lease-disposal measurement, returned sequence counts, and late-observer/current-state behavior. Keep benchmarks separate from these tests.

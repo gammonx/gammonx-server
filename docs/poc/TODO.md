@@ -2,22 +2,27 @@
 - see changelog 
 
 ## Active
-- ?
+- next
 
 ## TODO
+- mars server onnx runtime
+- signalR stateless support
+    - elastic search
+    - aws web socket gateway
+    - steve?
+- move neural net inference to client
+    - web assembly bridge?
+    - AOT native bridge?
+- move analysis component
+- subscription support
+    - steve?
+- client UI/UX
+    - armin?
+    - beta test inputs > collect them
+
+## Open Points
 - invite friend by link
 - leaderboard lambda?
-- make game service stateless
-    - or sticky sessions for clients?
-    - web socket/SignalR back plan > synchronizes hub contexts between ecs instances via pub/sub
-    - redis (AWS ElasticCache) as match/game state storage
-    - AWS API Gateway WebSockets?
-    - Match/Session affinity, players stick to an ecs instance
-        - create match and assign instance
-        - client connects with routing hint
-        - load balancer routes based on hint
-        - direct task routing ECS Service Discovery (AWS Cloud Map)
-    - dynamodb as cache persistence?
 - async game/match/rating stat processing by client
     - prepare api gateway
     - client side workflow
@@ -28,8 +33,6 @@
 - hedge hog as default net benchmark
 - risk averse training policy (pwin, gwin, bgwin)
 - play a match with pauses
-
-## Open Points
 - export matches to sgf/.mat format
 - tournament mode
 - Chat

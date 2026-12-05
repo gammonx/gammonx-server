@@ -1,4 +1,5 @@
-﻿using GammonX.Engine.Models;
+using GammonX.Models.Contracts;
+using GammonX.Engine.Models;
 using GammonX.Engine.Extensions;
 
 using GammonX.Models.Enums;
@@ -15,6 +16,11 @@ namespace GammonX.Server.Models
 	// <inheritdoc />
 	public sealed class BackgammonMatchSession : MatchSession, IDoubleCubeMatchSession
 	{
+        internal BackgammonMatchSession(SessionState state, IGameSessionFactory games) : base(state, games)
+        {
+            _doubleCubeOfferPlayerId = state.CubeOffer;
+        }
+
 		private BackgammonMatchSession(BackgammonMatchSession source) : base(source)
 		{
 			_doubleCubeOfferPlayerId = source._doubleCubeOfferPlayerId;
@@ -117,6 +123,8 @@ namespace GammonX.Server.Models
 			}
 			return false;
 		}
+
+        internal Guid? CubeOfferPlayerId => _doubleCubeOfferPlayerId;
 
 		private Guid? _doubleCubeOfferPlayerId = null;
 

@@ -1,4 +1,5 @@
-﻿using GammonX.Models.Helpers;
+﻿using GammonX.Models.Contracts;
+using GammonX.Models.Helpers;
 
 using GammonX.Server.Bot;
 
@@ -9,7 +10,14 @@ namespace GammonX.Server.Models
     /// </summary>
     public sealed class PlayerConnection
 	{
-		public PlayerConnection(Guid playerId) 
+        internal PlayerConnection(Guid playerId, string? connectionId, DateTime lastSeenUtc)
+        {
+            Id = playerId;
+            ConnectionId = connectionId;
+            LastSeenUtc = lastSeenUtc;
+        }
+
+		public PlayerConnection(Guid playerId)
 		{
 			Id = playerId;
 			LastSeenUtc = DateTime.UtcNow;
@@ -49,7 +57,9 @@ namespace GammonX.Server.Models
         /// <summary>
         /// Gets or sets the time span left on how long the player can be disconnected before he resigns the match.
         /// </summary>
-		public TimeSpan DisconnectGracePeriod { get; set; } = TimeSpan.FromSeconds(30);
+		public TimeSpan DisconnectGracePeriod { get; set; } = TurnDeadlineRules.DisconnectGrace;
+
+        internal Guid? DeadlineConnectionGeneration { get; set; }
 
         /// <summary>
         /// Sets the web socket connection id for this player connection.

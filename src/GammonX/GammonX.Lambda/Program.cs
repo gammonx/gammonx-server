@@ -1,4 +1,4 @@
-﻿using Amazon.Lambda.APIGatewayEvents;
+using Amazon.Lambda.APIGatewayEvents;
 using Amazon.Lambda.Core;
 using Amazon.Lambda.RuntimeSupport;
 using Amazon.Lambda.Serialization.SystemTextJson;
@@ -17,9 +17,11 @@ namespace GammonX.Lambda
 {
 	public class Program
 	{
-		public static async Task Main(string[] _)
+		public static async Task Main()
 		{
 			var services = Startup.Configure();
+
+			await Startup.ConfigureDynamoDbTableAsync(services);
 
 			async Task<object> Router(object input, ILambdaContext context)
 			{
@@ -146,7 +148,10 @@ namespace GammonX.Lambda
             };
         }
 
-        private static async Task<object> HandleGatewayRequestAsync(ILambdaContext context, IServiceProvider services, APIGatewayProxyRequest apiRequest)
+        internal static async Task<APIGatewayProxyResponse> HandleGatewayRequestAsync(
+            ILambdaContext context,
+            IServiceProvider services,
+            APIGatewayProxyRequest apiRequest)
         {
             try
             {
@@ -165,10 +170,26 @@ namespace GammonX.Lambda
                     var error = ContractExtensions.ToResponse("An error occurred while handling the api request");
                     return CreateGatewayResponse(500, error);
                 }
+                if (result is Handlers.CacheGatewayResult lobby)
+                {
+                    return lobby.ToResponse();
+                }
                 return CreateGatewayResponse(200, result);
             }
             catch (Exception ex)
             {
+                if (apiRequest.Path?.StartsWith("/lobby/", StringComparison.Ordinal) == true)
+                {
+                    context.Logger.LogError(ex, "lobby storage request failed.");
+                    return CreateGatewayResponse(503, ContractExtensions.ToResponse("Lobby storage is unavailable."));
+                }
+
+                // Session failures, such as exhausted transaction contention, are retryable; never expose their details.
+                if (apiRequest.Path?.StartsWith("/session/", StringComparison.Ordinal) == true)
+                {
+                    context.Logger.LogError(ex, "session storage request failed.");
+                    return CreateGatewayResponse(503, ContractExtensions.ToResponse("Session storage is unavailable."));
+                }
                 return CreateGatewayResponse(500, ContractExtensions.ToResponse(ex.Message));
             }
         }

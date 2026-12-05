@@ -248,10 +248,10 @@ namespace GammonX.Lambda.Tests.Sqs
             const string periodSk = "MATCH#Backgammon#FivePointGame#Ranked#match";
             var repository = new Mock<IDynamoDbRepository>();
             repository
-                .Setup(value => value.GetItemsAsync<RatingPeriodItem>(winnerId, periodSk))
+                .Setup(value => value.GetItemsConsistentlyAsync<RatingPeriodItem>(winnerId, periodSk))
                 .ReturnsAsync(CreatePeriods(winnerPeriodExists));
             repository
-                .Setup(value => value.GetItemsAsync<RatingPeriodItem>(loserId, periodSk))
+                .Setup(value => value.GetItemsConsistentlyAsync<RatingPeriodItem>(loserId, periodSk))
                 .ReturnsAsync(CreatePeriods(loserPeriodExists));
 
             var result = await PlayerRatingUpdatedHandler.IsDuplicateTransactionAsync(

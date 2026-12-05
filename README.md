@@ -10,7 +10,7 @@ ASP.NET Core REST API and **SignalR** (WebSocket) server for matchmaking and rea
 
 Key endpoints:
 - `POST /game/matches/join` — join a matchmaking queue
-- `POST /game/matches/queues/{queueId}/cancel` — cancel a queue entry
+- `POST /game/matches/queues/{queueId}/cancel` — cancel a ticket
 - SignalR hub at `/matchhub` for real-time game state
 
 For the selected checker, the server sends each legal single or combined command as one entry in `moveSequences`. [Move hints and client examples](docs/poc/poc.md#movesequences)
@@ -52,11 +52,13 @@ Self-trained neural net AI for supported game modi. Feature extraction converts 
 - run `git clone gammonx-server`
 - run `cd gammonx-server`
 - enable `WORK_QUEUE__*` env variables for `game-service` container
-- run `./lambda-zip.sh` in WSL/git bash shell
+- run `./scripts/lambda-zip.sh` in WSL/git bash shell (uses `zip`, or `python` when `zip` is unavailable)
 - run `docker compose up game-service aws-stack-local --build`
 - run `docker compose up dynamodb-admin` for db access
 - use GammonX API `http://localhost:8080/game/matches/join`
 - mars bot API `http://localhost:8083/bot/mars/`
+- `GAME_SERVICE__CACHE_TYPE=DISTRIBUTED` uses the LocalStack API Gateway configured in `REPOSITORY__BASEURL`; see [matchmaking and lobby lifecycle](docs/matchmaking-lobby.md) for the URL rules
+- the Lambda functions run with `AWS__CACHE_TYPE=DISTRIBUTED` in Docker Compose and `scripts/stack-init.sh`; see the [Lambda configuration](src/GammonX/GammonX.Lambda/Readme.md#configuration)
 
 ### Run the Mars vs. WildBG Benchmark (optional)
 The game server always plays the mars bot; wildbg is kept only as an external

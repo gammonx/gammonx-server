@@ -8,7 +8,7 @@ using Microsoft.Extensions.DependencyInjection;
 
 using Xunit;
 
-namespace GammonX.Lambda.Tests;
+namespace GammonX.Lambda.Tests.Sqs;
 
 public class SqsEventDispatcherTests
 {

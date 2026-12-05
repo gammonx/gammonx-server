@@ -27,8 +27,7 @@ namespace GammonX.DynamoDb.Tests.Rating
             wonMatch.Gammons = 0;
             wonMatch.Backgammons = 0;
             var repo = new Mock<IDynamoDbRepository>();
-            var reader = repo.As<IDynamoDbConsistentReader>();
-            reader.Setup(r => r.GetItemsConsistentlyAsync<PlayerRatingItem>(It.IsAny<Guid>(), It.IsAny<string>()))
+            repo.Setup(r => r.GetItemsConsistentlyAsync<PlayerRatingItem>(It.IsAny<Guid>(), It.IsAny<string>()))
                 .ReturnsAsync(Array.Empty<PlayerRatingItem>());
 
             // Act.
@@ -67,9 +66,8 @@ namespace GammonX.DynamoDb.Tests.Rating
             loserRating.RatingDeviation = 60;
             winnerRating.LastRatedAt = loserRating.LastRatedAt = now.AddDays(-elapsedDays);
             var repo = new Mock<IDynamoDbRepository>(MockBehavior.Strict);
-            var reader = repo.As<IDynamoDbConsistentReader>();
-            reader.Setup(r => r.GetItemsConsistentlyAsync<PlayerRatingItem>(winner.Id, winnerRating.SK)).ReturnsAsync([winnerRating]);
-            reader.Setup(r => r.GetItemsConsistentlyAsync<PlayerRatingItem>(loser.Id, loserRating.SK)).ReturnsAsync([loserRating]);
+            repo.Setup(r => r.GetItemsConsistentlyAsync<PlayerRatingItem>(winner.Id, winnerRating.SK)).ReturnsAsync([winnerRating]);
+            repo.Setup(r => r.GetItemsConsistentlyAsync<PlayerRatingItem>(loser.Id, loserRating.SK)).ReturnsAsync([loserRating]);
 
             // Act.
             var pair = await repo.Object.CalculateMatchRatingsAsync(wonMatch, lostMatch, new FixedTimeProvider(now));
@@ -92,7 +90,7 @@ namespace GammonX.DynamoDb.Tests.Rating
             Assert.Equal(0, winnerRating.Revision);
             Assert.Equal(1200, winnerRating.Rating);
             Assert.Equal(now.AddDays(-elapsedDays), winnerRating.LastRatedAt);
-            reader.VerifyAll();
+            repo.VerifyAll();
         }
 
         [Fact]
@@ -109,9 +107,8 @@ namespace GammonX.DynamoDb.Tests.Rating
             var currentLoser = PlayerRatingItemFactory.CreateInitial(loser.Id, MatchVariant.Backgammon, MatchType.SevenPointGame);
             currentWinner.RatingDeviation = 75;
             var repo = new Mock<IDynamoDbRepository>();
-            var reader = repo.As<IDynamoDbConsistentReader>();
-            reader.Setup(r => r.GetItemsConsistentlyAsync<PlayerRatingItem>(winner.Id, currentWinner.SK)).ReturnsAsync(() => new[] { currentWinner });
-            reader.Setup(r => r.GetItemsConsistentlyAsync<PlayerRatingItem>(loser.Id, currentLoser.SK)).ReturnsAsync(() => new[] { currentLoser });
+            repo.Setup(r => r.GetItemsConsistentlyAsync<PlayerRatingItem>(winner.Id, currentWinner.SK)).ReturnsAsync(() => new[] { currentWinner });
+            repo.Setup(r => r.GetItemsConsistentlyAsync<PlayerRatingItem>(loser.Id, currentLoser.SK)).ReturnsAsync(() => new[] { currentLoser });
 
             // Act: persist the first calculation, then rate another match less than one full day later.
             var first = await repo.Object.CalculateMatchRatingsAsync(wonMatch, lostMatch, new FixedTimeProvider(now));
@@ -160,8 +157,7 @@ namespace GammonX.DynamoDb.Tests.Rating
             var wonMatch = ItemFactory.CreateMatch(matchId, winner, MatchResult.Won, MatchVariant.Backgammon, MatchModus.Ranked, MatchType.SevenPointGame);
             var lostMatch = ItemFactory.CreateMatch(matchId, loser, MatchResult.Lost, MatchVariant.Backgammon, MatchModus.Ranked, MatchType.SevenPointGame);
             var repository = new Mock<IDynamoDbRepository>(MockBehavior.Strict);
-            var reader = repository.As<IDynamoDbConsistentReader>();
-            reader.Setup(repo => repo.GetItemsConsistentlyAsync<PlayerRatingItem>(It.IsAny<Guid>(), "RATING#Backgammon#SevenPointGame"))
+            repository.Setup(repo => repo.GetItemsConsistentlyAsync<PlayerRatingItem>(It.IsAny<Guid>(), "RATING#Backgammon#SevenPointGame"))
                 .ReturnsAsync(Array.Empty<PlayerRatingItem>());
 
             // Act.
@@ -196,7 +192,7 @@ namespace GammonX.DynamoDb.Tests.Rating
             Assert.InRange(persistedPeriod.MatchScore, playerWon ? 0.75 : 0.0, playerWon ? 1.0 : 0.25);
             Assert.Equal(period.CreatedAt, persistedPeriod.CreatedAt);
             Assert.Equal(period.SK, persistedPeriod.SK);
-            reader.Verify(repo => repo.GetItemsConsistentlyAsync<PlayerRatingItem>(It.IsAny<Guid>(), It.IsAny<string>()), Times.Exactly(2));
+            repository.Verify(repo => repo.GetItemsConsistentlyAsync<PlayerRatingItem>(It.IsAny<Guid>(), It.IsAny<string>()), Times.Exactly(2));
             repository.Verify(repo => repo.SaveAsync(It.IsAny<PlayerRatingItem>()), Times.Never);
         }
 
@@ -220,9 +216,8 @@ namespace GammonX.DynamoDb.Tests.Rating
             previous.HighestRating = 1800;
             previous.LowestRating = 1000;
             var repository = new Mock<IDynamoDbRepository>(MockBehavior.Strict);
-            var reader = repository.As<IDynamoDbConsistentReader>();
-            reader.Setup(repo => repo.GetItemsConsistentlyAsync<PlayerRatingItem>(player.Id, previous.SK)).ReturnsAsync([previous]);
-            reader.Setup(repo => repo.GetItemsConsistentlyAsync<PlayerRatingItem>(opponent.Id, previous.SK))
+            repository.Setup(repo => repo.GetItemsConsistentlyAsync<PlayerRatingItem>(player.Id, previous.SK)).ReturnsAsync([previous]);
+            repository.Setup(repo => repo.GetItemsConsistentlyAsync<PlayerRatingItem>(opponent.Id, previous.SK))
                 .ReturnsAsync([PlayerRatingItemFactory.CreateInitial(opponent.Id, MatchVariant.Backgammon, MatchType.SevenPointGame)]);
 
             // Act.
@@ -244,24 +239,23 @@ namespace GammonX.DynamoDb.Tests.Rating
         {
             var player = ItemFactory.CreatePlayer();
             var opponent = ItemFactory.CreatePlayer();
-            
+
             var matchId = Guid.NewGuid();
             var wonMatch = ItemFactory.CreateMatch(matchId, player, MatchResult.Won, MatchVariant.Backgammon, MatchModus.Ranked, MatchType.SevenPointGame);
             var lostMatch = ItemFactory.CreateMatch(matchId, opponent, MatchResult.Lost, MatchVariant.Backgammon, MatchModus.Ranked, MatchType.SevenPointGame);
-            
+
             var playerRating = PlayerRatingItemFactory.CreateInitial( player.Id, MatchVariant.Backgammon, MatchType.SevenPointGame);
             var opponentRating = PlayerRatingItemFactory.CreateInitial( opponent.Id, MatchVariant.Backgammon, MatchType.SevenPointGame);
             opponentRating.Rating = 1350;
-            
+
             var ratingSk = playerRating.SK;
             var repository = new Mock<IDynamoDbRepository>();
-            var consistentReader = repository.As<IDynamoDbConsistentReader>();
 
-            consistentReader
+            repository
                 .Setup(value => value.GetItemsConsistentlyAsync<PlayerRatingItem>(player.Id, ratingSk))
                 .ReturnsAsync([playerRating]);
-            
-            consistentReader
+
+            repository
                 .Setup(value => value.GetItemsConsistentlyAsync<PlayerRatingItem>(opponent.Id, ratingSk))
                 .ReturnsAsync([opponentRating]);
 
@@ -273,7 +267,7 @@ namespace GammonX.DynamoDb.Tests.Rating
             Assert.Equal(1200, period.PlayerRating);
             Assert.Equal(1350, period.OpponentRating);
             Assert.Equal(matchId, period.MatchId);
-            consistentReader.Verify(value => value.GetItemsConsistentlyAsync<PlayerRatingItem>(It.IsAny<Guid>(), ratingSk), Times.Exactly(2));
+            repository.Verify(value => value.GetItemsConsistentlyAsync<PlayerRatingItem>(It.IsAny<Guid>(), ratingSk), Times.Exactly(2));
             repository.Verify(value => value.GetItemsAsync<PlayerRatingItem>(It.IsAny<Guid>(), ratingSk), Times.Never);
             repository.Verify(value => value.GetItemsAsync<RatingPeriodItem>(It.IsAny<Guid>(), It.IsAny<string>()), Times.Never);
         }

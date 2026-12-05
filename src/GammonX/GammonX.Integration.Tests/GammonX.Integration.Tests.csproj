@@ -1,0 +1,72 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+	<PropertyGroup>
+		<TargetFramework>$(TargetFramework)</TargetFramework>
+		<ImplicitUsings>enable</ImplicitUsings>
+		<Nullable>enable</Nullable>
+
+		<IsPackable>false</IsPackable>
+		<IsTestProject>true</IsTestProject>
+	</PropertyGroup>
+
+	<ItemGroup>
+		<PackageReference Include="coverlet.collector" Version="$(CoverletCollectorVersion)" />
+		<PackageReference Include="Amazon.Lambda.Core" Version="$(AmazonLambdaCoreVersion)" />
+		<PackageReference Include="Amazon.Lambda.TestUtilities" Version="$(AmazonLambdaTestUtilitiesVersion)" />
+		<PackageReference Include="Amazon.Lambda.SQSEvents" Version="$(AmazonLambdaSqsEventsVersion)" />
+		<PackageReference Include="Microsoft.AspNetCore.SignalR.Client" Version="$(MicrosoftAspNetCoreSignalRClientVersion)" />
+		<PackageReference Include="Microsoft.NET.Test.Sdk" Version="$(MicrosoftNetTestSdkVersion)" />
+		<PackageReference Include="Moq" Version="$(MoqVersion)" />
+		<PackageReference Include="xunit.v3" Version="$(XunitVersion)" />
+		<PackageReference Include="xunit.runner.visualstudio" Version="$(XunitRunnerVisualStudioVersion)" />
+	</ItemGroup>
+
+	<ItemGroup>
+		<ProjectReference Include="..\GammonX.DynamoDb\GammonX.DynamoDb.csproj" />
+		<ProjectReference Include="..\GammonX.Lambda\GammonX.Lambda.csproj" />
+		<ProjectReference Include="..\GammonX.Models\GammonX.Models.csproj" />
+		<ProjectReference Include="..\GammonX.Server\GammonX.Server.csproj" />
+	</ItemGroup>
+
+	<ItemGroup>
+		<Using Include="Xunit" />
+	</ItemGroup>
+
+	<!-- Test helpers shared with the environment-independent test projects. -->
+	<ItemGroup>
+		<Compile Include="..\GammonX.DynamoDb.Tests\Helper\ItemFactory.cs" Link="Shared\DynamoDb\ItemFactory.cs" />
+		<Compile Include="..\GammonX.Server.Tests\Stubs\RandomGameSessionBoardFactory.cs" Link="Shared\Server\Stubs\RandomGameSessionBoardFactory.cs" />
+		<Compile Include="..\GammonX.Server.Tests\Stubs\SeededDiceService.cs" Link="Shared\Server\Stubs\SeededDiceService.cs" />
+		<Compile Include="..\GammonX.Server.Tests\Testdata\BoardMocks.cs" Link="Shared\Server\Testdata\BoardMocks.cs" />
+		<Compile Include="..\GammonX.Server.Tests\Testdata\RandomBoardGenerator.cs" Link="Shared\Server\Testdata\RandomBoardGenerator.cs" />
+		<Compile Include="..\GammonX.Server.Tests\Utils\BoardUtils.cs" Link="Shared\Server\Utils\BoardUtils.cs" />
+		<Compile Include="..\GammonX.Server.Tests\Utils\BotAssertions.cs" Link="Shared\Server\Utils\BotAssertions.cs" />
+		<Compile Include="..\GammonX.Server.Tests\Utils\BotUtils.cs" Link="Shared\Server\Utils\BotUtils.cs" />
+		<Compile Include="..\GammonX.Server.Tests\Utils\SessionUtils.cs" Link="Shared\Server\Utils\SessionUtils.cs" />
+	</ItemGroup>
+
+	<ItemGroup>
+		<Content Include="..\GammonX.Models.Tests\Data\FevgaGameHistory.txt" Link="Data\FevgaGameHistory.txt">
+			<CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+		</Content>
+		<Content Include="..\GammonX.Models.Tests\Data\PlakotoGameHistory.txt" Link="Data\PlakotoGameHistory.txt">
+			<CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+		</Content>
+		<Content Include="..\GammonX.Models.Tests\Data\PortesGameHistory.txt" Link="Data\PortesGameHistory.txt">
+			<CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+		</Content>
+		<Content Include="..\GammonX.Models.Tests\Data\TavliMatchHistory.txt" Link="Data\TavliMatchHistory.txt">
+			<CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+		</Content>
+	</ItemGroup>
+
+	<ItemGroup>
+		<None Update=".env">
+			<CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+		</None>
+		<None Update=".env.local">
+			<CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+		</None>
+	</ItemGroup>
+
+</Project>

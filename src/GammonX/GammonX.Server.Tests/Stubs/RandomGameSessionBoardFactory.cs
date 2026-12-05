@@ -1,6 +1,7 @@
 ﻿using GammonX.Engine.Models;
 using GammonX.Engine.Services;
 
+using GammonX.Models.Contracts;
 using GammonX.Models.Enums;
 
 using GammonX.Server.Models;
@@ -87,6 +88,13 @@ namespace GammonX.Server.Tests.Stubs
 					_diceFactory.Create(DiceServiceType.Crypto)
 				);
 			}
+		}
+
+		/// <inheritdoc />
+		public IGameSessionModel Restore(Guid matchId, GameSessionState state)
+		{
+			var diceService = _diceFactory.Create(DiceServiceType.Crypto);
+			return GameSessionFactory.Restore(matchId, state, _boardServiceMock.Object, diceService);
 		}
 	}
 }

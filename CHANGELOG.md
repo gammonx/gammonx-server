@@ -1,5 +1,17 @@
 # Changelog
 
+## 05.12.2026
+- game service stateless support
+	- add support for `CACHE_TYPE` `LOCAL` and `DISTRIBUTED`
+	- lambda `AWS__CACHE_TYPE` defaults to `LOCAL`: ignores the cache table and disables the `lobby`/`session` routes
+	- lambda creates tables only against local DynamoDB endpoints, never in AWS
+	- park the distributed polling workers after `WORKER_IDLE_TIMEOUT_SECONDS` without activity
+	- performance harness supports `--cache-type local|distributed`; recorded a LOCAL/DISTRIBUTED baseline
+	- a pairing rejected by Lambda no longer aborts the distributed matchmaking pass of the remaining queues
+	- distributed lobby cleanup passes use `CACHE_TIMEOUT_SECONDS` as time budget instead of 1 second
+- fixed client compatibility of `bot` matchmaking: `join` returns the queue ID again; the first poll returns the match ID
+- `ranked` matchmaking waits a 5 second grace period for a human opponent before falling back to a bot
+
 ## 24.11.2026
 - fixed `normal` matchmaking regression
 - cancellation support for match lobby cleanup worker
@@ -20,7 +32,7 @@
 ## 15.11.2026
 - ranked matchmaking
 	- allow a matching bot as playing opponent if no human is found
-- signalr hub improvements
+- signalR hub improvements
 	- made match session repo thread safe (lock leases)
 	- made connect/disconnect handling more robust
 	- reset double cube on game resignation
@@ -45,7 +57,7 @@
 ## 11.11.2026
 - mars neural net changes
 	- turn input is properly passed
-	- introduced trailing count for feature vectory holding 4+ checkers
+	- introduced trailing count for feature vector holding 4+ checkers
 	- fixed home board gammon/backgammon evaluation
 	- record one prediction per move: two-ply when searched, otherwise one-ply; use it for TD bootstrapping
 	- fixed feature vector normalization

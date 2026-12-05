@@ -81,6 +81,8 @@ create_and_map_sqs_zip_lambda() {
         AWS__AWS_ACCESS_KEY_ID=local,
         AWS__AWS_SECRET_ACCESS_KEY=local,
         AWS__DYNAMODB_TABLENAME=GammonX,
+        AWS__DYNAMODB_CACHE_TABLENAME=GammonX-Cache,
+        AWS__CACHE_TYPE=DISTRIBUTED
       }" \
     --zip-file fileb:///tmp/lambdas/lambda.zip \
     --role arn:aws:iam::000000000000:role/lambda-role
@@ -108,17 +110,22 @@ create_api_gateway_zip_lambda() {
       AWS__AWS_ACCESS_KEY_ID=local,
       AWS__AWS_SECRET_ACCESS_KEY=local,
       AWS__DYNAMODB_TABLENAME=GammonX,
+      AWS__DYNAMODB_CACHE_TABLENAME=GammonX-Cache,
+      AWS__CACHE_TYPE=DISTRIBUTED
     }" \
     --zip-file fileb:///tmp/lambdas/lambda.zip \
+    --query FunctionArn --output text \
     --role arn:aws:iam::000000000000:role/lambda-role
 }
 
 create_rest_api() {
   local api_name=$1
 
+  # the _custom_id_ tag pins the LocalStack API ID so REPOSITORY__BASEURL in docker-compose.yml stays stable
   awslocal apigateway create-rest-api \
     --name "$api_name" \
     --region us-east-1 \
+    --tags "_custom_id_=$api_name" \
     --endpoint-configuration types=EDGE >/dev/null
 
   # return the API ID
@@ -153,12 +160,13 @@ attach_lambda_to_method() {
   local resource_id=$2
   local http_method=$3
   local lambda_arn=$4
+  local authorization_type=${5:-NONE}
 
   awslocal apigateway put-method \
     --rest-api-id "$api_id" \
     --resource-id "$resource_id" \
     --http-method "$http_method" \
-    --authorization-type "NONE" >/dev/null
+    --authorization-type "$authorization_type" >/dev/null
 
   awslocal apigateway put-integration \
     --rest-api-id "$api_id" \
@@ -198,13 +206,20 @@ update_env_value() {
     echo "$key=$value" >> "$env_file"
   fi
 
-  echo "Updated $key in .env.local → $value"
+  echo "Updated $key in .env.local"
 }
 
 ### API GATEWAY ###
 prepare_lambda_zip || exit 1
 api_lambda_fn="API_GATEWAY_HANDLER"
-create_api_gateway_zip_lambda "$api_lambda_fn"
+# create-function prints the ARN that the API Gateway integrations invoke
+lambda_arn=$(create_api_gateway_zip_lambda "$api_lambda_fn")
+# Caps concurrent execution environments: without a cap, a burst of parallel requests makes LocalStack start one
+# container per request, slow cold starts exceed LAMBDA_RUNTIME_ENVIRONMENT_TIMEOUT and every timeout spawns another
+# container. Requests above the cap are throttled (429), which the game service retries.
+awslocal lambda put-function-concurrency \
+  --function-name "$api_lambda_fn" \
+  --reserved-concurrent-executions 10
 api_id=$(create_rest_api "gammonx")
 root_id=$(get_root_resource_id "$api_id")
 
@@ -215,13 +230,16 @@ rating_id=$(create_api_resource "$api_id" "$id_id" "rating")
 variant_id=$(create_api_resource "$api_id" "$rating_id" "{variant}")
 type_id=$(create_api_resource "$api_id" "$variant_id" "{type}")
 
-lambda_arn=$(awslocal lambda get-function \
-  --function-name API_GATEWAY_HANDLER \
-  --query "Configuration.FunctionArn" \
-  --output text)
-
 attach_lambda_to_method "$api_id" "$type_id" "GET" "$lambda_arn"
 attach_lambda_to_method "$api_id" "$games_id" "GET" "$lambda_arn"
+
+# the cache routes only accept SigV4-signed requests from the game service (IAM authorization)
+lobby_id=$(create_api_resource "$api_id" "$root_id" "lobby")
+lobby_operation_id=$(create_api_resource "$api_id" "$lobby_id" "{operation}")
+attach_lambda_to_method "$api_id" "$lobby_operation_id" "POST" "$lambda_arn" "AWS_IAM"
+session_id=$(create_api_resource "$api_id" "$root_id" "session")
+session_operation_id=$(create_api_resource "$api_id" "$session_id" "{operation}")
+attach_lambda_to_method "$api_id" "$session_operation_id" "POST" "$lambda_arn" "AWS_IAM"
 
 awslocal apigateway create-deployment \
   --rest-api-id $api_id \

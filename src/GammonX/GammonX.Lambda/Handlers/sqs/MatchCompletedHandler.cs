@@ -22,7 +22,7 @@ namespace GammonX.Lambda.Handlers
 	public class MatchCompletedHandler : LambdaHandlerBaseImpl, ISqsLambdaHandler
 	{
         /// <summary>
-        /// Default constructor for container based lambda execution. 
+        /// Default constructor for container based lambda execution.
         /// This constructor is used by Lambda to construct the instance. When invoked in a Lambda environment
         /// the AWS credentials will come from the IAM role associated with the function and the AWS region will be set to the
         /// region the Lambda function is executed in.
@@ -84,7 +84,7 @@ namespace GammonX.Lambda.Handlers
 			{
                 throw new InvalidOperationException($"Unable to deserialize match completed message '{message.MessageId}'.");
 			}
-            
+
             var (winner, loser) = work.GetValidatedRecords();
 
             context.Logger.LogInformation($"Processing completed match with id '{winner.Id}' for players '{winner.PlayerId}' and '{loser.PlayerId}'");
@@ -94,13 +94,8 @@ namespace GammonX.Lambda.Handlers
 			var parsedHistory = parserFactory.ParseMatch(matchHistory.Data);
             var winnerMatch = winner.ToMatch(parsedHistory);
             var loserMatch = loser.ToMatch(parsedHistory);
-            
-            if (Repo is not IDynamoDbTransactionWriter transactionWriter)
-            {
-                throw new InvalidOperationException("Completed match persistence requires transaction support.");
-            }
 
-            await transactionWriter.TransactPutAsync(
+            await Repo.TransactPutAsync(
             [
                 DynamoDbPutOperation.Create(winnerMatch),
                 DynamoDbPutOperation.Create(loserMatch),

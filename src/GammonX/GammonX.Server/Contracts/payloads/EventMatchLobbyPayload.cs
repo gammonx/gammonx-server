@@ -1,4 +1,6 @@
-﻿using System.Runtime.Serialization;
+﻿using GammonX.Models.Contracts;
+
+using System.Runtime.Serialization;
 
 namespace GammonX.Server.Contracts
 {
