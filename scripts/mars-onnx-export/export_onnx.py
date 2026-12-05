@@ -164,15 +164,15 @@ def verify_runtime(model: MarsNet, layout: NetLayout, onnx_path: Path, inputs: n
         with torch.no_grad():
             expected = model(torch.from_numpy(batch)).numpy()
         actual = session.run([OUTPUT_NAME], {INPUT_NAME: batch})[0]
-        if actual.shape != expected.shape:
-            raise ValueError(f"ONNX Runtime returned shape {actual.shape}, PyTorch {expected.shape}.")
+        if actual.shape != expected.shape: # type: ignore
+            raise ValueError(f"ONNX Runtime returned shape {actual.shape}, PyTorch {expected.shape}.") # type: ignore
         max_difference = max(max_difference, float(np.abs(actual - expected).max()))
         if expected_parity is None:
             expected_parity = expected
 
     if max_difference > TOLERANCE:
         raise ValueError(f"ONNX Runtime differs from PyTorch by {max_difference:.3e} (tolerance {TOLERANCE}).")
-    return expected_parity, max_difference
+    return expected_parity, max_difference # type: ignore
 
 
 def write_parity(path: Path, metadata: dict, layout: NetLayout, source_sha256: str, inputs: np.ndarray, expected: np.ndarray) -> None:
