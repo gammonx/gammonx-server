@@ -377,16 +377,17 @@ namespace GammonX.Server.Tests.Controllers
 			var result = cancel ? await controller.CancelAsync(first.Id, request) : await controller.GetStatusAsync(first.Id, request);
 
 			// Assert
-			var status = Assert.IsType<ResponseContract<RequestTicketPayload>>(Assert.IsType<OkObjectResult>(result).Value);
-			Assert.NotNull(status.Payload.MatchId);
 			if (cancel)
 			{
-				// The ticket was claimed during the lookup; cancelling abandons the unstarted lobby instead.
-				Assert.Equal(TicketStatus.Discarded, status.Payload.Status);
-				Assert.Empty(mode.GetMatchLobbies());
+				// The ticket was claimed during the lookup; cancelling its queue ID keeps the lobby the client joins next.
+				var error = Assert.IsType<ResponseContract<RequestErrorPayload>>(Assert.IsType<BadRequestObjectResult>(result).Value);
+				Assert.Equal("QUEUE_ERROR", error.Payload.Code);
+				Assert.Single(mode.GetMatchLobbies());
 			}
 			else
 			{
+				var status = Assert.IsType<ResponseContract<RequestTicketPayload>>(Assert.IsType<OkObjectResult>(result).Value);
+				Assert.NotNull(status.Payload.MatchId);
 				Assert.True(mode.TryFindMatchLobby(second.Id, out var lobby));
 				Assert.Equal(TicketStatus.OpponentFound, status.Payload.Status);
 				Assert.Equal(lobby!.MatchId, status.Payload.MatchId);
@@ -432,7 +433,7 @@ namespace GammonX.Server.Tests.Controllers
         }
 
         [Fact]
-        public async Task MatchedPlayerCanCancelBeforeConnectingAndJoinAnotherMode()
+        public async Task MatchedPlayerCanCancelMatchBeforeConnectingAndJoinAnotherMode()
         {
             // Arrange
             var token = TestContext.Current.CancellationToken;
@@ -449,13 +450,16 @@ namespace GammonX.Server.Tests.Controllers
 
             // Act
             var cancelRequest = new StatusRequest(playerId, MatchModus.Bot);
-            using var cancelled = await client.PostAsJsonAsync($"/game/api/matches/queues/{botTicket.QueueId}/cancel", cancelRequest, token);
+            using var ticketCancel = await client.PostAsJsonAsync($"/game/api/matches/queues/{botTicket.QueueId}/cancel", cancelRequest, token);
+            using var cancelled = await client.PostAsJsonAsync($"/game/api/matches/queues/{botStatus.MatchId}/cancel", cancelRequest, token);
             using var joined = await client.PostAsJsonAsync("/game/api/matches/join", normalJoin, token);
 
             // Assert
             // The bot lobby is published at once; without cancelling, the reservation would hold until the lobby expires.
+            // Only the match ID abandons it: a paired queue ID is rejected and keeps the lobby.
             Assert.NotNull(botStatus.MatchId);
             Assert.Equal(HttpStatusCode.BadRequest, blocked.StatusCode);
+            Assert.Equal(HttpStatusCode.BadRequest, ticketCancel.StatusCode);
             Assert.Equal(HttpStatusCode.OK, cancelled.StatusCode);
             var cancelBody = await cancelled.Content.ReadAsStringAsync(token);
             var discarded = JsonConvert.DeserializeObject<ResponseContract<RequestTicketPayload>>(cancelBody)!.Payload;
