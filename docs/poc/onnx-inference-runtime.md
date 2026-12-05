@@ -466,7 +466,7 @@ Each phase leaves the solution building with the fast test suite green.
   - With `--backend onnx`, `inference`, `input-reuse`, `window-case`,
     `cpu-case` and `roll-batching --quick` also run successfully.
 
-#### Phase 6 – Switch Mars.Server to ONNX Runtime
+#### Phase 6 – Switch Mars.Server to ONNX Runtime (done)
 
 - Swap the Mars.Server reference to `GammonX.Mars.NN.Onnx`.
 - Embed only `NeuralNets/*/training_net.onnx`; stop embedding `.dat` and
@@ -495,7 +495,23 @@ Each phase leaves the solution building with the fast test suite green.
   - the `Server` area of `GammonX.Integration.Tests` passes against the new
     container (on demand, needs Docker).
 
-#### Phase 7 – Documentation and cleanup
+- **Result:**
+  - Mars.Server references `GammonX.Mars.NN.Onnx` and embeds only the five
+    `training_net.onnx` files. `InferenceRuntime` replaces `TorchSharpRuntime`;
+    the startup log line reports the intra-op threads and sequential execution.
+  - The solution builds without warnings. `GammonX.Mars.Server.Tests`: 43 passed.
+    The Mars.Server build output contains no TorchSharp or libtorch file.
+  - `docker compose up -d mars-service --build` turned healthy after about 24 s.
+    `POST /bot/mars/api/eval/board` (Hard) answered in 0.17 s and
+    `POST /bot/mars/api/eval/move` (Expert, 2-ply) in 0.30 s.
+  - The image is `linux/amd64`, has no libtorch file, and shrinks from
+    1,002 MB to 419 MB (`/app` from 508 MB to 41 MB); see
+    [Image size](../performance-inference-runtime.md#image-size).
+  - `GammonX.Integration.Tests`, area `Server.Bot`, against the new mars and the
+    wildbg container: 115 passed. The other `Server` areas (`Queue`,
+    `Repository`) do not touch Mars; they ran with the full test suite.
+
+#### Phase 7 – Documentation and cleanup (done)
 
 - Search code, tests, scripts and docs for leftovers: `TorchSharp` in Mars.Server
   and the base library, `NeuralEvalService`, `ReuseCPUTensor`,
@@ -503,6 +519,58 @@ Each phase leaves the solution building with the fast test suite green.
 - Update the documents listed under
   [Documentation updates](#documentation-updates), add the `CHANGELOG.md` entry,
   and move "mars server onnx runtime" out of [TODO.md](TODO.md).
+- **Result:**
+  - None of the leftover names occurs outside `docs/poc`. TorchSharp remains in
+    `GammonX.Mars.NN.TorchSharp`, the training app, the converter, the
+    performance harness and the parity test links, as intended.
+  - Documentation: README (Mars section), AGENTS.md (overview and document
+    list), Training README, converter README, Performance README, Dockerfile and
+    `push-images.sh` comments, `docs/performance-inference-runtime.md`.
+  - `CHANGELOG.md` has the entry "05.12.2026 (3)"; the TODO item is removed (the
+    DONE section of TODO.md points to the changelog).
+  - Full test suite: see [Final test run](#final-test-run).
+
+### Final test run
+
+On 2026-12-05 (19:02–19:30 UTC), the full suite ran after phase 7:
+`dotnet test src/GammonX/GammonX.sln -m:1`, with the containers `game-service`,
+`mars-service` (ONNX Runtime), `wildbg-service`, `aws-stack-local` and
+`dynamodb-local`. It ran once with `GAME_SERVICE__CACHE_TYPE=DISTRIBUTED` (the
+`.env.local` setting) and once with `LOCAL`.
+
+| Test project | DISTRIBUTED | LOCAL |
+|---|---|---|
+| GammonX.Engine.Tests | 665 passed | 665 passed |
+| GammonX.Server.Tests | 1,021 passed, 5 failed, 2 skipped | 1,028 passed |
+| GammonX.Lambda.Tests | 74 passed | 74 passed |
+| GammonX.Models.Tests | 77 passed | 77 passed |
+| GammonX.DynamoDb.Tests | 113 passed | 113 passed |
+| GammonX.Mars.Server.Tests | 43 passed | 43 passed |
+| GammonX.Mars.Training.Tests | 139 passed | 139 passed |
+| GammonX.Mars.NN.Tests | 1,261 passed | 1,261 passed |
+| GammonX.Mars.NN.TorchSharp.Tests | 98 passed, 5 skipped | 98 passed, 5 skipped |
+| GammonX.Mars.NN.Onnx.Tests | 40 passed | 40 passed |
+| GammonX.Integration.Tests | 239 passed, 1 failed, 6 skipped | 237 passed, 3 failed, 6 skipped |
+
+All Mars test projects pass in both runs. Every failure is a distributed
+session or matchmaking test that goes through the LocalStack API Gateway and
+Lambda:
+
+- `GammonX.Server.Tests` (DISTRIBUTED only):
+  `SimpleBotGameIntegrationTests` (2) and
+  `CommitConflictRetryIntegrationTests.ResignGameRetriesOnlyConflictsBeforeTheFirstCommit`
+  (3). The tests got HTTP 503 from the gateway; the `queueId` deserialization
+  errors come from reading such error responses.
+- `GammonX.Integration.Tests.Distributed`:
+  `SessionTests.ConcurrentRerollsAfterTieUseBothFreshDice` (both runs),
+  `DistMatchmakingTests.PublicQueueContractPreservesOwnershipCancellationAndBotReuse`
+  and `FreshWorkerExpiresAbandonedStateAndUsesRankedWindowsAndHistoricalRatings`
+  (LOCAL run), with a 503, a timeout and a resulting Moq verification failure.
+
+Rerun in isolation with the same containers and DISTRIBUTED, all of them pass;
+`StartSimpleBotMatch` needed two reruns. None of them uses Mars: the bot tests
+use the in-process `SimpleBotService`. These are the gateway timeouts under
+load already seen in phases 1–4 (the Lambda has a 3 s timeout).
 
 ### Test plan
 
@@ -572,7 +640,7 @@ dotnet test src/GammonX/GammonX.sln --filter "FullyQualifiedName!~GammonX.Integr
 
 ### Open items
 
-- Before phase 6, check in gammonx-iaas (read-only) which environment variables
+- Not checked (review note 45): before phase 6, check in gammonx-iaas (read-only) which environment variables
   the Mars task definition sets. The plan assumes, at most, the thread variables
   with value 1. Any other value keeps its meaning for intra-op threads;
   `TORCH_INTEROP_THREADS` is ignored.
@@ -809,3 +877,43 @@ can be revisited.
 44. The image size after the switch needs the phase 6 image. Phase 5 records
     the libtorch share of the current image and the ONNX Runtime file sizes;
     phase 6's done-when criterion now records the real size.
+
+**Phases 6 and 7** (phase 7 and the final test run ran unattended)
+
+45. The gammonx-iaas task definition was not checked: the repository is not
+    checked out locally and the `gh` CLI is not installed. The switch keeps
+    `OMP_NUM_THREADS`/`MKL_NUM_THREADS` with the same precedence, validation and
+    default, so any value the task definition sets keeps its meaning.
+    `TORCH_INTEROP_THREADS`, if set there, is ignored now and can be removed.
+46. `InferenceRuntime.Initialize()` returns one shared `OnnxInferenceOptions`
+    instance, read once per process. ONNX Runtime has no process-wide thread
+    setting, so the one-time read only keeps all hosts of a test process
+    consistent. The startup log line reports the intra-op threads and
+    "sequential execution" instead of an inter-op count.
+47. `MultipleHostsUseConfiguredInferenceThreads` can no longer read the thread
+    count from the runtime (ONNX Runtime has no query). It now checks that both
+    hosts ran inference and that both use the same options instance with the
+    expected intra-op count.
+48. `GammonX.Mars.Server.Tests` linked the `.dat` and sidecar files into its
+    output, but no test read them; the tests use the embedded resources through
+    the host. The plan said to link the `.onnx` files instead; the links were
+    removed.
+49. The CUDA device selection of the old loader is gone. Mars.Server only ran on
+    CPU, and the ONNX backend uses the CPU execution provider.
+50. The `.dat` models and sidecars stay in `GammonX.Mars.Server/NeuralNets` as
+    the conversion source and for the TorchSharp parity tests. They are no
+    longer embedded; a csproj comment says why they are there.
+51. Dockerfile: the base image stays glibc-based (`aspnet:10.0`, Debian),
+    because ONNX Runtime ships Linux natives for glibc only. `push-images.sh`
+    keeps `linux/amd64` because of the ECS task's architecture and the
+    `linux-x64` publish. ONNX Runtime also ships arm64 natives, which the comment
+    now notes.
+52. The image sizes were compared by rebuilding the TorchSharp image from
+    `83b4f75` under a temporary tag, with the same Dockerfile target and build
+    configuration (`debug`, as in compose). The temporary tag was removed
+    afterwards.
+53. README, Training README and converter README were updated in phase 6
+    already, because they described the server as embedding `.dat` models.
+54. Final test run: `GAME_SERVICE__CACHE_TYPE` in the git-ignored
+    `GammonX.Server/.env.local` was switched to `LOCAL` for the LOCAL run and
+    restored afterwards from a backup.

@@ -41,8 +41,10 @@ The `.dat` weight format is unchanged. Keep the weights and their sidecar togeth
 copying or embedding a model. A save stages both files before replacing them, but the pair
 cannot be replaced atomically as a single filesystem operation.
 
-Every model embedded in `GammonX.Mars.Server/NeuralNets/{modus}` also has a converted
-`training_net.onnx` and a `training_net.parity.json` fixture. After promoting a new `.dat`,
+Every model in `GammonX.Mars.Server/NeuralNets/{modus}` also has a converted
+`training_net.onnx` and a `training_net.parity.json` fixture. The Mars server embeds and
+runs only the `.onnx`; the `.dat` and its sidecar stay next to it as the conversion
+source. After promoting a new `.dat`,
 regenerate both as described in the
 [model promotion workflow](../../../scripts/mars-onnx-export/README.md#model-promotion-workflow);
 the parity tests fail while the `.dat` and the fixture differ. The converter only accepts
@@ -60,7 +62,8 @@ Architecture A retains the original single-output networks for inference and
 tournaments, including `.dat` files without metadata and historical version-1
 metadata. A cannot resume training with the new datasets. Train a new B model;
 there is no automatic weight or dataset conversion. B checkpoints must travel
-with their `.dat.meta.json` files, including when embedded in the server.
+with their `.dat.meta.json` files, including when promoted to the server, because the
+converter reads the layout from the sidecar.
 
 Training CSVs contain 216 or 266 features followed by exactly the three labels
 above. Regenerate old single-label datasets; training, merging, and TD rebuilding

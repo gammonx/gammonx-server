@@ -26,9 +26,11 @@ responsibility-specific subnamespaces.
   persistence and the TorchSharp inference backend; used for training.
 - **`GammonX.Mars.NN.Onnx`** (`GammonX.Mars.NN.Onnx.*`): ONNX Runtime inference
   backend for `.onnx` models converted by
-  [`scripts/mars-onnx-export`](scripts/mars-onnx-export/README.md).
+  [`scripts/mars-onnx-export`](scripts/mars-onnx-export/README.md); used by
+  Mars.Server.
 - **`GammonX.Mars.Server`** (`GammonX.Mars.Server.*`): HTTP hosting and API
-  contracts/controllers for Mars bot inference, including runtime setup.
+  contracts/controllers for Mars bot inference, including the embedded ONNX
+  models and runtime setup.
 - **`GammonX.Diagnostics`** (`GammonX.Diagnostics.Engine`,
   `GammonX.Diagnostics.Server`): metrics and instrumentation for the game
   engine and game server. Keep telemetry concerns here rather than in domain

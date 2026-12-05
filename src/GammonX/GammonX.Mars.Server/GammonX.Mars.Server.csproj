@@ -18,7 +18,7 @@
 	<ItemGroup>
 		<ProjectReference Include="..\GammonX.Engine\GammonX.Engine.csproj" />
 		<ProjectReference Include="..\GammonX.Mars.NN\GammonX.Mars.NN.csproj" />
-		<ProjectReference Include="..\GammonX.Mars.NN.TorchSharp\GammonX.Mars.NN.TorchSharp.csproj" />
+		<ProjectReference Include="..\GammonX.Mars.NN.Onnx\GammonX.Mars.NN.Onnx.csproj" />
 		<ProjectReference Include="..\GammonX.Models\GammonX.Models.csproj" />
 	</ItemGroup>
 
@@ -32,16 +32,12 @@
 	</ItemGroup>
 
 	<ItemGroup>
-		<EmbeddedResource Include="NeuralNets\Backgammon\training_net.dat" />
-		<EmbeddedResource Include="NeuralNets\Backgammon\training_net.dat.meta.json" />
-		<EmbeddedResource Include="NeuralNets\Fevga\training_net.dat" />
-        <EmbeddedResource Include="NeuralNets\Fevga\training_net.dat.meta.json" />
-		<EmbeddedResource Include="NeuralNets\Plakoto\training_net.dat" />
-        <EmbeddedResource Include="NeuralNets\Plakoto\training_net.dat.meta.json"/>
-		<EmbeddedResource Include="NeuralNets\Portes\training_net.dat" />
-		<EmbeddedResource Include="NeuralNets\Portes\training_net.dat.meta.json"/>
-		<EmbeddedResource Include="NeuralNets\Tavla\training_net.dat" />
-		<EmbeddedResource Include="NeuralNets\Tavla\training_net.dat.meta.json" />
+		<!-- the .dat models and their sidecars stay next to the .onnx files as conversion sources only -->
+		<EmbeddedResource Include="NeuralNets\Backgammon\training_net.onnx" />
+		<EmbeddedResource Include="NeuralNets\Fevga\training_net.onnx" />
+		<EmbeddedResource Include="NeuralNets\Plakoto\training_net.onnx" />
+		<EmbeddedResource Include="NeuralNets\Portes\training_net.onnx" />
+		<EmbeddedResource Include="NeuralNets\Tavla\training_net.onnx" />
 	</ItemGroup>
 
 </Project>

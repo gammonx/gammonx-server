@@ -5,7 +5,6 @@
 - next
 
 ## TODO
-- mars server onnx runtime
 - signalR stateless support
     - elastic search
     - aws web socket gateway

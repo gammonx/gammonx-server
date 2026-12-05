@@ -1,5 +1,15 @@
 # Changelog
 
+## 05.12.2026 (3)
+- mars server runs inference via ONNX Runtime instead of TorchSharp
+	- embeds the converted `training_net.onnx` models; the `.dat` models stay in the repository as conversion source
+	- `.dat` to `.onnx` converter in `scripts/mars-onnx-export` with parity fixtures and a model promotion workflow
+	- split `GammonX.Mars.NN` into the runtime-independent base library, `GammonX.Mars.NN.TorchSharp` (training) and `GammonX.Mars.NN.Onnx` (server)
+	- `OMP_NUM_THREADS`/`MKL_NUM_THREADS` keep setting the intra-op threads; `TORCH_INTEROP_THREADS` is no longer read (sequential execution)
+	- mars image shrinks from 1.0 GB to 0.42 GB; 2-ply evaluations are about 4–5 % faster and a process needs about 115 MB less private memory
+	- performance harness supports `nn ... --backend torchsharp|onnx` and `nn compare-backends`; recorded a TorchSharp/ONNX Runtime baseline
+- removed unused packages
+
 ## 05.12.2026 (2)
 - fixed `force-disconnect` on hub connect: cancelling a paired queue ID is rejected again with `QUEUE_ERROR` and keeps the match lobby; only cancelling the match ID abandons an unstarted lobby
 

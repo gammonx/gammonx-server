@@ -55,20 +55,20 @@ builder.Services.AddKeyedSingleton<IFeatureVectorExtractor, DefaultFeatureVector
 const int maxInferenceBatchSize = 32;
 // -------------------------------------------------------------------------------
 // NEURAL EVAL SERVICE SETUP
-// TorchSharp configuration
+// ONNX Runtime configuration
 // - maxBatchSize: the maximum number of positions to process in a single batch
 // - OMP_NUM_THREADS: intra-op threads (defaults to 1)
 // - MKL_NUM_THREADS: overrides OMP_NUM_THREADS when set
-// - TORCH_INTEROP_THREADS: inter-op threads (defaults to 1)
+// Every session runs its operators sequentially, so there are no inter-op threads.
 // Thread settings are read once before loading any models; changes require a restart.
 // -------------------------------------------------------------------------------
-var inferenceThreads = TorchSharpRuntime.Initialize();
+var inferenceOptions = InferenceRuntime.Initialize();
 
 GameModus[] neuralModi = [GameModus.Plakoto, GameModus.Fevga, GameModus.Backgammon, GameModus.Tavla, GameModus.Portes];
 foreach (var modus in neuralModi)
 {
     // a missing model keeps the linear evaluation for this modus
-    var inference = EmbeddedNeuralNets.Load(typeof(Program).Assembly, modus, maxInferenceBatchSize);
+    var inference = EmbeddedNeuralNets.Load(typeof(Program).Assembly, modus, inferenceOptions, maxInferenceBatchSize);
     if (inference == null)
     {
         continue;
@@ -108,8 +108,8 @@ builder.Services.AddHealthChecks();
 var app = builder.Build();
 
 app.Logger.LogInformation(
-    "Mars inference configured with {IntraOpThreads} intra-op thread(s) and {InterOpThreads} inter-op thread(s).",
-    inferenceThreads.IntraOp, inferenceThreads.InterOp);
+    "Mars inference configured with ONNX Runtime, {IntraOpThreads} intra-op thread(s) and sequential execution.",
+    inferenceOptions.IntraOpThreads);
 
 // -------------------------------------------------------------------------------
 // ROUTING SETUP

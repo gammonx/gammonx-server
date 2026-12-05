@@ -25,7 +25,7 @@ interpreter in your editor, otherwise the imports show as unresolved.
 
 ## Convert
 
-Convert every embedded model of the Mars server:
+Convert every model of the Mars server:
 
 ```powershell
 scripts/mars-onnx-export/.venv/Scripts/python scripts/mars-onnx-export/export_onnx.py --models-dir src/GammonX/GammonX.Mars.Server/NeuralNets
@@ -75,8 +75,10 @@ same change in both places; the parity tests fail otherwise.
 ## Model promotion workflow
 
 A new model version comes from the training app as a `.dat` plus its version 2
-`.dat.meta.json` sidecar, for example `training_net.td070.gen14.dat`. To promote it
-for one modus:
+`.dat.meta.json` sidecar, for example `training_net.td070.gen14.dat`. The Mars server
+embeds and runs only `training_net.onnx`; the `.dat` and the sidecar stay in the
+repository as the conversion source and for the TorchSharp parity test. To promote a
+model for one modus:
 
 1. Copy the promoted `.dat` and `.dat.meta.json` into
    `src/GammonX/GammonX.Mars.Server/NeuralNets/{modus}/` as `training_net.dat` and

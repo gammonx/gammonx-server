@@ -31,10 +31,9 @@ Both backends run in the same .NET evaluation path
   set.
 - **Less managed allocation.** Allocation per 2-ply evaluation drops by 1.6 %,
   because a forward pass allocates 640 bytes instead of about 2,460 bytes.
-- **Smaller image.** The libtorch native libraries take 500 MB of the
-  1.0 GB Mars image. ONNX Runtime needs 35.5 MB, which puts the expected image at
-  about 0.53 GB. The real size is measured when Mars.Server switches to
-  ONNX Runtime.
+- **Smaller image.** The Mars image shrinks from 1,002 MB to 419 MB (-58 %).
+  The application folder shrinks from 508 MB to 41 MB, because the 500 MB of
+  libtorch native libraries are replaced by 35.5 MB of ONNX Runtime.
 - **Startup on Windows only.** Loading the first ONNX model takes 4.6–6.5 s on
   the Windows development machine. TorchSharp takes 0.34–0.44 s. The time is
   spent once per process, in ONNX Runtime's environment creation; each
@@ -183,18 +182,32 @@ tests, once per process.
 
 ## Image size
 
-| Content of `gammonx/mars-service:latest` (TorchSharp) | Bytes |
-|---|---:|
-| Image | 1,002,321,755 |
-| `/app` | 508,470,471 |
-| libtorch native libraries (13 `.so` files, including `libtorch_cpu.so` with 461 MB) | 500,423,916 |
-| TorchSharp managed assemblies and their dependencies (`TorchSharp`, `SkiaSharp`, `Google.Protobuf`, `SharpZipLib`, `GammonX.Mars.NN.TorchSharp`) | 2,676,192 |
+Both images were built on 2026-12-05 with
+`docker build -f src/GammonX/Dockerfile --target mars-server-final --build-arg BUILD_CONFIGURATION=debug`
+(the compose configuration), for `linux/amd64`, on the same Docker engine
+(29.9.3, containerd image store). The TorchSharp image was built from `83b4f75`,
+the ONNX Runtime image from the phase 6 working tree.
 
-ONNX Runtime for linux-x64 adds 35,504,040 bytes (`libonnxruntime.so`,
+| Measure | TorchSharp | ONNX Runtime | Δ |
+|---|---:|---:|---:|
+| Image size (`docker image inspect`) | 1,002,341,401 B | 418,785,723 B | -58 % |
+| `docker save` archive | 236,534,784 B | 120,570,880 B | -49 % |
+| `/app` | 508,489,179 B | 40,924,538 B | -92 % |
+
+In the TorchSharp image, `/app` contains:
+
+- 500,423,916 bytes of libtorch native libraries (13 `.so` files, including
+  `libtorch_cpu.so` with 461 MB);
+- 2,676,192 bytes of TorchSharp managed assemblies and their dependencies
+  (`TorchSharp`, `SkiaSharp`, `Google.Protobuf`, `SharpZipLib`,
+  `GammonX.Mars.NN.TorchSharp`).
+
+ONNX Runtime for linux-x64 needs 35,504,040 bytes (`libonnxruntime.so`,
 `libonnxruntime_providers_shared.so`, `Microsoft.ML.OnnxRuntime.dll`,
-`System.Numerics.Tensors.dll`). Replacing the TorchSharp files gives an expected
-image of about 535 MB, 47 % smaller. The `.onnx` models are as large as the
-`.dat` models they replace.
+`System.Numerics.Tensors.dll`). The `.onnx` models are as large as the `.dat`
+models they replace. The image size reported by the containerd image store
+includes more than the unpacked layers, so the image shrinks by more than
+`/app` does; both images were measured the same way.
 
 ## Caveats
 
