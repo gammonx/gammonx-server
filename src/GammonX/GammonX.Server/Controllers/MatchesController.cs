@@ -44,7 +44,8 @@ namespace GammonX.Server.Controllers
                 }
 
                 var ticket = await matchMakingService.JoinQueueAsync(req.PlayerId, queueKey, HttpContext.RequestAborted);
-                // Bot joins and repeated joins after pairing already carry their match.
+                // Clients expect a queue ID from every join, even for an immediately paired bot lobby;
+                // the first status poll then returns the match ID.
                 var payload = ticket.ToPayload();
                 var response = new ResponseContract<RequestTicketPayload>("OK", payload);
                 return Ok(response);

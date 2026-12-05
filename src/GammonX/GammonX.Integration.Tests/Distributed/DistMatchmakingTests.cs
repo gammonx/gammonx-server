@@ -45,6 +45,8 @@ public sealed class DistMatchmakingTests
         var assigned = await SuccessAsync(player, "join", bot);
         var same = await SuccessAsync(player, "join", bot);
         var sharedBot = await SuccessAsync(stranger, "join", bot with { PlayerId = stranger });
+        var assignedStatus = await SuccessAsync(player, $"queues/{assigned.QueueId}", new StatusRequest(player, MatchModus.Bot));
+        var sharedBotStatus = await SuccessAsync(stranger, $"queues/{sharedBot.QueueId}", new StatusRequest(stranger, MatchModus.Bot));
 
         // Assert
         Assert.NotNull(admission.QueueId);
@@ -53,9 +55,15 @@ public sealed class DistMatchmakingTests
         Assert.Equal(HttpStatusCode.BadRequest, foreignPoll.StatusCode);
         Assert.Equal(HttpStatusCode.BadRequest, foreignCancel.StatusCode);
         Assert.Equal(TicketStatus.Discarded, cancelled.Status);
-        Assert.NotNull(assigned.MatchId);
-        Assert.Equal(assigned.MatchId, same.MatchId);
-        Assert.NotEqual(assigned.MatchId, sharedBot.MatchId);
+        // A bot join is paired at once, but the client still receives its queue ID and polls for the match.
+        Assert.Equal(TicketStatus.WaitingForOpponent, assigned.Status);
+        Assert.NotNull(assigned.QueueId);
+        Assert.Null(assigned.MatchId);
+        Assert.Equal(assigned.QueueId, same.QueueId);
+        Assert.NotEqual(assigned.QueueId, sharedBot.QueueId);
+        Assert.Equal(TicketStatus.OpponentFound, assignedStatus.Status);
+        Assert.NotNull(assignedStatus.MatchId);
+        Assert.NotEqual(assignedStatus.MatchId, sharedBotStatus.MatchId);
 
         async Task<RequestTicketPayload> SuccessAsync(Guid actor, string route, object body)
         {
@@ -82,8 +90,8 @@ public sealed class DistMatchmakingTests
         var ticket = await JoinAsync(firstServer, first, MatchModus.Normal);
         var duplicate = await JoinAsync(secondServer, first, MatchModus.Normal);
         var opponent = await JoinAsync(secondServer, second, MatchModus.Normal);
-        var firstMatch = await PollAsync(secondServer, first, ticket.QueueId!.Value);
-        var secondMatch = await PollAsync(firstServer, second, opponent.QueueId!.Value);
+        var firstMatch = await PollAsync(secondServer, first, ticket.QueueId!.Value, MatchModus.Normal);
+        var secondMatch = await PollAsync(firstServer, second, opponent.QueueId!.Value, MatchModus.Normal);
 
         // Assert
         Assert.Equal(fixture.DroppedRequest, ticket.QueueId);
@@ -102,13 +110,16 @@ public sealed class DistMatchmakingTests
             Assert.Equal(HttpStatusCode.BadRequest, stranger.StatusCode);
         }
 
-        var botPlayers = await Task.WhenAll(JoinAsync(firstServer, Guid.NewGuid(), MatchModus.Bot),
-            JoinAsync(secondServer, Guid.NewGuid(), MatchModus.Bot));
-        Assert.NotNull(botPlayers[0].MatchId);
-        Assert.NotEqual(botPlayers[0].MatchId, botPlayers[1].MatchId);
-        foreach (var result in botPlayers)
+        var botActors = new[] { Guid.NewGuid(), Guid.NewGuid() };
+        var botPlayers = await Task.WhenAll(JoinAsync(firstServer, botActors[0], MatchModus.Bot),
+            JoinAsync(secondServer, botActors[1], MatchModus.Bot));
+        var botMatches = await Task.WhenAll(PollAsync(secondServer, botActors[0], botPlayers[0].QueueId!.Value, MatchModus.Bot),
+            PollAsync(firstServer, botActors[1], botPlayers[1].QueueId!.Value, MatchModus.Bot));
+        Assert.All(botPlayers, result => Assert.Equal(TicketStatus.WaitingForOpponent, result.Status));
+        Assert.NotEqual(botMatches[0], botMatches[1]);
+        foreach (var botMatch in botMatches)
         {
-            var botLobby = await fixture.CommandAsync(LobbyCommands.Lobby, new(result.MatchId!.Value), null, token);
+            var botLobby = await fixture.CommandAsync(LobbyCommands.Lobby, new(botMatch), null, token);
             Assert.Equal(WellKnownBotPlayers.GetBotPlayerId(BotLevel.Hard), botLobby.Lobby!.Second);
         }
 
@@ -125,13 +136,13 @@ public sealed class DistMatchmakingTests
             return (await response.Content.ReadFromJsonAsync<ResponseContract<RequestTicketPayload>>(token))!.Payload;
         }
 
-        async Task<Guid> PollAsync(HttpClient server, Guid actor, Guid id)
+        async Task<Guid> PollAsync(HttpClient server, Guid actor, Guid id, MatchModus mode)
         {
             using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
             deadline.CancelAfter(TimeSpan.FromSeconds(20));
             while (true)
             {
-                using var result = await fixture.PlayerRequestAsync(server, actor, $"queues/{id}", new StatusRequest(actor, MatchModus.Normal), deadline.Token);
+                using var result = await fixture.PlayerRequestAsync(server, actor, $"queues/{id}", new StatusRequest(actor, mode), deadline.Token);
                 result.EnsureSuccessStatusCode();
                 var body = await result.Content.ReadFromJsonAsync<ResponseContract<RequestTicketPayload>>(deadline.Token);
                 if (body!.Payload.MatchId is Guid matchId)

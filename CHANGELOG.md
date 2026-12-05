@@ -4,6 +4,7 @@
 - game service stateless support
 	- add support for `CACHE_TYPE` `LOCAL` and `DISTRIBUTED`
 	- park the distributed polling workers after `WORKER_IDLE_TIMEOUT_SECONDS` without activity
+- fixed client compatibility of `bot` matchmaking: `join` returns the queue ID again; the first poll returns the match ID
 
 ## 24.11.2026
 - fixed `normal` matchmaking regression

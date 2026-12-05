@@ -468,8 +468,7 @@ namespace GammonX.Server.Tests.Services
             Assert.Null(renewed);
             Assert.False(await normal.LeaveQueueAsync(old, token));
             Assert.Empty(normal.GetTickets());
-            Assert.Equal(replacement.AssignedMatchId, await direct.FindParticipantMatchAsync(player, replacement.Id, token));
-            Assert.NotNull(replacement.AssignedMatchId);
+            Assert.NotNull(await direct.FindParticipantMatchAsync(player, replacement.Id, token));
         }
 
         [Fact]

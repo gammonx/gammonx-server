@@ -8,6 +8,7 @@ using GammonX.Server.Contracts;
 using GammonX.Server.Models;
 using GammonX.Server.Services;
 using GammonX.Server.Tests.Stubs;
+using GammonX.Server.Tests.Utils;
 
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.SignalR.Client;
@@ -71,11 +72,14 @@ namespace GammonX.Server.Tests.Hubs
             var joinResponse = JsonConvert.DeserializeObject<ResponseContract<RequestTicketPayload>>(resultJson);
             var joinPayload = Assert.IsType<RequestTicketPayload>(joinResponse?.Payload);
 
-            // Bot matchmaking creates a lobby immediately; there is no queue to poll.
-            Assert.Equal(TicketStatus.OpponentFound, joinPayload.Status);
-            Assert.Null(joinPayload.QueueId);
-            Assert.NotNull(joinPayload.MatchId);
-            var matchId = joinPayload.MatchId.Value;
+            // Bot matchmaking creates a lobby immediately; the first poll of the queue ID returns its match.
+            Assert.Equal(TicketStatus.WaitingForOpponent, joinPayload.Status);
+            Assert.NotNull(joinPayload.QueueId);
+            Assert.Null(joinPayload.MatchId);
+            var statusPayload = await client.PollAsync(player.PlayerId, joinPayload.QueueId.Value, MatchModus.Bot);
+            Assert.Equal(TicketStatus.OpponentFound, statusPayload.Status);
+            Assert.NotNull(statusPayload.MatchId);
+            var matchId = statusPayload.MatchId.Value;
 
             await using var connection = TestHelper.CreateHubConnection(_factory, serverUri, player.PlayerId, () => matchId);
 

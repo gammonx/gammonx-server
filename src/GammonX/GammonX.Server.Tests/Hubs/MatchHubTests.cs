@@ -3226,9 +3226,10 @@ namespace GammonX.Server.Tests.Hubs
             Assert.Null(entry);
             matchService.TryFindMatchLobby(ticket.Id, out var lobby);
             Assert.NotNull(lobby);
-            // A bot join is paired at once, so its payload already carries the match.
-            Assert.Equal(TicketStatus.OpponentFound, payload.Status);
-            Assert.Equal(lobby.MatchId, payload.MatchId);
+            // A bot join is paired at once, but its payload still carries the queue ID; the client polls for the match.
+            Assert.Equal(TicketStatus.WaitingForOpponent, payload.Status);
+            Assert.Equal(ticket.Id, payload.QueueId);
+            Assert.Null(payload.MatchId);
             return lobby.MatchId;
         }
 

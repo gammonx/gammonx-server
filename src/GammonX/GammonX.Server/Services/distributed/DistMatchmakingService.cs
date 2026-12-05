@@ -304,8 +304,7 @@ internal sealed class DistMatchmakingService(
             ticket.EnqueuedAt.UtcDateTime,
             ticket.Rating)
         {
-            LastSeenUtc = ticket.LastSeenAt.UtcDateTime,
-            AssignedMatchId = ticket.MatchId
+            LastSeenUtc = ticket.LastSeenAt.UtcDateTime
         };
     }
 }

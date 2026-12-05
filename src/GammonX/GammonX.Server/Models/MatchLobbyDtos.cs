@@ -36,11 +36,6 @@ namespace GammonX.Server.Models
     /// </summary>
     public sealed class LobbyTicket
     {
-        /// <summary>
-        /// Captures an immediate bot assignment even if the caller retries after retirement.
-        /// </summary>
-        internal Guid? AssignedMatchId { get; set; }
-
         // volatile-like semantics via Interlocked
         private long _lastSeenTicks;
 

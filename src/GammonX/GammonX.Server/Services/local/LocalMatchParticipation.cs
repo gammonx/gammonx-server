@@ -64,7 +64,6 @@ internal sealed class LocalMatchParticipation
 
     internal void Match(LobbyTicket ticket, Guid matchId)
     {
-        ticket.AssignedMatchId = matchId;
         _players[ticket.PlayerId] = (ticket, matchId, null);
     }
 

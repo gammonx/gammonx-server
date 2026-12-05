@@ -127,14 +127,17 @@ normalize it to `Unknown`.
   the rating on the ticket. A player without a rating uses the default rating
   of 1200.
 - **Bot:** require a valid bot difficulty. Create the lobby immediately; no
-  matching worker is needed for a direct bot join.
+  matching worker is needed for a direct bot join. The response still carries
+  the ticket's queue ID with `WaitingForOpponent`; the first
+  [poll](#2-poll-or-cancel) returns the match ID.
 
 Each player may have only one pending ticket or match reservation at a time,
 across all modes. Pairing changes the reservation from the ticket to the match;
 the match reservation remains through play until match cleanup releases it.
-Joining the same queue again returns the existing admission: the pending
-ticket's queue ID with `WaitingForOpponent`, or once paired, the match ID with
-`OpponentFound`. Trying to join a different queue while reserved is rejected. To switch before the match starts,
+Every join response carries the ticket's queue ID with `WaitingForOpponent`
+and never a match ID; clients learn the match by polling. Joining the same
+queue again returns the existing admission's queue ID, also after pairing.
+Trying to join a different queue while reserved is rejected. To switch before the match starts,
 the client [cancels](#2-poll-or-cancel) first.
 
 In distributed mode, a ranked admission first tries to resume an existing
@@ -154,7 +157,7 @@ ID and `OpponentFound`.
 
 The client may cancel through
 `POST /api/matches/queues/{queueId}/cancel`, using its ticket ID or, after
-pairing or a bot join, the match ID:
+pairing, the match ID:
 
 - A still pending ticket is removed and its reservation released.
 - If pairing has already claimed the ticket and the match has not started, the
@@ -219,8 +222,8 @@ pass rediscovers current candidates.
 
 ### 4. Join the published lobby
 
-Pairing assigns a match ID. A normal or ranked client learns it by polling its
-ticket; direct bot admission returns it immediately. For a human match, both
+Pairing assigns a match ID. Every client learns it by polling its ticket; for
+a direct bot admission the first poll already returns it. For a human match, both
 participants connect to the SignalR match hub and invoke `JoinMatchCommand`.
 
 The hub verifies that the caller is a participant in the lobby and that an
