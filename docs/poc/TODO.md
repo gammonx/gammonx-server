@@ -8,6 +8,21 @@
 - fix bot queue join on client
 
 ## TODO
+- signalR stateless support
+    - elastic search
+    - aws web socket gateway
+    - steve?
+- mars server onnx runtime
+- move neural net inference to client
+    - web assembly bridge?
+    - AOT native bridge?
+- move analysis component
+- subscription support
+    - steve?
+- client UI/UX
+    - armin?
+
+## Open Points
 - invite friend by link
 - leaderboard lambda?
 - async game/match/rating stat processing by client
@@ -20,8 +35,6 @@
 - hedge hog as default net benchmark
 - risk averse training policy (pwin, gwin, bgwin)
 - play a match with pauses
-
-## Open Points
 - export matches to sgf/.mat format
 - tournament mode
 - Chat

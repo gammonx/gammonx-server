@@ -8,11 +8,16 @@ using Serilog;
 
 namespace GammonX.Server.Services;
 
-internal sealed class DistSessionPublicationWorker(DistMatchSessionRepository sessions, IWorkQueueService work) : BackgroundService
+// <inheritdoc />
+internal sealed class DistSessionPublicationWorker(
+    DistMatchSessionRepository sessions, 
+    IWorkQueueService work) 
+    : BackgroundService
 {
     // A result claim lapses after one minute, so this allows about ten minutes of retries before giving up.
     internal const int MaxAttempts = 10;
 
+    // <inheritdoc />
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         using var timer = new PeriodicTimer(TimeSpan.FromSeconds(5));

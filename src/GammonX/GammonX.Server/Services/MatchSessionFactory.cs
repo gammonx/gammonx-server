@@ -24,7 +24,7 @@ namespace GammonX.Server.Services
 	{
 		private readonly IGameSessionFactory _gameSessionFactory;
 
-        internal static MatchSession Restore(SessionState state, GameSessionFactory games)
+        internal static MatchSession Restore(SessionState state, IGameSessionFactory games)
         {
             return state.Variant switch
             {

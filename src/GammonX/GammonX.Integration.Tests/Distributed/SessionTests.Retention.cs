@@ -4,8 +4,6 @@ using Amazon.DynamoDBv2.Model;
 
 using GammonX.Models.Contracts;
 
-using Xunit;
-
 namespace GammonX.Integration.Tests.Distributed;
 
 public sealed partial class SessionTests

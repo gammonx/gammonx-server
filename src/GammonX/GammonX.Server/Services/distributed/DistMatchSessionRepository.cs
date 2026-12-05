@@ -12,7 +12,7 @@ namespace GammonX.Server.Services;
 /// </summary>
 internal sealed class DistMatchSessionRepository(
     [FromKeyedServices(typeof(SessionCommands))] IDistCacheClient client,
-    GameSessionFactory games,
+    IGameSessionFactory games,
     IPlayerConnectionRepository connections)
     : IMatchSessionRepository
 {

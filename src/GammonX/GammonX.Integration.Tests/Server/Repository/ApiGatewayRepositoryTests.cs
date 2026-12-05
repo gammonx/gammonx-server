@@ -10,6 +10,8 @@ namespace GammonX.Integration.Tests.Server.Repository
 {
     public class ApiGatewayRepositoryTests
     {
+        private const string SkipReason = "Requires seeded player data behind a reachable LocalStack API Gateway.";
+
         static ApiGatewayRepositoryTests()
         {
             if (Environment.GetEnvironmentVariable("DOTNET_RUNNING_IN_CONTAINER") != "true")
@@ -44,7 +46,7 @@ namespace GammonX.Integration.Tests.Server.Repository
             Assert.Equal(baseUrl, _client.BaseUrl);
         }
 
-        [Fact]
+        [Fact(Skip = SkipReason)]
         public async Task CanGetPlayersGamesFromRepository1()
         {
             var existingPlayer1Id = Guid.Parse("b08e895f-a397-4b44-89cc-2372e9b54657");
@@ -53,7 +55,7 @@ namespace GammonX.Integration.Tests.Server.Repository
             Assert.NotNull(games.Games);
         }
 
-        [Fact]
+        [Fact(Skip = SkipReason)]
         public async Task ReturnsNullOnUnknownPlayer()
         {
             var unknownPlayerId = Guid.NewGuid();
@@ -62,7 +64,7 @@ namespace GammonX.Integration.Tests.Server.Repository
             Assert.Empty(games.Games);
         }
 
-        [Fact]
+        [Fact(Skip = SkipReason)]
         public async Task CanGetRatingFromRepository1()
         {
             var existingPlayer1Id = Guid.Parse("cf0ab132-2279-43d3-911f-ed139ce5e7ba");
@@ -71,7 +73,7 @@ namespace GammonX.Integration.Tests.Server.Repository
             Assert.True(rating.Rating > 1200);
         }
 
-        [Fact]
+        [Fact(Skip = SkipReason)]
         public async Task CanGetRatingFromRepository2()
         {
             var existingPlayer1Id = Guid.Parse("e51f307e-3bf6-4408-b4b7-5fabd41b57b8");
@@ -80,7 +82,7 @@ namespace GammonX.Integration.Tests.Server.Repository
             Assert.True(rating.Rating < 1200);
         }
 
-        [Fact]
+        [Fact(Skip = SkipReason)]
         public async Task CannotGetRatingOnWrongPlayerId()
         {
             var existingPlayer1Id = Guid.Empty;
@@ -90,7 +92,7 @@ namespace GammonX.Integration.Tests.Server.Repository
             Assert.Equal(1200, rating.Rating);
         }
 
-        [Fact]
+        [Fact(Skip = SkipReason)]
         public async Task CannotGetRatingOnWrongVariant()
         {
             var existingPlayer1Id = Guid.Empty;

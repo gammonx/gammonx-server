@@ -11,7 +11,7 @@ namespace GammonX.Lambda.Services
 {
 	internal static class LambdaFunctionFactory
 	{
-		private static readonly HashSet<string> _wellKnownSqsFunctions =
+		private static readonly HashSet<string> WellKnownSqsFunctions =
 		[
 			LambdaFunctions.GameCompletedFunc,
 			LambdaFunctions.PlayerRatingUpdatedFunc,
@@ -22,7 +22,7 @@ namespace GammonX.Lambda.Services
 
 		public static ISqsLambdaHandler CreateSqsHandler(IServiceProvider services, string functionName)
 		{
-			if (_wellKnownSqsFunctions.Contains(functionName))
+			if (WellKnownSqsFunctions.Contains(functionName))
 				return services.GetRequiredKeyedService<ISqsLambdaHandler>(functionName);
 
 			throw new InvalidOperationException($"unknown lambda function with name '{functionName}'");
@@ -43,7 +43,6 @@ namespace GammonX.Lambda.Services
 		public static IApiLambdaHandler? CreateApiHandler(APIGatewayProxyRequest request, IServiceProvider services, ILambdaContext context)
 		{
 			context.Logger.LogInformation($"CreateApiHandler called with HttpMethod: '{request.HttpMethod}', Path: '{request.Path}', Resource: '{request.Resource}'");
-			context.Logger.LogInformation($"Available routes: {string.Join(", ", ApiRoutes.Keys.Select(k => $"({k.method} {k.pattern})"))}");
 
 			// we match against the actual path using pattern matching
 			foreach (var route in ApiRoutes)

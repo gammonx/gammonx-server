@@ -24,7 +24,8 @@ using MatchType = GammonX.Models.Enums.MatchType;
 
 namespace GammonX.Server.Tests.Hubs
 {
-    public class SimpleBotGameIntegrationTests : IClassFixture<WebApplicationFactory<Program>>
+    [Collection(MatchServerCollection.Name)]
+    public class SimpleBotGameIntegrationTests : IClassFixture<WebApplicationFactory<Program>>, IAsyncDisposable
     {
         private readonly WebApplicationFactory<Program> _factory;
 
@@ -43,6 +44,15 @@ namespace GammonX.Server.Tests.Hubs
                     services.AddKeyedSingleton<IBotService>(WellKnownBotServices.WildBg, new SimpleBotService());
                 });
             });
+        }
+
+        /// <inheritdoc />
+        public async ValueTask DisposeAsync()
+        {
+            // Each test builds its own host; stopping it ends its workers, which would otherwise keep polling the
+            // distributed cache and slow down every later test.
+            await _factory.DisposeAsync();
+            GC.SuppressFinalize(this);
         }
 
         [Fact]
@@ -67,12 +77,7 @@ namespace GammonX.Server.Tests.Hubs
             Assert.NotNull(joinPayload.MatchId);
             var matchId = joinPayload.MatchId.Value;
 
-            await using var connection = new HubConnectionBuilder()
-                .WithUrl($"{serverUri}/matchhub", options =>
-                {
-                    options.HttpMessageHandlerFactory = _ => _factory.Server.CreateHandler();
-                })
-                .Build();
+            await using var connection = TestHelper.CreateHubConnection(_factory, serverUri, player.PlayerId, () => matchId);
 
             var unexpectedEvents = new ConcurrentQueue<string>();
             foreach (var eventName in new[]
@@ -194,8 +199,9 @@ namespace GammonX.Server.Tests.Hubs
 
         private static async Task<T> ReadPayloadAsync<T>(ChannelReader<object> events) where T : EventPayloadBase
         {
-            // Assert on the test task: SignalR catches exceptions thrown by event handlers.
-            var response = await events.ReadAsync(TestContext.Current.CancellationToken).AsTask().WaitAsync(TimeSpan.FromSeconds(10));
+            // Assert on the test task: SignalR catches exceptions thrown by event handlers. In DISTRIBUTED every bot step
+            // commits through the cache API, which is slower while other test assemblies share LocalStack.
+            var response = await events.ReadAsync(TestContext.Current.CancellationToken).AsTask().WaitAsync(TimeSpan.FromSeconds(30));
             var contract = JsonConvert.DeserializeObject<EventResponseContract<T>>(response.ToString() ?? "");
             Assert.NotNull(contract);
             return Assert.IsType<T>(contract.Payload);

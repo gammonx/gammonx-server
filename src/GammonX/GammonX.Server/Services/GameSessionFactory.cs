@@ -21,25 +21,21 @@ namespace GammonX.Server.Services
 		/// <param name="modus">Game modus.</param>
 		/// <returns>A game session</returns>
 		IGameSessionModel Create(Guid matchId, GameModus modus);
+
+		/// <summary>
+		/// Restores a game session from its persisted state.
+		/// </summary>
+		/// <param name="matchId">Match id.</param>
+		/// <param name="state">The persisted game state.</param>
+		/// <returns>The restored game session.</returns>
+		/// <exception cref="InvalidDataException">Thrown if the state names unknown game rules.</exception>
+		IGameSessionModel Restore(Guid matchId, GameSessionState state);
 	}
 
 	// <inheritdoc />
 	public class GameSessionFactory : IGameSessionFactory
 	{
 		private readonly IDiceServiceFactory _diceServiceFactory;
-
-        internal GameSessionImpl Restore(Guid matchId, GameSessionState state)
-        {
-            var dice = _diceServiceFactory.Create(DiceServiceType.Crypto);
-            var board = BoardServiceFactory.Create(state.Modus);
-            return state.Modus switch
-            {
-                GameModus.Backgammon => new BackgammonGameSession(matchId, state, board, dice),
-                GameModus.Plakoto => new PlakotoGameSession(matchId, state, board, dice),
-                GameModus.Fevga or GameModus.Portes or GameModus.Tavla => new GameSessionImpl(matchId, state, board, dice),
-                _ => throw new InvalidDataException("Unknown game rules.")
-            };
-        }
 
 		public GameSessionFactory(IDiceServiceFactory diceServiceFactory)
 		{
@@ -67,6 +63,34 @@ namespace GammonX.Server.Services
 				default:
 					throw new ArgumentOutOfRangeException(nameof(modus), modus, "Unknown game variant.");
 			}
+		}
+
+		/// <inheritdoc />
+		public IGameSessionModel Restore(Guid matchId, GameSessionState state)
+		{
+			var dice = _diceServiceFactory.Create(DiceServiceType.Crypto);
+			var board = BoardServiceFactory.Create(state.Modus);
+			return Restore(matchId, state, board, dice);
+		}
+
+		/// <summary>
+		/// Restores a game session from its persisted state with the given board rules and dice.
+		/// </summary>
+		/// <param name="matchId">Match id.</param>
+		/// <param name="state">The persisted game state.</param>
+		/// <param name="board">The board rules of the game modus.</param>
+		/// <param name="dice">The dice of the restored game.</param>
+		/// <returns>The restored game session.</returns>
+		/// <exception cref="InvalidDataException">Thrown if the state names unknown game rules.</exception>
+		internal static IGameSessionModel Restore(Guid matchId, GameSessionState state, IBoardService board, IDiceService dice)
+		{
+			return state.Modus switch
+			{
+				GameModus.Backgammon => new BackgammonGameSession(matchId, state, board, dice),
+				GameModus.Plakoto => new PlakotoGameSession(matchId, state, board, dice),
+				GameModus.Fevga or GameModus.Portes or GameModus.Tavla => new GameSessionImpl(matchId, state, board, dice),
+				_ => throw new InvalidDataException("Unknown game rules.")
+			};
 		}
 	}
 }

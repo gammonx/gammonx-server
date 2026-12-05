@@ -1,14 +1,29 @@
-- game service <> sqs policy allow GetQueueAttributesAsync
-- game service env variables
+# Terraform Updates
+
+## Game Service
+- sqs policy allow GetQueueAttributesAsync for game service ecs container
+- additional env variables
     - WORK_QUEUE__PLAYER_CREATED_QUEUE_URL
     - AWS__DYNAMODB_CACHE_TABLENAME
-    - GAME_SERVICE__CACHE_TYPE
-    - REPOSITORY__REGION (enables SigV4 signing of the cache requests; required outside Development)
-    - optional: 
-        - GAME_SERVICE__CACHE_TIMEOUT_SECONDS (default 5), 
-        - GAME_SERVICE__CACHE_MAX_RETRY_ATTEMPTS (default 3), 
-        - GAME_SERVICE__CACHE_RETRY_BASE_DELAY_MILLISECONDS (default 100)
-- create new dynamodb table for cache
-    - enable TTL on attribute `Ttl` (the Lambda initializer does this too, but only when it creates or checks the table itself) (GAME_SERVICE__CACHE_TYPE)
+    - GAME_SERVICE__CACHE_TYPE (LOCAL|DISTRIBUTED) 
+    - REPOSITORY__REGION
+        - enables SigV4 signing of the cache requests; required outside Development
+        - required for DISTRIBUTED cache type
+    - GAME_SERVICE__CACHE_TIMEOUT_SECONDS (default 5), 
+    - GAME_SERVICE__CACHE_MAX_RETRY_ATTEMPTS (default 3), 
+    - GAME_SERVICE__CACHE_RETRY_BASE_DELAY_MILLISECONDS (default 100)
+    - BOT_SERVICE__TIMEOUT_SECONDS=5
+    - BOT_SERVICE__MAX_RETRY_ATTEMPTS=1
+    - BOT_SERVICE__RETRY_BASE_DELAY_MILLISECONDS=1000
+
+## DynamoDb Table
+- used for AWS__DYNAMODB_CACHE_TABLENAME
+    - enable TTL on attribute `Ttl`
+
+## Lambda/API Gateway
 - api gateway: `POST /lobby/{operation}` and `POST /session/{operation}` with authorization `AWS_IAM`
 - game service task role policy allow `execute-api:Invoke` on `arn:aws:execute-api:{region}:{account}:{api-id}/{stage}/POST/lobby/*` and `.../POST/session/*`
+
+## General
+- LOG_LEVEL__DEFAULT=Warn
+- LOG_LEVEL__MICROSOFTASPNETCORE=Warn

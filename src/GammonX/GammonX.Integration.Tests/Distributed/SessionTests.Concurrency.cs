@@ -12,8 +12,6 @@ using Microsoft.Extensions.DependencyInjection;
 
 using Moq;
 
-using Xunit;
-
 namespace GammonX.Integration.Tests.Distributed;
 
 public sealed partial class SessionTests

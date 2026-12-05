@@ -21,9 +21,9 @@ services:
       - GAME_SERVICE__CACHE_RETRY_BASE_DELAY_MILLISECONDS=100
       - REPOSITORY__BASEURL=http://aws-stack-local:4566/restapis/gammonx/dev/_user_request_/
       # Signs lobby/session cache requests (SigV4) for the AWS_IAM routes created by scripts/stack-init.sh
-      - REPOSITORY__REGION=us-east-1
-      - AWS_ACCESS_KEY_ID=local
-      - AWS_SECRET_ACCESS_KEY=local
+      - REPOSITORY__REGION=eu-central-1
+      - AWS__AWS_ACCESS_KEY_ID=local
+      - AWS__AWS_SECRET_ACCESS_KEY=local
       - BOT_SERVICE__MARS=http://mars-service:8083/bot/mars/
       - BOT_SERVICE__TIMEOUT_SECONDS=5
       - BOT_SERVICE__MAX_RETRY_ATTEMPTS=1
@@ -277,7 +277,7 @@ services:
     environment:
       - SERVICES=sqs,lambda,apigateway
       - DOTNET_RUNNING_IN_CONTAINER=true
-      - LAMBDA_RUNTIME_ENVIRONMENT_TIMEOUT=30
+      - LAMBDA_RUNTIME_ENVIRONMENT_TIMEOUT=120
       - DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=true,
       - AWS__DYNAMODB_SERVICEURL=http://dynamodb-local:8000
       - AWS__AWS_ACCESS_KEY_ID=local

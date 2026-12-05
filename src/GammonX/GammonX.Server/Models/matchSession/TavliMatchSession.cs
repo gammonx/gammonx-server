@@ -13,7 +13,7 @@ namespace GammonX.Server.Models
 	// <inheritdoc />
 	public sealed class TavliMatchSession : MatchSession
 	{
-        internal TavliMatchSession(SessionState state, GameSessionFactory games) : base(state, games)
+        internal TavliMatchSession(SessionState state, IGameSessionFactory games) : base(state, games)
         {
         }
 

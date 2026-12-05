@@ -23,11 +23,12 @@ using MatchType = GammonX.Models.Enums.MatchType;
 
 namespace GammonX.Server.Tests.Hubs
 {
-    public class ForceRerollOnMatchStartIntegrationTests : IClassFixture<WebApplicationFactory<Program>>
+    [Collection(MatchServerCollection.Name)]
+    public class ForceRerollOnMatchStartIntegrationTests : IClassFixture<WebApplicationFactory<Program>>, IAsyncDisposable
     {
         private readonly WebApplicationFactory<Program> _factory;
-        private readonly Guid _player1Id = Guid.Parse("fdd907ca-794a-43f4-83e6-cadfabc57c45");
-        private readonly Guid _player2Id = Guid.Parse("f6f9bb06-cbf6-4f42-80bf-5d62be34cff6");
+        private readonly Guid _player1Id = Guid.NewGuid();
+        private readonly Guid _player2Id = Guid.NewGuid();
 
         public ForceRerollOnMatchStartIntegrationTests(WebApplicationFactory<Program> factory)
         {
@@ -43,6 +44,15 @@ namespace GammonX.Server.Tests.Hubs
                     services.AddSingleton<IDiceServiceFactory>(new ForceRerollDiceFactoryStub());
                 });
             });
+        }
+
+        /// <inheritdoc />
+        public async ValueTask DisposeAsync()
+        {
+            // Each test builds its own host; stopping it ends its workers, which would otherwise keep polling the
+            // distributed cache and slow down every later test.
+            await _factory.DisposeAsync();
+            GC.SuppressFinalize(this);
         }
 
         [Theory]
@@ -65,12 +75,9 @@ namespace GammonX.Server.Tests.Hubs
             var joinPayload1 = joinResponse1?.Payload;
             Assert.NotNull(joinPayload1);
             Assert.Equal(TicketStatus.WaitingForOpponent, joinPayload1.Status);
-            await using var player1Connection = new HubConnectionBuilder()
-                .WithUrl($"{serverUri}/matchhub", options =>
-                {
-                    options.HttpMessageHandlerFactory = _ => _factory.Server.CreateHandler();
-                })
-                .Build();
+            // Read when the connections start, after matchmaking assigned the match.
+            Guid? matchId = null;
+            await using var player1Connection = TestHelper.CreateHubConnection(_factory, serverUri, player1.PlayerId, () => matchId);
 
             var player2 = new JoinRequest(_player2Id, variant, MatchModus.Normal, MatchType.CashGame);
             var response2 = await client.PostAsJsonAsync("/game/api/matches/join", player2, token);
@@ -79,12 +86,7 @@ namespace GammonX.Server.Tests.Hubs
             var joinPayload2 = joinResponse2?.Payload;
             Assert.NotNull(joinPayload2);
             Assert.Equal(TicketStatus.WaitingForOpponent, joinPayload2.Status);
-            await using var player2Connection = new HubConnectionBuilder()
-                .WithUrl($"{serverUri}/matchhub", options =>
-                {
-                    options.HttpMessageHandlerFactory = _ => _factory.Server.CreateHandler();
-                })
-                .Build();
+            await using var player2Connection = TestHelper.CreateHubConnection(_factory, serverUri, player2.PlayerId, () => matchId);
 
             Assert.NotNull(joinPayload1.QueueId);
             Assert.NotNull(joinPayload2.QueueId);
@@ -107,7 +109,7 @@ namespace GammonX.Server.Tests.Hubs
             Assert.NotNull(result1);
             Assert.NotNull(result2);
             Assert.Equal(result1.MatchId, result2.MatchId);
-            var matchId = result1.MatchId;
+            matchId = result1.MatchId;
             var connections = new[] { player1Connection, player2Connection };
             var errors = new ConcurrentQueue<string>();
             var waitingForStart = connections.Select(connection => Subscribe(connection, ServerEventTypes.MatchWaitingForStartEvent)).ToArray();

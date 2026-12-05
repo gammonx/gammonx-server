@@ -4,7 +4,6 @@ using GammonX.Engine.Services;
 
 using GammonX.Hosting;
 
-using GammonX.Models.Enums;
 using GammonX.Models.Helpers;
 
 using GammonX.Server;
@@ -77,8 +76,7 @@ builder.Services.AddHostedService<BotMatchmakingWorker>();
 builder.Services.AddSingleton<LobbyCleanupService>();
 builder.Services.AddSingleton<IPlayerConnectionRepository, LocalPlayerConnectionRepository>();
 builder.Services.AddSingleton<IMatchSessionFactory, MatchSessionFactory>();
-builder.Services.AddSingleton<GameSessionFactory>();
-builder.Services.AddSingleton<IGameSessionFactory>(provider => provider.GetRequiredService<GameSessionFactory>());
+builder.Services.AddSingleton<IGameSessionFactory, GameSessionFactory>();
 builder.Services.AddSingleton<IDiceServiceFactory, DiceServiceFactory>();
 builder.Services.AddSingleton<ICancellationTokenService, LocalCancelTokenService>();
 builder.Services.AddSingleton<MatchEventDelivery>();

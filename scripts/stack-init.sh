@@ -212,6 +212,12 @@ prepare_lambda_zip || exit 1
 api_lambda_fn="API_GATEWAY_HANDLER"
 # create-function prints the ARN that the API Gateway integrations invoke
 lambda_arn=$(create_api_gateway_zip_lambda "$api_lambda_fn")
+# Caps concurrent execution environments: without a cap, a burst of parallel requests makes LocalStack start one
+# container per request, slow cold starts exceed LAMBDA_RUNTIME_ENVIRONMENT_TIMEOUT and every timeout spawns another
+# container. Requests above the cap are throttled (429), which the game service retries.
+awslocal lambda put-function-concurrency \
+  --function-name "$api_lambda_fn" \
+  --reserved-concurrent-executions 10
 api_id=$(create_rest_api "gammonx")
 root_id=$(get_root_resource_id "$api_id")
 

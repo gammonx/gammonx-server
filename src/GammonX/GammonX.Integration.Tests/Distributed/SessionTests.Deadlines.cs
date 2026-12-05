@@ -9,8 +9,6 @@ using GammonX.Server.Services;
 
 using Microsoft.Extensions.DependencyInjection;
 
-using Xunit;
-
 namespace GammonX.Integration.Tests.Distributed;
 
 public sealed partial class SessionTests

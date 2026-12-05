@@ -12,7 +12,7 @@ namespace GammonX.Server.Models
 {
 	public sealed class TavlaMatchSession : MatchSession
 	{
-        internal TavlaMatchSession(SessionState state, GameSessionFactory games) : base(state, games)
+        internal TavlaMatchSession(SessionState state, IGameSessionFactory games) : base(state, games)
         {
         }
 

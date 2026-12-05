@@ -16,7 +16,7 @@ namespace GammonX.Server.Models
 	// <inheritdoc />
 	public sealed class BackgammonMatchSession : MatchSession, IDoubleCubeMatchSession
 	{
-        internal BackgammonMatchSession(SessionState state, GameSessionFactory games) : base(state, games)
+        internal BackgammonMatchSession(SessionState state, IGameSessionFactory games) : base(state, games)
         {
             _doubleCubeOfferPlayerId = state.CubeOffer;
         }

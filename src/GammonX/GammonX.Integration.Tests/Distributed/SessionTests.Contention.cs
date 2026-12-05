@@ -1,7 +1,5 @@
 using GammonX.Server.Models;
 
-using Xunit;
-
 namespace GammonX.Integration.Tests.Distributed;
 
 public sealed partial class SessionTests

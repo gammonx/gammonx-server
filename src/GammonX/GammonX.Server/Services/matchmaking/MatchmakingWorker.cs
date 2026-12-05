@@ -43,7 +43,7 @@ namespace GammonX.Server.Services
 		
 		private readonly MatchModus _modus;
 
-		public MatchmakingWorker(IServiceProvider serviceProvider, MatchModus matchModus)
+		protected MatchmakingWorker(IServiceProvider serviceProvider, MatchModus matchModus)
 		{
 			_modus = matchModus;
 			_matchmakingService = serviceProvider.GetRequiredKeyedService<IMatchmakingService>(matchModus);

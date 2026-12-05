@@ -5,7 +5,6 @@ using Amazon.DynamoDBv2.Model;
 using GammonX.DynamoDb.Items;
 
 using GammonX.Models.Contracts;
-using GammonX.Models.Enums;
 
 using GammonX.Server;
 using GammonX.Server.Contracts;
@@ -13,8 +12,6 @@ using GammonX.Server.Services;
 
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
-
-using Xunit;
 
 namespace GammonX.Integration.Tests.Distributed;
 

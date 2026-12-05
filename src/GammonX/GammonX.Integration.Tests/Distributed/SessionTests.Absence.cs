@@ -2,8 +2,6 @@ using GammonX.Models.Contracts;
 
 using Microsoft.Extensions.DependencyInjection;
 
-using Xunit;
-
 namespace GammonX.Integration.Tests.Distributed;
 
 public sealed partial class SessionTests

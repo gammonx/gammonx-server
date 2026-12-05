@@ -1,6 +1,7 @@
 ﻿using GammonX.Engine.Models;
 using GammonX.Engine.Services;
 
+using GammonX.Models.Contracts;
 using GammonX.Models.Enums;
 
 using GammonX.Server.Models;
@@ -16,9 +17,7 @@ namespace GammonX.Server.Tests.Stubs
 	{
 		public IGameSessionModel Create(Guid matchId, GameModus modus)
 		{
-			// dice service only returns a roll of 2 and 3
-			var mock = new Mock<IDiceService>();
-			mock.Setup(x => x.Roll(2, 6)).Returns([2, 3]);
+			var diceService = CreateDiceService();
 			var boardService = BoardServiceFactory.Create(modus);
 
 			if (modus == GameModus.Plakoto)
@@ -27,7 +26,7 @@ namespace GammonX.Server.Tests.Stubs
 				matchId,
 				modus,
 				boardService,
-				mock.Object
+				diceService
 			);
 			}
 			else
@@ -36,9 +35,25 @@ namespace GammonX.Server.Tests.Stubs
 				matchId,
 				modus,
 				boardService,
-				mock.Object
+				diceService
 			);
 			}
+		}
+		/// <inheritdoc />
+		public IGameSessionModel Restore(Guid matchId, GameSessionState state)
+		{
+			// The distributed repository restores the game on every lease; keep the stubbed dice for it.
+			var diceService = CreateDiceService();
+			var boardService = BoardServiceFactory.Create(state.Modus);
+			return GameSessionFactory.Restore(matchId, state, boardService, diceService);
+		}
+
+		private static IDiceService CreateDiceService()
+		{
+			// dice service only returns a roll of 2 and 3
+			var mock = new Mock<IDiceService>();
+			mock.Setup(x => x.Roll(2, 6)).Returns([2, 3]);
+			return mock.Object;
 		}
 	}
 
@@ -46,9 +61,7 @@ namespace GammonX.Server.Tests.Stubs
 	{
 		public IGameSessionModel Create(Guid matchId, GameModus modus)
 		{
-			// dice service only returns a roll of 2 and 3
-			var diceServiceMock = new Mock<IDiceService>();
-			diceServiceMock.Setup(x => x.Roll(2, 6)).Returns([2, 3]);
+			var diceService = CreateDiceService();
 
 			// create boards which only needs one move to finish the game
 			Mock<IBoardService> boardServiceMock = BoardUtils.CreateBoardServiceMock(modus);
@@ -66,7 +79,7 @@ namespace GammonX.Server.Tests.Stubs
 					matchId,
 					modus,
 					boardServiceMock.Object,
-					diceServiceMock.Object
+					diceService
 				);
 			}
 			else if (modus == GameModus.Plakoto)
@@ -82,7 +95,7 @@ namespace GammonX.Server.Tests.Stubs
 					matchId,
 					modus,
 					boardServiceMock.Object,
-					diceServiceMock.Object
+					diceService
 				);
 			}
 			else if (modus == GameModus.Fevga)
@@ -100,13 +113,29 @@ namespace GammonX.Server.Tests.Stubs
 					matchId,
 					modus,
 					boardServiceMock.Object,
-					diceServiceMock.Object
+					diceService
 				);
 			}
 			else
 			{
 				throw new InvalidOperationException();
 			}
+		}
+		/// <inheritdoc />
+		public IGameSessionModel Restore(Guid matchId, GameSessionState state)
+		{
+			// The stored board already holds the shortened positions; only the stubbed dice must be kept.
+			var diceService = CreateDiceService();
+			var boardService = BoardUtils.CreateBoardServiceMock(state.Modus).Object;
+			return GameSessionFactory.Restore(matchId, state, boardService, diceService);
+		}
+
+		private static IDiceService CreateDiceService()
+		{
+			// dice service only returns a roll of 2 and 3
+			var diceServiceMock = new Mock<IDiceService>();
+			diceServiceMock.Setup(x => x.Roll(2, 6)).Returns([2, 3]);
+			return diceServiceMock.Object;
 		}
 	}
 }

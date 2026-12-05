@@ -15,17 +15,19 @@ using Microsoft.Extensions.DependencyInjection;
 
 using Newtonsoft.Json;
 
+using System.Collections.Concurrent;
 using System.Net.Http.Json;
 
 using MatchType = GammonX.Models.Enums.MatchType;
 
 namespace GammonX.Server.Tests.Hubs
 {
-	public class EndGameAndMatchIntegrationTests : IClassFixture<WebApplicationFactory<Program>>
+	[Collection(MatchServerCollection.Name)]
+	public class EndGameAndMatchIntegrationTests : IClassFixture<WebApplicationFactory<Program>>, IAsyncDisposable
 	{
 		private readonly WebApplicationFactory<Program> _factory;
-		private readonly Guid _player1Id = Guid.Parse("fdd907ca-794a-43f4-83e6-cadfabc57c45");
-		private readonly Guid _player2Id = Guid.Parse("f6f9bb06-cbf6-4f42-80bf-5d62be34cff6");
+		private readonly Guid _player1Id = Guid.NewGuid();
+		private readonly Guid _player2Id = Guid.NewGuid();
 
 		public EndGameAndMatchIntegrationTests(WebApplicationFactory<Program> factory)
 		{
@@ -52,6 +54,15 @@ namespace GammonX.Server.Tests.Hubs
 			});
 		}
 
+		/// <inheritdoc />
+		public async ValueTask DisposeAsync()
+		{
+			// Each test builds its own host; stopping it ends its workers, which would otherwise keep polling the
+			// distributed cache and slow down every later test.
+			await _factory.DisposeAsync();
+			GC.SuppressFinalize(this);
+		}
+
 		[Theory]
 		[InlineData(MatchModus.Normal)]
 		[InlineData(MatchModus.Ranked)]
@@ -67,12 +78,9 @@ namespace GammonX.Server.Tests.Hubs
 			var joinPayload1 = joinResponse1?.Payload;
 			Assert.NotNull(joinPayload1);
 			Assert.Equal(TicketStatus.WaitingForOpponent, joinPayload1.Status);
-			var player1Connection = new HubConnectionBuilder()
-				.WithUrl($"{serverUri}/matchhub", options =>
-				{
-					options.HttpMessageHandlerFactory = _ => _factory.Server.CreateHandler();
-				})
-				.Build();
+			// Read when the connections start, after matchmaking assigned the match.
+			Guid? matchId = null;
+			var player1Connection = TestHelper.CreateHubConnection(_factory, serverUri, player1.PlayerId, () => matchId);
 
 			var player2 = new JoinRequest(_player2Id, MatchVariant.Tavli, modus, MatchType.CashGame);
 			var response2 = await client.PostAsJsonAsync("/game/api/matches/join", player2, TestContext.Current.CancellationToken);
@@ -81,12 +89,7 @@ namespace GammonX.Server.Tests.Hubs
 			var joinPayload2 = joinResponse2?.Payload;
 			Assert.NotNull(joinPayload2);
 			Assert.Equal(TicketStatus.WaitingForOpponent, joinPayload2.Status);
-			var player2Connection = new HubConnectionBuilder()
-				.WithUrl($"{serverUri}/matchhub", options =>
-				{
-					options.HttpMessageHandlerFactory = _ => _factory.Server.CreateHandler();
-				})
-				.Build();
+			var player2Connection = TestHelper.CreateHubConnection(_factory, serverUri, player2.PlayerId, () => matchId);
 
 			Assert.NotNull(joinPayload1.QueueId);
 			Assert.NotNull(joinPayload2.QueueId);
@@ -114,20 +117,22 @@ namespace GammonX.Server.Tests.Hubs
 			Assert.NotNull(result1);
 			Assert.NotNull(result2);
 			Assert.Equal(result1.MatchId, result2.MatchId);
-			var matchId = result1.MatchId;
+			matchId = result1.MatchId;
 
 			// ##################################################
 			// ERROR
 			// ##################################################
 
-			player1Connection.On<object>(ServerEventTypes.ErrorEvent, _ =>
+			// An assertion inside a SignalR handler is swallowed; collect the errors and report them from the test.
+			var errors = new ConcurrentQueue<string>();
+			player1Connection.On<object>(ServerEventTypes.ErrorEvent, response =>
 			{
-				Assert.Fail();
+				errors.Enqueue($"player 1: {response}");
 			});
 
-			player2Connection.On<object>(ServerEventTypes.ErrorEvent, _ =>
+			player2Connection.On<object>(ServerEventTypes.ErrorEvent, response =>
 			{
-				Assert.Fail();
+				errors.Enqueue($"player 2: {response}");
 			});
 
 			// ##################################################
@@ -519,15 +524,9 @@ namespace GammonX.Server.Tests.Hubs
 			// match ended
 			await Task.Delay(500, TestContext.Current.CancellationToken);
 
-			while (!matchEndedForPlayer1 || !matchEndedForPlayer2)
-			{
-				await Task.Delay(200, TestContext.Current.CancellationToken);
-			}
-
-			while (!player1MustDisconnect || !player2MustDisconnect)
-			{
-				await Task.Delay(200, TestContext.Current.CancellationToken);
-			}
+			await TestHelper.WaitUntilAsync(() => matchEndedForPlayer1 && matchEndedForPlayer2, "match ended", errors);
+			await TestHelper.WaitUntilAsync(() => player1MustDisconnect && player2MustDisconnect, "force disconnect", errors);
+			Assert.True(errors.IsEmpty, string.Join(Environment.NewLine, errors));
 
 			// Let the winning move invocation complete before closing its transport.
 			await player1Connection.StopAsync(TestContext.Current.CancellationToken);

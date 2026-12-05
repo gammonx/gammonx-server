@@ -16,17 +16,20 @@ using Microsoft.Extensions.DependencyInjection;
 
 using Newtonsoft.Json;
 
+using System.Collections.Concurrent;
+
 using System.Net.Http.Json;
 
 using MatchType = GammonX.Models.Enums.MatchType;
 
 namespace GammonX.Server.Tests.Hubs
 {
-    public class StartMatchAndGameIntegrationTests : IClassFixture<WebApplicationFactory<Program>>
+    [Collection(MatchServerCollection.Name)]
+    public class StartMatchAndGameIntegrationTests : IClassFixture<WebApplicationFactory<Program>>, IAsyncDisposable
     {
         private readonly WebApplicationFactory<Program> _factory;
-        private readonly Guid _player1Id = Guid.Parse("fdd907ca-794a-43f4-83e6-cadfabc57c45");
-        private readonly Guid _player2Id = Guid.Parse("f6f9bb06-cbf6-4f42-80bf-5d62be34cff6");
+        private readonly Guid _player1Id = Guid.NewGuid();
+        private readonly Guid _player2Id = Guid.NewGuid();
 
         private volatile bool _player1EndedHisTurn;
 
@@ -36,6 +39,10 @@ namespace GammonX.Server.Tests.Hubs
             {
                 builder.ConfigureServices(services =>
                 {
+                    // The test pairs ranked players itself; the worker would give the first arrival a bot.
+                    var rankedWorker = services.Single(service => service.ImplementationType == typeof(RankedMatchmakingWorker));
+                    services.Remove(rankedWorker);
+
                     services.AddSingleton<GammonX.Server.Repository.IRepositoryClient, GammonX.Server.Repository.SimpleRepositoryClient>();
                     var descriptor = services.SingleOrDefault(d => d.ServiceType == typeof(IGameSessionFactory));
                     if (descriptor != null)
@@ -53,6 +60,15 @@ namespace GammonX.Server.Tests.Hubs
             });
         }
 
+        /// <inheritdoc />
+        public async ValueTask DisposeAsync()
+        {
+            // Each test builds its own host; stopping it ends its workers, which would otherwise keep polling the
+            // distributed cache and slow down every later test.
+            await _factory.DisposeAsync();
+            GC.SuppressFinalize(this);
+        }
+
         [Theory]
         [InlineData(MatchModus.Normal)]
         [InlineData(MatchModus.Ranked)]
@@ -68,12 +84,9 @@ namespace GammonX.Server.Tests.Hubs
             var joinPayload1 = joinResponse1?.Payload;
             Assert.NotNull(joinPayload1);
             Assert.Equal(TicketStatus.WaitingForOpponent, joinPayload1.Status);
-            var player1Connection = new HubConnectionBuilder()
-                .WithUrl($"{serverUri}/matchhub", options =>
-                {
-                    options.HttpMessageHandlerFactory = _ => _factory.Server.CreateHandler();
-                })
-                .Build();
+            // Read when the connections start, after matchmaking assigned the match.
+            Guid? matchId = null;
+            var player1Connection = TestHelper.CreateHubConnection(_factory, serverUri, player1.PlayerId, () => matchId);
 
             var player2 = new JoinRequest(_player2Id, MatchVariant.Tavli, modus, MatchType.CashGame);
             var response2 = await client.PostAsJsonAsync("/game/api/matches/join", player2, TestContext.Current.CancellationToken);
@@ -82,33 +95,35 @@ namespace GammonX.Server.Tests.Hubs
             var joinPayload2 = joinResponse2?.Payload;
             Assert.NotNull(joinPayload2);
             Assert.Equal(TicketStatus.WaitingForOpponent, joinPayload2.Status);
-            var player2Connection = new HubConnectionBuilder()
-                .WithUrl($"{serverUri}/matchhub", options =>
-                {
-                    options.HttpMessageHandlerFactory = _ => _factory.Server.CreateHandler();
-                })
-                .Build();
+            var player2Connection = TestHelper.CreateHubConnection(_factory, serverUri, player2.PlayerId, () => matchId);
 
             Assert.NotNull(joinPayload1.QueueId);
             Assert.NotNull(joinPayload2.QueueId);
+            if (modus == MatchModus.Ranked)
+            {
+                // Queue both humans before pairing so a worker cannot assign the first arrival a bot.
+                var matchmaking = _factory.Services.GetRequiredKeyedService<IMatchmakingService>(modus);
+                await matchmaking.MatchQueuedPlayersAsync(TestContext.Current.CancellationToken);
+            }
+
             RequestTicketPayload? result1 = null;
             RequestTicketPayload? result2 = null;
             do
             {
                 result1 = await client.PollAsync(player1.PlayerId, joinPayload1.QueueId.Value, modus);
             }
-            while (result1?.Status == TicketStatus.WaitingForOpponent);
+            while (result1.Status == TicketStatus.WaitingForOpponent);
 
             do
             {
                 result2 = await client.PollAsync(player2.PlayerId, joinPayload2.QueueId.Value, modus);
             }
-            while (result2?.Status == TicketStatus.WaitingForOpponent);
+            while (result2.Status == TicketStatus.WaitingForOpponent);
 
             Assert.NotNull(result1);
             Assert.NotNull(result2);
             Assert.Equal(result1.MatchId, result2.MatchId);
-            var matchId = result1.MatchId;
+            matchId = result1.MatchId;
             joinPayload1 = result1;
             joinPayload2 = result2;
 
@@ -116,14 +131,16 @@ namespace GammonX.Server.Tests.Hubs
             // ERROR
             // ##################################################
 
+            // An assertion inside a SignalR handler is swallowed; collect the errors and report them from the test.
+            var errors = new ConcurrentQueue<string>();
             player1Connection.On<object>(ServerEventTypes.ErrorEvent, response =>
             {
-                Assert.Fail();
+                errors.Enqueue($"player 1: {response}");
             });
 
             player2Connection.On<object>(ServerEventTypes.ErrorEvent, response =>
             {
-                Assert.Fail();
+                errors.Enqueue($"player 2: {response}");
             });
 
             // ##################################################
@@ -146,7 +163,7 @@ namespace GammonX.Server.Tests.Hubs
                 }
             });
 
-            player2Connection.On<object>(ServerEventTypes.MatchLobbyWaitingEvent, response =>
+            player2Connection.On<object>(ServerEventTypes.MatchLobbyWaitingEvent, _ =>
             {
                 Assert.Fail();
             });
@@ -284,23 +301,23 @@ namespace GammonX.Server.Tests.Hubs
                 }
                 else
                 {
-                    Assert.Fail("Expected EventResponseContract<EventMatchStatePayload> but got: " + response?.GetType().Name);
+                    Assert.Fail("Expected EventResponseContract<EventMatchStatePayload> but got: " + response.GetType().Name);
                 }
             });
 
-            player2Connection.On<object>(ServerEventTypes.MatchWaitingEvent, response =>
+            player2Connection.On<object>(ServerEventTypes.MatchWaitingEvent, _ =>
             {
                 // there is no game waiting event for the first game
                 Assert.Fail();
             });
 
-            player1Connection.On<object>(ServerEventTypes.GameWaitingEvent, response =>
+            player1Connection.On<object>(ServerEventTypes.GameWaitingEvent, _ =>
             {
                 // there is no game waiting event for the first game
                 Assert.Fail();
             });
 
-            player2Connection.On<object>(ServerEventTypes.GameWaitingEvent, response =>
+            player2Connection.On<object>(ServerEventTypes.GameWaitingEvent, _ =>
             {
                 Assert.Fail();
             });
@@ -331,7 +348,7 @@ namespace GammonX.Server.Tests.Hubs
                 }
                 else
                 {
-                    Assert.Fail("Expected EventResponseContract<EventMatchStatePayload> but got: " + response?.GetType().Name);
+                    Assert.Fail("Expected EventResponseContract<EventMatchStatePayload> but got: " + response.GetType().Name);
                 }
             });
 
@@ -358,7 +375,7 @@ namespace GammonX.Server.Tests.Hubs
                 }
                 else
                 {
-                    Assert.Fail("Expected EventResponseContract<EventMatchStatePayload> but got: " + response?.GetType().Name);
+                    Assert.Fail("Expected EventResponseContract<EventMatchStatePayload> but got: " + response.GetType().Name);
                 }
             });
 
@@ -403,7 +420,7 @@ namespace GammonX.Server.Tests.Hubs
                 }
                 else
                 {
-                    Assert.Fail("Expected EventResponseContract<EventGameStatePayload> but got: " + response?.GetType().Name);
+                    Assert.Fail("Expected EventResponseContract<EventGameStatePayload> but got: " + response.GetType().Name);
                 }
             });
 
@@ -437,7 +454,7 @@ namespace GammonX.Server.Tests.Hubs
                 }
                 else
                 {
-                    Assert.Fail("Expected EventResponseContract<EventGameStatePayload> but got: " + response?.GetType().Name);
+                    Assert.Fail("Expected EventResponseContract<EventGameStatePayload> but got: " + response.GetType().Name);
                 }
             });
 
@@ -539,7 +556,7 @@ namespace GammonX.Server.Tests.Hubs
                 }
                 else
                 {
-                    Assert.Fail("Expected EventResponseContract<EventGameStatePayload> but got: " + response?.GetType().Name);
+                    Assert.Fail("Expected EventResponseContract<EventGameStatePayload> but got: " + response.GetType().Name);
                 }
             });
 
@@ -644,7 +661,7 @@ namespace GammonX.Server.Tests.Hubs
                 }
                 else
                 {
-                    Assert.Fail("Expected EventResponseContract<EventGameStatePayload> but got: " + response?.GetType().Name);
+                    Assert.Fail("Expected EventResponseContract<EventGameStatePayload> but got: " + response.GetType().Name);
                 }
             });
 
@@ -655,10 +672,7 @@ namespace GammonX.Server.Tests.Hubs
             await player1Connection.InvokeAsync(ServerCommands.JoinMatchCommand, matchId, player1.PlayerId.ToString(), TestContext.Current.CancellationToken);
             await player2Connection.InvokeAsync(ServerCommands.JoinMatchCommand, matchId, player2.PlayerId.ToString(), TestContext.Current.CancellationToken);
 
-            while (!player1Waiting || !player1MatchFound || !player1MatchStarted || !player2MatchFound || !player2MatchStarted)
-            {
-                await Task.Delay(100, TestContext.Current.CancellationToken);
-            }
+            await TestHelper.WaitUntilAsync(() => player1Waiting && player1MatchFound && player1MatchStarted && player2MatchFound && player2MatchStarted, "player1Waiting, player1MatchFound, player1MatchStarted, player2MatchFound, player2MatchStarted", errors);
 
             Assert.True(player1Waiting);
             Assert.True(player1MatchFound);
@@ -670,10 +684,7 @@ namespace GammonX.Server.Tests.Hubs
             await player1Connection.InvokeAsync(ServerCommands.StartMatchCommand, matchId, TestContext.Current.CancellationToken);
             await player2Connection.InvokeAsync(ServerCommands.StartMatchCommand, matchId, TestContext.Current.CancellationToken);
 
-            while (!player1MatchWaiting || !player1GameStarted || !player2GameStarted)
-            {
-                await Task.Delay(100, TestContext.Current.CancellationToken);
-            }
+            await TestHelper.WaitUntilAsync(() => player1MatchWaiting && player1GameStarted && player2GameStarted, "player1MatchWaiting, player1GameStarted, player2GameStarted", errors);
 
             Assert.True(player1MatchWaiting);
             Assert.True(player1GameStarted);
@@ -690,10 +701,7 @@ namespace GammonX.Server.Tests.Hubs
             // player 1 moves first checker
             await player1Connection.InvokeAsync(ServerCommands.MoveCommand, matchId, player1FirstRollMove.From, player1FirstRollMove.To, TestContext.Current.CancellationToken);
 
-            while (!player1FirstMove)
-            {
-                await Task.Delay(100, TestContext.Current.CancellationToken);
-            }
+            await TestHelper.WaitUntilAsync(() => player1FirstMove, "player1FirstMove", errors);
 
             Assert.True(player1FirstMove);
             Assert.NotNull(player1SecondRollMove);
@@ -701,10 +709,7 @@ namespace GammonX.Server.Tests.Hubs
             // player 1 moves second checker
             await player1Connection.InvokeAsync(ServerCommands.MoveCommand, matchId, player1SecondRollMove.From, player1SecondRollMove.To, TestContext.Current.CancellationToken);
 
-            while (!player1SecondMove)
-            {
-                await Task.Delay(100, TestContext.Current.CancellationToken);
-            }
+            await TestHelper.WaitUntilAsync(() => player1SecondMove, "player1SecondMove", errors);
 
             Assert.True(player1SecondMove);
 
@@ -713,10 +718,7 @@ namespace GammonX.Server.Tests.Hubs
             // we set it here explicitly because the timing does not quite match up
             _player1EndedHisTurn = true;
 
-            while (!player2StartedTurn)
-            {
-                await Task.Delay(100, TestContext.Current.CancellationToken);
-            }
+            await TestHelper.WaitUntilAsync(() => player2StartedTurn, "player2StartedTurn", errors);
 
             Assert.True(_player1EndedHisTurn);
             Assert.True(player2StartedTurn);
@@ -724,10 +726,7 @@ namespace GammonX.Server.Tests.Hubs
             // player 2 rolls the dice
             await player2Connection.InvokeAsync(ServerCommands.RollCommand, matchId, TestContext.Current.CancellationToken);
 
-            while (!player2RolledTheDice)
-            {
-                await Task.Delay(100, TestContext.Current.CancellationToken);
-            }
+            await TestHelper.WaitUntilAsync(() => player2RolledTheDice, "player2RolledTheDice", errors);
 
             Assert.True(player2RolledTheDice);
             Assert.NotNull(player2FirstDiceRoll);
@@ -737,10 +736,7 @@ namespace GammonX.Server.Tests.Hubs
             // player 2 moves a checker with both dice rolls
             await player2Connection.InvokeAsync(ServerCommands.MoveCommand, joinPayload1.MatchId.ToString(), player2FirstRollMove.From, player2FirstRollMove.To, TestContext.Current.CancellationToken);
 
-            while (!player2FirstMove)
-            {
-                await Task.Delay(100, TestContext.Current.CancellationToken);
-            }
+            await TestHelper.WaitUntilAsync(() => player2FirstMove, "player2FirstMove", errors);
 
             Assert.True(player2FirstMove);
 
@@ -749,10 +745,7 @@ namespace GammonX.Server.Tests.Hubs
             // we set it here explicitly because the timing does not quite match up
             player2EndedHisTurn = true;
 
-            while (!player2EndedHisTurn)
-            {
-                await Task.Delay(100, TestContext.Current.CancellationToken);
-            }
+            await TestHelper.WaitUntilAsync(() => player2EndedHisTurn, "player2EndedHisTurn", errors);
 
             Assert.True(player2EndedHisTurn);
 

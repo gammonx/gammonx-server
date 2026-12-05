@@ -28,8 +28,6 @@ using GammonX.Lambda;
 
 using Moq;
 
-using Xunit;
-
 using MatchType = GammonX.Models.Enums.MatchType;
 
 namespace GammonX.Integration.Tests.Distributed;
@@ -838,8 +836,8 @@ public sealed partial class SessionTests
             ["GAME_SERVICE:CACHE_TYPE"] = "DISTRIBUTED",
             ["REPOSITORY:BASEURL"] = fixture.Gateway.BaseAddress!.AbsoluteUri
         }).Build();
-        services.AddSingleton<IDiceServiceFactory>(dice ?? new DiceServiceFactory());
-        services.AddSingleton<GameSessionFactory>();
+        services.AddSingleton(dice ?? new DiceServiceFactory());
+        services.AddSingleton<IGameSessionFactory, GameSessionFactory>();
         services.AddSingleton<IPlayerConnectionRepository, LocalPlayerConnectionRepository>();
         services.AddMatchmakingServices(configuration, allowHttp: false, requireSignedRequests: true);
         if (events != null)

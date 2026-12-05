@@ -6,12 +6,15 @@ using Serilog;
 
 namespace GammonX.Server.Services;
 
+// <inheritdoc />
 internal sealed class DistTurnDeadlineWorker(
     [FromKeyedServices(typeof(SessionCommands))] IDistCacheClient client,
     MatchLifecycleService lifecycle,
     IDeadlineEventDelivery events,
     TimeProvider clock) : BackgroundService
 {
+
+    // <inheritdoc />
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         using var timer = new PeriodicTimer(TimeSpan.FromSeconds(1), clock);
@@ -28,6 +31,7 @@ internal sealed class DistTurnDeadlineWorker(
         }
         while (await timer.WaitForNextTickAsync(stoppingToken));
     }
+
 
     internal async Task ProcessDueAsync(CancellationToken token)
     {

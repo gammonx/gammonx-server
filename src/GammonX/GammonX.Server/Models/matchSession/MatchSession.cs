@@ -81,7 +81,7 @@ namespace GammonX.Server.Models
             return state;
         }
 
-        private protected MatchSession(SessionState state, GameSessionFactory games)
+        private protected MatchSession(SessionState state, IGameSessionFactory games)
         {
             Id = state.Id;
             Variant = state.Variant;

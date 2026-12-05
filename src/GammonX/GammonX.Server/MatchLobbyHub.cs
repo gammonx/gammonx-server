@@ -319,7 +319,6 @@ namespace GammonX.Server
                     else
                     {
                         Log.Debug("Ignoring disconnect for player {playerId} in match {matchId}; the connection is no longer current.", playerId.Value, matchId.Value);
-                        return;
                     }
                 }
                 else

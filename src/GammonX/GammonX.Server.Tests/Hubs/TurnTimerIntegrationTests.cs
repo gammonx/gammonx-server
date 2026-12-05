@@ -1,13 +1,14 @@
 using GammonX.Server.Contracts;
 using GammonX.Server.Services;
 
-using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.SignalR.Client;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace GammonX.Server.Tests.Hubs;
 
+[Collection(MatchServerCollection.Name)]
 public class TurnTimerIntegrationTests : IClassFixture<WebApplicationFactory<Program>>
 {
     private readonly WebApplicationFactory<Program> _factory;
@@ -21,6 +22,12 @@ public class TurnTimerIntegrationTests : IClassFixture<WebApplicationFactory<Pro
     public async Task LocalJoinTimerWarnsAndRetiresTheLobbyAtTheOriginalDeadline()
     {
         // Arrange
+        // DISTRIBUTED persists the join deadline and DistTurnDeadlineWorker fires it, so no local timer exists;
+        // GammonX.Integration.Tests/Distributed covers the durable deadlines. Decide before the host with the
+        // manually advanced clock starts, because the distributed workers cannot run on that clock.
+        var cacheType = _factory.Services.GetRequiredService<IConfiguration>()["GAME_SERVICE:CACHE_TYPE"];
+        var distributed = string.Equals(cacheType, "DISTRIBUTED", StringComparison.OrdinalIgnoreCase);
+        Assert.SkipWhen(distributed, "Covers the local join timer, which DISTRIBUTED replaces with durable deadlines.");
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
         timeout.CancelAfter(TimeSpan.FromSeconds(30));
         var token = timeout.Token;

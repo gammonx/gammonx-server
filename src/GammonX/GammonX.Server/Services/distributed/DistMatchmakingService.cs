@@ -7,8 +7,6 @@ using GammonX.Server.Bot;
 using GammonX.Server.Models;
 using GammonX.Server.Repository;
 
-using MatchType = GammonX.Models.Enums.MatchType;
-
 namespace GammonX.Server.Services;
 
 internal sealed class DistLobbyCount
@@ -37,6 +35,13 @@ internal sealed class DistMatchmakingService(
         if (mode != MatchModus.Unknown && mode != queueKey.MatchModus)
         {
             throw new InvalidOperationException("Queue mode does not match this matchmaking service.");
+        }
+
+        // Rejects the request before the cache call so both providers report the same validation error.
+        var botLevelMissing = queueKey.BotLevel == BotLevel.Unknown || !Enum.IsDefined(queueKey.BotLevel);
+        if (queueKey.MatchModus == MatchModus.Bot && botLevelMissing)
+        {
+            throw new InvalidOperationException("bot level must be specified in order to join this queue");
         }
 
         var queue = new DistLobbyQueue(

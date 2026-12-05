@@ -85,8 +85,7 @@ boundary; a namespace name alone does not determine the assembly. For example,
 `dotnet test src/GammonX/{test-project-name}/{test-project-name}.csproj`
 - run one relevant test class
 `dotnet test src/GammonX/GammonX.Engine.Tests/GammonX.Engine.Tests.csproj --filter "FullyQualifiedName~MoveGenerationCancellationTests"`
-- run one area of the integration tests (requires the containers listed in
-  [Run Tests](README.md#run-tests))
+- run one area of the integration tests
 `dotnet test src/GammonX/GammonX.Integration.Tests/GammonX.Integration.Tests.csproj --filter "FullyQualifiedName~GammonX.Integration.Tests.Distributed"`
 - run the fast test suite (every test project except `GammonX.Integration.Tests`;
   needs no running services)
@@ -98,6 +97,10 @@ boundary; a namespace name alone does not determine the assembly. For example,
   `docker compose up -d game-service mars-service wildbg-service aws-stack-local dynamodb-local --build`
   3. run the full solution test suite
   `dotnet test src/GammonX/GammonX.sln`
+  - with `GAME_SERVICE__CACHE_TYPE=DISTRIBUTED` in `GammonX.Server/.env.local`,
+    run the test projects one after another; in parallel they overload
+    DynamoDB Local and cache requests time out
+  `dotnet test src/GammonX/GammonX.sln -m:1`
 - check the tracked diff for whitespace errors and conflict markers
 `git diff --check`
 

@@ -11,8 +11,6 @@ using GammonX.Server.Bot;
 using GammonX.Server.Contracts;
 using GammonX.Server.Models;
 
-using Xunit;
-
 using MatchType = GammonX.Models.Enums.MatchType;
 
 namespace GammonX.Integration.Tests.Distributed;
@@ -336,14 +334,18 @@ public sealed class DistMatchmakingTests
         Assert.Equal(CacheOperationOutcome.Invalid, (await Send(LobbyCommands.Candidates, new(Queue: Normal, Mode: MatchModus.Normal))).Outcome);
 
         // Act
-        fixture.Clock.Advance(TimeSpan.FromSeconds(20));
+        // The clock follows wall time, so measure from the joins: under load the 37 joins above take seconds, and that
+        // time must neither expire the first ticket before its renewal nor keep the last one alive afterwards.
         var fresh = tickets[0];
+        var stale = tickets[^1];
+        var renewalDue = fresh.LastSeenAt.AddSeconds(25) - fixture.Clock.GetUtcNow();
+        fixture.Clock.Advance(renewalDue);
         var poll = new DistLobbyCommand(fresh.Id, Renew: true, RenewAt: fixture.Clock.GetUtcNow());
         var renewed = await Send(LobbyCommands.Status, poll, fresh.PlayerId);
         Assert.Equal(CacheOperationOutcome.Ok, renewed.Outcome);
-        fixture.Clock.Advance(TimeSpan.FromSeconds(11));
+        // The stale ticket is now past the 30 second inactivity, while the renewal keeps the first ticket alive.
+        fixture.Clock.Advance(TimeSpan.FromSeconds(20));
         Assert.Equal(renewed.Ticket!.LastSeenAt, (await Send(LobbyCommands.Status, poll, fresh.PlayerId)).Ticket!.LastSeenAt);
-        var stale = tickets[^1];
         var renew = Send(LobbyCommands.Status, new(stale.Id, Renew: true, RenewAt: fixture.Clock.GetUtcNow()), stale.PlayerId);
         var expire = Send(LobbyCommands.Expire, new(stale.Id, Guid.NewGuid()));
         var pair = Send(LobbyCommands.Pair, new(stale.Id, Guid.NewGuid(), OtherId: fresh.Id));

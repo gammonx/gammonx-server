@@ -15,6 +15,7 @@ using Newtonsoft.Json.Linq;
 
 namespace GammonX.Server.Tests.Hubs
 {
+    [Collection(MatchServerCollection.Name)]
     public class CommitConflictRetryIntegrationTests
     {
         [Theory]
@@ -36,10 +37,10 @@ namespace GammonX.Server.Tests.Hubs
 
                     var matches = services.Single(descriptor => descriptor.ServiceType == typeof(IMatchSessionRepository));
                     services.Remove(matches);
-                    services.AddSingleton<LocalMatchSessionRepository>();
                     services.AddSingleton<IMatchSessionRepository>(provider =>
                     {
-                        var inner = provider.GetRequiredService<LocalMatchSessionRepository>();
+                        // Wraps the repository of the configured cache type, so the injected conflicts replace real commits.
+                        var inner = CreateRepository(provider, matches);
                         repository.Instance = new ConflictInjectingRepository(inner);
                         return repository.Instance;
                     });
@@ -93,6 +94,21 @@ namespace GammonX.Server.Tests.Hubs
             var match = await injector.GetAsync(test.MatchId.Value, token);
             Assert.NotNull(match);
             Assert.Null(match.EndedAt);
+        }
+
+        private static IMatchSessionRepository CreateRepository(IServiceProvider provider, ServiceDescriptor descriptor)
+        {
+            if (descriptor.ImplementationFactory is { } factory)
+            {
+                return (IMatchSessionRepository)factory(provider);
+            }
+
+            if (descriptor.ImplementationInstance is IMatchSessionRepository instance)
+            {
+                return instance;
+            }
+
+            return (IMatchSessionRepository)ActivatorUtilities.CreateInstance(provider, descriptor.ImplementationType!);
         }
 
         private sealed class ConflictInjectingRepositoryHolder

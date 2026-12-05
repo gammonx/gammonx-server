@@ -13,6 +13,7 @@ using GammonX.Server.Tests.Utils;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 
 using Moq;
@@ -27,12 +28,13 @@ using MatchType = GammonX.Models.Enums.MatchType;
 
 namespace GammonX.Server.Tests.Controllers
 {
-	public class MatchesControllerTests : IClassFixture<WebApplicationFactory<Program>>
+	[Collection(MatchServerCollection.Name)]
+	public class MatchesControllerTests : IClassFixture<WebApplicationFactory<Program>>, IAsyncDisposable
 	{
 		private readonly WebApplicationFactory<Program> _factory;
 		private readonly IServiceProvider _serviceProvider;
-		private readonly Guid _player1Id = Guid.Parse("fdd907ca-794a-43f4-83e6-cadfabc57c45");
-		private readonly Guid _player2Id = Guid.Parse("f6f9bb06-cbf6-4f42-80bf-5d62be34cff6");
+		private readonly Guid _player1Id = Guid.NewGuid();
+		private readonly Guid _player2Id = Guid.NewGuid();
 
 		public MatchesControllerTests(WebApplicationFactory<Program> factory)
 		{
@@ -41,6 +43,15 @@ namespace GammonX.Server.Tests.Controllers
 			_serviceProvider = _factory.Services;
 			Assert.NotNull(_serviceProvider);
 			Assert.NotNull(_factory);
+		}
+
+		/// <inheritdoc />
+		public async ValueTask DisposeAsync()
+		{
+			// Each test builds its own host; stopping it ends its workers, which would otherwise keep polling the
+			// distributed cache and slow down every later test.
+			await _factory.DisposeAsync();
+			GC.SuppressFinalize(this);
 		}
 
 		[Theory]
@@ -77,9 +88,9 @@ namespace GammonX.Server.Tests.Controllers
 			Assert.Equal("JOIN_ERROR", joinResponse.Payload.Code);
 			Assert.Equal("bot level must be specified in order to join this queue", joinResponse.Payload.Message);
 
-			var matchmakingService = _serviceProvider.GetRequiredKeyedService<LocalMatchmakingServiceBase>(MatchModus.Bot);
-			Assert.DoesNotContain(matchmakingService.GetTickets(), entry => entry.PlayerId == playerId);
-			Assert.DoesNotContain(matchmakingService.GetMatchLobbies(), lobby => lobby.Player1.Id == playerId);
+			var matchmakingService = _serviceProvider.GetRequiredKeyedService<IMatchmakingService>(MatchModus.Bot);
+			var participating = await matchmakingService.HasPendingParticipationAsync(playerId, TestContext.Current.CancellationToken);
+			Assert.False(participating);
 		}
 
 		[Theory]
@@ -104,12 +115,13 @@ namespace GammonX.Server.Tests.Controllers
 			Assert.NotNull(joinResponse.Payload.MatchId);
 			Assert.True(joinResponse.Payload.Status == TicketStatus.OpponentFound);
 
-			var matchmakingService = _serviceProvider.GetRequiredKeyedService<LocalMatchmakingServiceBase>(MatchModus.Bot);
-			Assert.True(matchmakingService.TryFindMatchLobby(joinResponse.Payload.MatchId.Value, out var lobby));
+			var matchmakingService = _serviceProvider.GetRequiredKeyedService<IMatchmakingService>(MatchModus.Bot);
+			var lobby = await matchmakingService.FindLobbyAsync(joinResponse.Payload.MatchId.Value, TestContext.Current.CancellationToken);
 			Assert.NotNull(lobby);
 			Assert.Equal(request.PlayerId, lobby.Player1.Id);
 			Assert.Equal(botLevel, lobby.QueueKey.BotLevel);
-			Assert.True(matchmakingService.TryRemoveMatchLobby(lobby.MatchId));
+			var removed = await matchmakingService.RemoveLobbyAsync(lobby.MatchId, release: true, cancellationToken: TestContext.Current.CancellationToken);
+			Assert.True(removed);
 		}
 
 		[Theory]
@@ -118,9 +130,10 @@ namespace GammonX.Server.Tests.Controllers
 		public async Task NormalQueueAcceptsMissingBotLevel(bool includeBotLevel)
 		{
 			using var client = _factory.CreateClient();
+			var playerId = Guid.NewGuid();
 			var request = new Dictionary<string, object?>
 			{
-				["playerId"] = Guid.NewGuid(),
+				["playerId"] = playerId,
 				["matchVariant"] = MatchVariant.Backgammon,
 				["matchModus"] = MatchModus.Normal,
 				["matchType"] = MatchType.CashGame,
@@ -139,8 +152,8 @@ namespace GammonX.Server.Tests.Controllers
 			Assert.Equal("OK", joinResponse.Type);
 			Assert.NotNull(joinResponse.Payload.QueueId);
 
-			var matchmakingService = _serviceProvider.GetRequiredKeyedService<LocalMatchmakingServiceBase>(MatchModus.Normal);
-			Assert.True(matchmakingService.TryFindTicket(joinResponse.Payload.QueueId.Value, out var entry));
+			var matchmakingService = _serviceProvider.GetRequiredKeyedService<IMatchmakingService>(MatchModus.Normal);
+			var entry = await matchmakingService.FindPendingAsync(playerId, joinResponse.Payload.QueueId.Value, renew: false, TestContext.Current.CancellationToken);
 			Assert.NotNull(entry);
 			Assert.Equal(BotLevel.Unknown, entry.QueueKey.BotLevel);
 			await matchmakingService.LeaveQueueAsync(entry, TestContext.Current.CancellationToken);
@@ -153,8 +166,8 @@ namespace GammonX.Server.Tests.Controllers
 		public async Task TwoPlayersCanJoinAndCreateLobbyAsync(MatchModus modus, BotLevel? secondPlayerBotLevel)
 		{
 			var client = _factory.CreateClient();
-			var matchmakingService = _serviceProvider.GetRequiredKeyedService<LocalMatchmakingServiceBase>(modus);
-				
+			var matchmakingService = _serviceProvider.GetRequiredKeyedService<IMatchmakingService>(modus);
+
 			var player1 = CreatePlayer(_player1Id, MatchVariant.Backgammon, modus);
 			var player2 = player1 with { PlayerId = _player2Id, BotLevel = secondPlayerBotLevel };
 			// join player 1
@@ -203,14 +216,17 @@ namespace GammonX.Server.Tests.Controllers
 			var matchId = result1.MatchId;
 			Assert.NotNull(matchId);
 
-			var matchLobbyCreated = matchmakingService.TryFindMatchLobby(matchId.Value, out var lobby);
+			var token = TestContext.Current.CancellationToken;
+			var lobby = await matchmakingService.FindLobbyAsync(matchId.Value, token);
 			Assert.NotNull(lobby);
-			Assert.True(matchLobbyCreated);
 			Assert.Equal(BotLevel.Unknown, lobby.QueueKey.BotLevel);
 
-			Assert.True(matchmakingService.TryRemoveMatchLobby(matchId.Value));
-			Assert.False(matchmakingService.TryFindMatchLobby(matchId.Value, out var _));
-			Assert.False(matchmakingService.TryRemoveMatchLobby(matchId.Value));
+			var removed = await matchmakingService.RemoveLobbyAsync(matchId.Value, release: true, cancellationToken: token);
+			var removedLobby = await matchmakingService.FindLobbyAsync(matchId.Value, token);
+			var removedAgain = await matchmakingService.RemoveLobbyAsync(matchId.Value, release: true, cancellationToken: token);
+			Assert.True(removed);
+			Assert.Null(removedLobby);
+			Assert.False(removedAgain);
 		}
 
 		[Theory]
@@ -228,6 +244,10 @@ namespace GammonX.Server.Tests.Controllers
 
 			Assert.Equal(first.Id, (await matchmakingService.JoinQueueAsync(player1.PlayerId, queueKey, TestContext.Current.CancellationToken)).Id);
 			Assert.Equal(second.Id, (await matchmakingService.JoinQueueAsync(player2.PlayerId, queueKey, TestContext.Current.CancellationToken)).Id);
+
+			// The distributed queue outlives this host; leave it so a later test cannot be paired with these tickets.
+			await matchmakingService.LeaveQueueAsync(first, TestContext.Current.CancellationToken);
+			await matchmakingService.LeaveQueueAsync(second, TestContext.Current.CancellationToken);
 		}
 
 		[Theory]
@@ -281,8 +301,8 @@ namespace GammonX.Server.Tests.Controllers
         [Fact]
         public async Task KnownPlayersCanJoinRankedMatch()
         {
-            var player1Id = Guid.Parse("cf0ab132-2279-43d3-911f-ed139ce5e7ba");
-            var player2Id = Guid.Parse("e51f307e-3bf6-4408-b4b7-5fabd41b57b8");
+            var player1Id = Guid.NewGuid();
+            var player2Id = Guid.NewGuid();
             var player1 = CreatePlayer(player1Id, MatchVariant.Tavli, MatchModus.Ranked);
             var player2 = CreatePlayer(player2Id, MatchVariant.Tavli, MatchModus.Ranked);
             var queueKey = new QueueKey(MatchVariant.Tavli, MatchModus.Ranked, MatchType.CashGame, BotLevel.Hard);
@@ -405,12 +425,22 @@ namespace GammonX.Server.Tests.Controllers
             Assert.Equal(TicketStatus.Discarded, discarded.Status);
             Assert.Equal(botTicket.MatchId, discarded.MatchId);
             Assert.Equal(HttpStatusCode.OK, joined.StatusCode);
+
+            // The distributed queue outlives this host; leave it so a later test cannot be paired with this ticket.
+            var queued = ReadPayload(await joined.Content.ReadAsStringAsync(token));
+            var leaveRequest = new StatusRequest(playerId, MatchModus.Normal);
+            using var left = await client.PostAsJsonAsync($"/game/api/matches/queues/{queued.QueueId}/cancel", leaveRequest, token);
+            Assert.Equal(HttpStatusCode.OK, left.StatusCode);
         }
 
         [Fact]
         public async Task UnconnectedBotLobbyBlocksOtherModesUntilItExpires()
         {
             // Arrange
+            // DISTRIBUTED only retires a lobby once its deadline passed on the cache clock, which the test cannot advance.
+            var cacheType = _serviceProvider.GetRequiredService<IConfiguration>()["GAME_SERVICE:CACHE_TYPE"];
+            var distributed = string.Equals(cacheType, "DISTRIBUTED", StringComparison.OrdinalIgnoreCase);
+            Assert.SkipWhen(distributed, "Simulates the lobby start deadline, which DISTRIBUTED checks against the cache clock.");
             var token = TestContext.Current.CancellationToken;
             using var client = _factory.CreateClient();
             var playerId = Guid.NewGuid();

@@ -37,8 +37,6 @@ using Microsoft.IdentityModel.Tokens;
 
 using Moq;
 
-using Xunit;
-
 namespace GammonX.Integration.Tests.Distributed;
 
 internal sealed class DistMatchmakingStub : IAsyncDisposable

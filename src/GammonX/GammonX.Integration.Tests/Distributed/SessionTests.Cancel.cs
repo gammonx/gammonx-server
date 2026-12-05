@@ -4,8 +4,6 @@ using GammonX.Server.Services;
 
 using Microsoft.Extensions.DependencyInjection;
 
-using Xunit;
-
 using MatchType = GammonX.Models.Enums.MatchType;
 
 namespace GammonX.Integration.Tests.Distributed;

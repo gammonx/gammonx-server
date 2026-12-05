@@ -7,7 +7,8 @@ using Newtonsoft.Json;
 
 namespace GammonX.Server.Tests.Hubs
 {
-    public class DisconnectSocketIntegrationTests : IClassFixture<WebApplicationFactory<Program>>
+    [Collection(MatchServerCollection.Name)]
+    public class DisconnectSocketIntegrationTests : IClassFixture<WebApplicationFactory<Program>>, IAsyncDisposable
     {
         private readonly WebApplicationFactory<Program> _factory;
 
@@ -17,6 +18,15 @@ namespace GammonX.Server.Tests.Hubs
             {
                 // nothing to modify
             });
+        }
+
+        /// <inheritdoc />
+        public async ValueTask DisposeAsync()
+        {
+            // Each test builds its own host; stopping it ends its workers, which would otherwise keep polling the
+            // distributed cache and slow down every later test.
+            await _factory.DisposeAsync();
+            GC.SuppressFinalize(this);
         }
 
         [Fact]

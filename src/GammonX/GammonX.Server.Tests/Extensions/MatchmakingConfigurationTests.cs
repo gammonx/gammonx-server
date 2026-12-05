@@ -27,8 +27,7 @@ public sealed class MatchmakingConfigurationTests
         // Arrange
         var services = new ServiceCollection();
         services.AddLogging();
-        services.AddSingleton<GameSessionFactory>();
-        services.AddSingleton<IGameSessionFactory>(provider => provider.GetRequiredService<GameSessionFactory>());
+        services.AddSingleton<IGameSessionFactory, GameSessionFactory>();
         services.AddSingleton<IMatchSessionFactory, MatchSessionFactory>();
         services.AddSingleton<IDiceServiceFactory, DiceServiceFactory>();
         services.AddSingleton(TimeProvider.System);
