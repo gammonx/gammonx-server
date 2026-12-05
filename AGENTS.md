@@ -51,6 +51,9 @@ boundary; a namespace name alone does not determine the assembly. For example,
     durable storage table schema and access patterns.
   - [`dynamodb-cache-table.md`](docs/dynamodb-cache-table.md) documents the
     cache table schema, including tickets, lobbies, sessions, and deadlines.
+  - [`performance-cache-type.md`](docs/performance-cache-type.md) records the
+    LOCAL vs DISTRIBUTED cache-type performance baseline of the repository
+    stages.
   - [`poc/*.md`] contains temporary files, todos, implementation plans and specification which will be removed or migrated in the future. Do not relate to these documents.
 - [`src/GammonX/`](src/GammonX/) also contains subsystem-specific READMEs,
   including Lambda, performance tooling, Mars training, and individual Mars

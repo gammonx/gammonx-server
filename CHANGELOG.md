@@ -4,6 +4,7 @@
 - game service stateless support
 	- add support for `CACHE_TYPE` `LOCAL` and `DISTRIBUTED`
 	- park the distributed polling workers after `WORKER_IDLE_TIMEOUT_SECONDS` without activity
+	- performance harness supports `--cache-type local|distributed`; recorded a LOCAL/DISTRIBUTED baseline
 - fixed client compatibility of `bot` matchmaking: `join` returns the queue ID again; the first poll returns the match ID
 - `ranked` matchmaking waits a 5 second grace period for a human opponent before falling back to a bot
 
