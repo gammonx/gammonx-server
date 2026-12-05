@@ -19,6 +19,8 @@ services:
       - GAME_SERVICE__CACHE_TIMEOUT_SECONDS=10
       - GAME_SERVICE__CACHE_MAX_RETRY_ATTEMPTS=3
       - GAME_SERVICE__CACHE_RETRY_BASE_DELAY_MILLISECONDS=100
+      # Parks the polling workers after this many idle seconds (minimum 330)
+      - GAME_SERVICE__WORKER_IDLE_TIMEOUT_SECONDS=600
       - REPOSITORY__BASEURL=http://aws-stack-local:4566/restapis/gammonx/dev/_user_request_/
       # Signs lobby/session cache requests (SigV4) for the AWS_IAM routes created by scripts/stack-init.sh
       - REPOSITORY__REGION=eu-central-1

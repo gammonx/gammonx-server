@@ -204,7 +204,10 @@ The callback must not restart grace handling or be treated as a cleanup failure.
   should read the current state again. `OnConnectedAsync` and
   `OnDisconnectedAsync` are not retried, because they update presence and
   timers before they commit.
-- Each game server scans due turn registrations at startup and every second.
+- Each game server scans due turn registrations at startup and every second
+  while it sees activity. After the idle timeout it parks the scan until the
+  next connect, hub call, or API request; see
+  [Idle background workers](matchmaking-lobby.md#idle-background-workers).
   It claims a due warning when its delivery provider resolves the current
   recipient. If delivery is interrupted, another attempt can claim the
   warning when the lease expires. Retries carry the same `eventId` in the

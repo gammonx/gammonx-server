@@ -29,7 +29,7 @@ internal static class MatchmakingServiceExtensions
     /// </param>
     /// <exception cref="InvalidOperationException">
     /// Thrown if the cache type is unknown, the distributed repository base URL is missing or not allowed,
-    /// request signing is required but not configured, or a cache client timeout or retry setting is out of range.
+    /// request signing is required but not configured, or a cache client timeout, retry or worker idle setting is out of range.
     /// </exception>
     internal static void AddMatchmakingServices(this IServiceCollection services, IConfiguration configuration, bool allowHttp, bool requireSignedRequests)
     {
@@ -38,6 +38,8 @@ internal static class MatchmakingServiceExtensions
         // we add the local/in-memory matchmaking services
         if (string.Equals(selection, "LOCAL", StringComparison.OrdinalIgnoreCase))
         {
+            // Local workers only read process memory, so parking them would save nothing.
+            AddWorkerActivityGate(services, idleTimeout: null);
             AddLocalService<LocalNormalMatchmakingService>(services, MatchModus.Normal);
             AddLocalService<LocalBotMatchmakingService>(services, MatchModus.Bot);
             AddLocalService<LocalRankedMatchmakingService>(services, MatchModus.Ranked);
@@ -75,7 +77,8 @@ internal static class MatchmakingServiceExtensions
         }
 
         var cacheOptions = configuration.GetSection("GAME_SERVICE").Get<GameServiceOptions>() ?? new GameServiceOptions();
-        ValidateCacheClientOptions(cacheOptions);
+        ValidateDistributedOptions(cacheOptions);
+        AddWorkerActivityGate(services, TimeSpan.FromSeconds(cacheOptions.WORKER_IDLE_TIMEOUT_SECONDS));
 
         var cacheClient = services.AddHttpClient(nameof(LobbyClient), client =>
         {
@@ -124,12 +127,19 @@ internal static class MatchmakingServiceExtensions
     }
 
     /// <summary>
-    /// Validates the timeout and retry settings of the distributed cache client.
+    /// Validates the cache client timeout and retry settings and the worker idle timeout of the distributed provider.
     /// </summary>
-    /// <param name="options">The game service options providing the cache client settings.</param>
+    /// <param name="options">The game service options providing the distributed settings.</param>
     /// <exception cref="InvalidOperationException">Thrown if a setting is out of range.</exception>
-    internal static void ValidateCacheClientOptions(GameServiceOptions options)
+    internal static void ValidateDistributedOptions(GameServiceOptions options)
     {
+        var minimumIdleTimeout = MinimumWorkerIdleTimeout();
+        if (options.WORKER_IDLE_TIMEOUT_SECONDS < minimumIdleTimeout.TotalSeconds)
+        {
+            throw new InvalidOperationException(
+                $"GAME_SERVICE__WORKER_IDLE_TIMEOUT_SECONDS must be at least {minimumIdleTimeout.TotalSeconds}, the longest turn deadline plus the disconnect grace period.");
+        }
+
         if (options.CACHE_TIMEOUT_SECONDS < 1)
         {
             throw new InvalidOperationException("GAME_SERVICE__CACHE_TIMEOUT_SECONDS must be at least 1.");
@@ -144,6 +154,29 @@ internal static class MatchmakingServiceExtensions
         {
             throw new InvalidOperationException("GAME_SERVICE__CACHE_RETRY_BASE_DELAY_MILLISECONDS cannot be negative.");
         }
+    }
+
+    /// <summary>
+    /// Returns the shortest allowed worker idle timeout. Every deadline registered during the last activity must
+    /// expire while the workers still run, including a reconnect deadline that follows the longest turn.
+    /// </summary>
+    /// <returns>The longest turn deadline plus the disconnect grace period.</returns>
+    internal static TimeSpan MinimumWorkerIdleTimeout()
+    {
+        var actions = Enum.GetValues<TurnDeadlineAction>().Where(action => action != TurnDeadlineAction.Reconnect);
+        var modes = new[] { MatchModus.Normal, MatchModus.Ranked, MatchModus.Bot };
+        var longestDeadline = actions.SelectMany(action => modes.Select(mode => TurnDeadlineRules.Duration(action, mode))).Max();
+
+        return longestDeadline + TurnDeadlineRules.DisconnectGrace;
+    }
+
+    private static void AddWorkerActivityGate(IServiceCollection services, TimeSpan? idleTimeout)
+    {
+        services.AddSingleton(provider =>
+        {
+            var clock = provider.GetService<TimeProvider>() ?? TimeProvider.System;
+            return new WorkerActivityGate(clock, idleTimeout);
+        });
     }
 
     private static void AddLocalService<T>(IServiceCollection services, MatchModus mode) where T : LocalMatchmakingServiceBase

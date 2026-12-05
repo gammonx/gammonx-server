@@ -20,7 +20,8 @@ internal sealed class DistMatchmakingService(
     [FromKeyedServices(typeof(LobbyCommands))] IDistCacheClient client,
     IRepositoryClient ratings,
     TimeProvider clock,
-    DistLobbyCount lobbyCount)
+    DistLobbyCount lobbyCount,
+    WorkerActivityGate activity)
     : IMatchmakingService
 {
 
@@ -162,6 +163,12 @@ internal sealed class DistMatchmakingService(
             }
         }
 
+        if (expired.Count > 0)
+        {
+            // Lobbies awaiting cleanup keep the workers running until they are removed.
+            activity.Signal();
+        }
+
         return expired.ToArray();
     }
 
@@ -184,6 +191,12 @@ internal sealed class DistMatchmakingService(
             await foreach (var page in PagesAsync(LobbyCommands.Candidates, candidates, cancellationToken))
             {
                 tickets.AddRange(page.Tickets!);
+            }
+
+            if (tickets.Count > 0)
+            {
+                // Queued tickets keep the workers running until they are paired or expired.
+                activity.Signal();
             }
 
             var now = clock.GetUtcNow();

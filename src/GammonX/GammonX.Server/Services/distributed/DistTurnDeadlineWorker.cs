@@ -11,6 +11,7 @@ internal sealed class DistTurnDeadlineWorker(
     [FromKeyedServices(typeof(SessionCommands))] IDistCacheClient client,
     MatchLifecycleService lifecycle,
     IDeadlineEventDelivery events,
+    WorkerActivityGate activity,
     TimeProvider clock) : BackgroundService
 {
 
@@ -20,6 +21,7 @@ internal sealed class DistTurnDeadlineWorker(
         using var timer = new PeriodicTimer(TimeSpan.FromSeconds(1), clock);
         do
         {
+            await activity.WaitUntilActiveAsync(stoppingToken);
             try
             {
                 await ProcessDueAsync(stoppingToken);
@@ -42,7 +44,14 @@ internal sealed class DistTurnDeadlineWorker(
             var command = new DistSessionCommand(DueThrough: cutoff, Cursor: cursor);
             var page = await SendAsync(SessionCommands.DueDeadlines, command, token);
             cutoff = page.AsOf ?? throw new InvalidDataException("Missing repository cutoff for due turn deadlines.");
-            foreach (var deadline in page.Deadlines ?? throw new InvalidDataException("Missing page of due turn deadlines."))
+            var deadlines = page.Deadlines ?? throw new InvalidDataException("Missing page of due turn deadlines.");
+            if (deadlines.Length > 0)
+            {
+                // Due work keeps the workers running until it is drained, even without player activity on this server.
+                activity.Signal();
+            }
+
+            foreach (var deadline in deadlines)
             {
                 token.ThrowIfCancellationRequested();
                 try

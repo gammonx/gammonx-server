@@ -24,5 +24,12 @@
 		/// The delay doubles with every further attempt.
 		/// </summary>
 		public int CACHE_RETRY_BASE_DELAY_MILLISECONDS { get; set; } = 100;
+
+		/// <summary>
+		/// Gets or sets the time in seconds without game service activity after which the polling background workers
+		/// (matchmaking, turn deadlines and result publication) are parked until the next activity.
+		/// Only used when <c>CACHE_TYPE</c> is <c>DISTRIBUTED</c>. Must cover the longest turn deadline plus the disconnect grace period.
+		/// </summary>
+		public int WORKER_IDLE_TIMEOUT_SECONDS { get; set; } = 600;
 	}
 }

@@ -187,7 +187,8 @@ public sealed class MatchmakingConfigurationTests
     [InlineData("GAME_SERVICE:CACHE_TIMEOUT_SECONDS", "0")]
     [InlineData("GAME_SERVICE:CACHE_MAX_RETRY_ATTEMPTS", "0")]
     [InlineData("GAME_SERVICE:CACHE_RETRY_BASE_DELAY_MILLISECONDS", "-1")]
-    public void RejectsCacheClientSettingsOutOfRange(string key, string value)
+    [InlineData("GAME_SERVICE:WORKER_IDLE_TIMEOUT_SECONDS", "329")]
+    public void RejectsDistributedSettingsOutOfRange(string key, string value)
     {
         // Arrange
         var settings = new Dictionary<string, string?> { [key] = value };
@@ -199,6 +200,46 @@ public sealed class MatchmakingConfigurationTests
         // Assert
         Assert.IsType<InvalidOperationException>(exception);
         Assert.Contains(key.Replace(":", "__"), exception.Message);
+    }
+
+    [Theory]
+    [InlineData(null, null, null)]
+    [InlineData("LOCAL", "330", null)]
+    [InlineData("DISTRIBUTED", null, 600)]
+    [InlineData("DISTRIBUTED", "330", 330)]
+    public void RegistersWorkerActivityGateThatOnlyParksDistributedWorkers(string? selection, string? idleTimeout, int? expectedSeconds)
+    {
+        // Arrange
+        var services = new ServiceCollection();
+        var settings = new Dictionary<string, string?>();
+        if (idleTimeout != null)
+        {
+            settings["GAME_SERVICE:WORKER_IDLE_TIMEOUT_SECONDS"] = idleTimeout;
+        }
+
+        var endpoint = selection == "DISTRIBUTED" ? "http://127.0.0.1/" : null;
+        var expected = expectedSeconds.HasValue ? TimeSpan.FromSeconds(expectedSeconds.Value) : (TimeSpan?)null;
+
+        // Act
+        services.AddMatchmakingServices(Config(selection, endpoint, settings: settings), allowHttp: false, requireSignedRequests: true);
+        using var provider = services.BuildServiceProvider();
+        var gate = provider.GetRequiredService<WorkerActivityGate>();
+
+        // Assert
+        Assert.Equal(expected, gate.IdleTimeout);
+        Assert.True(gate.IsActive);
+    }
+
+    [Fact]
+    public void MinimumWorkerIdleTimeoutCoversTheLongestDeadlineAndDisconnectGrace()
+    {
+        // Act
+        var minimum = MatchmakingServiceExtensions.MinimumWorkerIdleTimeout();
+
+        // Assert
+        var longestTurn = TurnDeadlineRules.Duration(TurnDeadlineAction.PlayTurn, MatchModus.Bot);
+        Assert.Equal(longestTurn + TurnDeadlineRules.DisconnectGrace, minimum);
+        Assert.Equal(TimeSpan.FromSeconds(330), minimum);
     }
 
     private static IConfiguration Config(string? mode, string? endpoint, string? region = null, Dictionary<string, string?>? settings = null)

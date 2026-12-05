@@ -15,6 +15,7 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Diagnostics.HealthChecks;
 
 using Moq;
 
@@ -52,6 +53,35 @@ namespace GammonX.Server.Tests.Controllers
 			// distributed cache and slow down every later test.
 			await _factory.DisposeAsync();
 			GC.SuppressFinalize(this);
+		}
+
+		[Fact]
+		public async Task ControllerRequestsWakeTheWorkersButHealthChecksDoNot()
+		{
+			// Arrange
+			var token = TestContext.Current.CancellationToken;
+			var clock = new ManualClock();
+			var idleTimeout = TimeSpan.FromMinutes(10);
+			var gate = new WorkerActivityGate(clock, idleTimeout);
+			await using var factory = _factory.WithWebHostBuilder(builder => builder.ConfigureServices(services =>
+			{
+				services.AddSingleton(gate);
+				// Without registered checks the health endpoint answers without contacting the bot services or queues.
+				services.Configure<HealthCheckServiceOptions>(options => options.Registrations.Clear());
+			}));
+			using var client = factory.CreateClient();
+			clock.Advance(idleTimeout);
+
+			// Act
+			using var health = await client.GetAsync("/game/health", token);
+			var activeAfterHealthCheck = gate.IsActive;
+			using var matches = await client.GetAsync("/game/api/matches", token);
+
+			// Assert
+			Assert.Equal(HttpStatusCode.OK, health.StatusCode);
+			Assert.False(activeAfterHealthCheck);
+			Assert.Equal(HttpStatusCode.OK, matches.StatusCode);
+			Assert.True(gate.IsActive);
 		}
 
 		[Theory]

@@ -39,6 +39,8 @@ namespace GammonX.Server.Services
 
         private readonly LobbyCleanupService _lobbyCleanup;
 
+		private readonly WorkerActivityGate _activity;
+
 		private readonly TimeSpan _interval = TimeSpan.FromSeconds(2);
 		
 		private readonly MatchModus _modus;
@@ -48,6 +50,7 @@ namespace GammonX.Server.Services
 			_modus = matchModus;
 			_matchmakingService = serviceProvider.GetRequiredKeyedService<IMatchmakingService>(matchModus);
             _lobbyCleanup = serviceProvider.GetRequiredService<LobbyCleanupService>();
+			_activity = serviceProvider.GetRequiredService<WorkerActivityGate>();
 		}
 
 		// <inheritdoc />
@@ -58,6 +61,7 @@ namespace GammonX.Server.Services
 			{
 				try
 				{
+					await _activity.WaitUntilActiveAsync(stoppingToken);
 					await _matchmakingService.ExpireTicketsAsync(LobbyRules.Inactivity, stoppingToken);
                     await _lobbyCleanup.CleanupExpiredAsync(_matchmakingService, DateTime.UtcNow, stoppingToken);
                     await _matchmakingService.MatchQueuedPlayersAsync(stoppingToken);

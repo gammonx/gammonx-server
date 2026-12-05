@@ -477,7 +477,8 @@ public sealed partial class SessionTests
         using var recoveredServer = Clients(fixture);
         var reader = Repository(recoveredServer);
         var pending = Assert.Single((await reader.ListPublicationsAsync(Guid.Empty, token)).Publications!);
-        var worker = new DistSessionPublicationWorker(reader, queue.Object);
+        var activity = recoveredServer.GetRequiredService<WorkerActivityGate>();
+        var worker = new DistSessionPublicationWorker(reader, queue.Object, activity);
         await worker.PublishPendingAsync(token);
         // The failed attempt keeps its claim until it lapses, so an immediate pass sends nothing.
         await worker.PublishPendingAsync(token);
@@ -556,7 +557,8 @@ public sealed partial class SessionTests
         var queue = new Mock<IWorkQueueService>();
         queue.Setup(work => work.EnqueueGameResultAsync(It.IsAny<GameRecordContracts>(), It.IsAny<CancellationToken>()))
             .ThrowsAsync(new IOException("Simulated queue failure"));
-        var worker = new DistSessionPublicationWorker(repository, queue.Object);
+        var activity = server.GetRequiredService<WorkerActivityGate>();
+        var worker = new DistSessionPublicationWorker(repository, queue.Object, activity);
 
         // Act
         for (var attempt = 1; attempt < DistSessionPublicationWorker.MaxAttempts; attempt++)

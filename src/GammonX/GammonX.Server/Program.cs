@@ -8,6 +8,7 @@ using GammonX.Models.Helpers;
 
 using GammonX.Server;
 using GammonX.Server.Bot;
+using GammonX.Server.Controllers;
 using GammonX.Diagnostics.Server;
 using GammonX.Server.Extensions;
 using GammonX.Server.Queue;
@@ -148,8 +149,13 @@ builder.Services.Configure<ForwardedHeadersOptions>(options =>
     options.KnownProxies.Clear();
 });
 
-builder.Services.AddControllers();
-builder.Services.AddSignalR(options => options.AddFilter<MetricsHubFilter>())
+// Hub and controller usage keeps the polling background workers running. Health checks deliberately do not.
+builder.Services.AddControllers(options => options.Filters.Add<WorkerActivityActionFilter>());
+builder.Services.AddSignalR(options =>
+    {
+        options.AddFilter<MetricsHubFilter>();
+        options.AddFilter<WorkerActivityHubFilter>();
+    })
     .AddJsonProtocol(options =>
     {
         options.PayloadSerializerOptions.Converters.Add(new UtcDateTimeJsonConverter());

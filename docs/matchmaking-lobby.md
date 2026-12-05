@@ -60,6 +60,39 @@ With the defaults, a request that never gets an answer fails after about
 delay. Docker Compose raises the timeout to 10 seconds because LocalStack Lambda
 cold starts can take several seconds.
 
+### Idle background workers
+
+In `DISTRIBUTED` mode the polling background workers call the cache API even
+when nobody plays: the [matchmaking workers](#3-match-queued-players), the
+[turn deadline worker](disconnect.md#distributed), and the result publication
+worker. To avoid that cost, each game server parks these workers after a period
+without activity and wakes them on the next activity.
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `GAME_SERVICE__WORKER_IDLE_TIMEOUT_SECONDS` | `600` | Time without activity after which the workers stop polling. |
+
+- Activity is any SignalR connect, disconnect, or hub method call, and any
+  authorized controller request such as a join, poll, or cancel. Health checks
+  do not count, so load balancer probes cannot keep the workers awake. An open
+  but silent SignalR connection does not count either.
+- Pending work that a worker finds also counts: due turn deadlines, pending
+  match results, queued tickets, and expired lobbies. The workers keep running
+  until that work is drained.
+- Server startup counts as activity, so work left in the cache by a previous
+  process, such as turn deadlines of players who were connected to it, is
+  handled after a restart or deployment.
+- A parked worker resumes as soon as activity is signaled. A join therefore
+  starts matchmaking without an extra delay.
+- Startup rejects a timeout below 330 seconds: the longest turn deadline (300
+  seconds in bot matches) plus the 30-second disconnect grace period. Every
+  deadline registered during the last activity therefore expires while the
+  workers still run.
+- Work that keeps failing until the workers park stays in the cache and is
+  processed as overdue on the next activity. For example, a match result that is
+  still within its retry budget is then published late.
+- `LOCAL` mode never parks its workers, because they only read process memory.
+
 ## State Ownership
 
 | State or behavior | `LOCAL` | `DISTRIBUTED` |
@@ -158,7 +191,8 @@ request returns the pending tickets of every queue of the worker's mode, so an
 idle pass costs one Lambda call per mode plus the lobby-expiry scan. The worker
 asks Lambda to expire the inactive tickets it read and pairs the rest. Every
 game server runs its own workers, so the request rate still grows with the
-number of servers.
+number of servers. Without activity the workers stop polling; see
+[Idle background workers](#idle-background-workers).
 
 **Normal matching** pairs live tickets from the same variant/type queue in
 enqueue order. The worker claims two tickets and publishes one lobby.

@@ -10,8 +10,9 @@ namespace GammonX.Server.Services;
 
 // <inheritdoc />
 internal sealed class DistSessionPublicationWorker(
-    DistMatchSessionRepository sessions, 
-    IWorkQueueService work) 
+    DistMatchSessionRepository sessions,
+    IWorkQueueService work,
+    WorkerActivityGate activity)
     : BackgroundService
 {
     // A result claim lapses after one minute, so this allows about ten minutes of retries before giving up.
@@ -23,9 +24,11 @@ internal sealed class DistSessionPublicationWorker(
         using var timer = new PeriodicTimer(TimeSpan.FromSeconds(5));
         do
         {
+            await activity.WaitUntilActiveAsync(stoppingToken);
             try
             {
                 await PublishPendingAsync(stoppingToken);
+                // While the workers are parked, the session count metric keeps its last refreshed value.
                 await sessions.RefreshCountAsync(stoppingToken);
             }
             catch (Exception ex) when (!stoppingToken.IsCancellationRequested)
@@ -42,7 +45,13 @@ internal sealed class DistSessionPublicationWorker(
         while (cursor.HasValue)
         {
             var page = await sessions.ListPublicationsAsync(cursor.Value, token);
-            foreach (var publication in page.Publications!)
+            if (page.Publications!.Length > 0)
+            {
+                // Pending results keep the workers running until they are published or dropped.
+                activity.Signal();
+            }
+
+            foreach (var publication in page.Publications)
             {
                 try
                 {
