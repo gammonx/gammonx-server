@@ -6,6 +6,7 @@ using GammonX.Engine.Services;
 using GammonX.Mars.NN.Models;
 using GammonX.Mars.NN.Services;
 using GammonX.Mars.NN.Tests.Data;
+using GammonX.Mars.NN.TorchSharp.Services;
 
 using GammonX.Models.Contracts;
 using GammonX.Models.Enums;
@@ -103,9 +104,7 @@ internal partial class NeuralBenchmarks(TextWriter output, CancellationToken can
 
         var modelPath = Path.Combine(AppContext.BaseDirectory, "Data", "NeuralNets", nameof(GameModus.Backgammon), "training_net.dat");
         var startup = Stopwatch.StartNew();
-        using var neuralService = Assert.IsType<BatchedNeuralEvalService>(
-            BatchedNeuralEvalService.Load(GameModus.Backgammon, modelPath, CPU, tuning?.MaxBatchSize ?? 32));
-        ConfigureInputStaging(neuralService);
+        using var neuralService = TorchSharpEvalServiceFactory.Create(GameModus.Backgammon, modelPath, CPU, tuning?.MaxBatchSize ?? 32);
 
         try
         {
@@ -201,6 +200,7 @@ internal partial class NeuralBenchmarks(TextWriter output, CancellationToken can
                 output.WriteLine(FormattableString.Invariant(
                     $"FullEvaluationWarmupMs={Stopwatch.GetElapsedTime(warmupStart).TotalMilliseconds:F3}"));
                 Validate(warmup);
+                output.WriteLine($"SelectedMove={string.Join(' ', warmup.Moves.Select(move => $"{move.From}/{move.To}"))}");
             }
 
             WriteProcessMemory("AfterWarmup");
@@ -363,17 +363,6 @@ internal partial class NeuralBenchmarks(TextWriter output, CancellationToken can
         output.WriteLine("PROFILE_INFERENCE columns: board,workload,iteration,queue_requests,predictions,forward_passes,average_batch_size");
         output.WriteLine(FormattableString.Invariant(
             $"PROFILE_INFERENCE,{boardName},{workload},{iteration},{profile.InferenceRequests},{predictions},{forwards},{(double)predictions / forwards:F6}"));
-    }
-
-    private void ConfigureInputStaging(BatchedNeuralEvalService service)
-    {
-        service.ReuseCPUTensor = Environment.GetEnvironmentVariable("GAMMONX_PERF_REUSE_INPUT") switch
-        {
-            null or "1" => true,
-            "0" => false,
-            _ => throw new ArgumentException("GAMMONX_PERF_REUSE_INPUT must be 0 or 1.")
-        };
-        output.WriteLine($"ReuseCpuInput={service.ReuseCPUTensor}");
     }
 
     private void WriteProcessMemory(string phase)

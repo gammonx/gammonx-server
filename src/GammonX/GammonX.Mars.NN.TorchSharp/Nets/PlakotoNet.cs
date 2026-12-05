@@ -1,11 +1,13 @@
-﻿using TorchSharp.Modules;
+﻿using GammonX.Mars.NN.Nets;
+
+using TorchSharp.Modules;
 
 using static TorchSharp.torch;
 using static TorchSharp.torch.nn;
 
 using GammonX.Models.Enums;
 
-namespace GammonX.Mars.NN.Nets
+namespace GammonX.Mars.NN.TorchSharp.Nets
 {
     // <inheritdoc />
     public sealed class PlakotoNet : NetModel
@@ -39,18 +41,21 @@ namespace GammonX.Mars.NN.Nets
 
         public GameOutcomeOutputMode OutputMode => Metadata.OutputMode;
 
+        // <inheritdoc />
+        public override int FeatureCount => 266;
+
         private void InitializeModelArchitecture(NetArchitecture architecture, Device device)
         {
             switch (architecture)
             {
                 case NetArchitecture.A:
-                    _fc1 = Linear(266, 256, true, device);
+                    _fc1 = Linear(FeatureCount, 256, true, device);
                     _fc2 = Linear(256, 128, true, device);
                     _fc3 = Linear(128, 64, true, device);
                     _fc4 = Linear(64, 1, true, device);
                     break;
                 case NetArchitecture.B:
-                    _fc1 = Linear(266, 440, true, device);
+                    _fc1 = Linear(FeatureCount, 440, true, device);
                     _fc2 = Linear(440, 220, true, device);
                     _fc3 = Linear(220, 110, true, device);
                     _fc4 = Linear(110, 3, true, device);

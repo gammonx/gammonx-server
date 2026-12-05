@@ -9,6 +9,7 @@ using GammonX.Engine.Services;
 using GammonX.Mars.NN.Models;
 using GammonX.Mars.NN.Services;
 using GammonX.Mars.NN.Tests.Data;
+using GammonX.Mars.NN.TorchSharp.Services;
 
 using GammonX.Models.Contracts;
 using GammonX.Models.Enums;
@@ -42,14 +43,14 @@ internal partial class NeuralBenchmarks
         Assert.NotNull(contract);
 
         var modelPath = Path.Combine(AppContext.BaseDirectory, "Data", "NeuralNets", "Backgammon", "training_net.dat");
-        using var neural = Assert.IsType<BatchedNeuralEvalService>(BatchedNeuralEvalService.Load(GameModus.Backgammon, modelPath, CPU, 32));
+        using var neural = TorchSharpEvalServiceFactory.Create(GameModus.Backgammon, modelPath, CPU, 32);
 
         await neural.StartAsync(cancellationToken);
 
         try
         {
             WriteEnvironment(boardNumber == 2 ? [3, 2] : [2, 2, 2, 2]);
-            output.WriteLine($"Window={window}; WindowMode={mode}; TorchThreads={get_num_threads()}; TorchInteropThreads={get_num_interop_threads()}; ReuseCpuInput={neural.ReuseCPUTensor}");
+            output.WriteLine($"Window={window}; WindowMode={mode}; TorchThreads={get_num_threads()}; TorchInteropThreads={get_num_interop_threads()}");
             output.WriteLine($"ModelSHA256={Convert.ToHexString(SHA256.HashData(await File.ReadAllBytesAsync(modelPath, cancellationToken)))}");
             var counting = new CountingNeuralEvalService(neural);
             var service = Assert.IsAssignableFrom<BaseFeatureEvalServiceImpl>(FeatureEvalServiceFactory.Create(GameModus.Backgammon, counting));

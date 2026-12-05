@@ -18,6 +18,7 @@
 	<ItemGroup>
 		<ProjectReference Include="..\GammonX.Engine\GammonX.Engine.csproj" />
 		<ProjectReference Include="..\GammonX.Mars.NN\GammonX.Mars.NN.csproj" />
+		<ProjectReference Include="..\GammonX.Mars.NN.TorchSharp\GammonX.Mars.NN.TorchSharp.csproj" />
 		<ProjectReference Include="..\GammonX.Models\GammonX.Models.csproj" />
 	</ItemGroup>
 

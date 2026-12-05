@@ -1,9 +1,10 @@
 using GammonX.Mars.NN.Models;
 using GammonX.Mars.NN.Nets;
+using GammonX.Mars.NN.TorchSharp.Nets;
 
 using static TorchSharp.torch;
 
-namespace GammonX.Mars.NN.Tests.Nets;
+namespace GammonX.Mars.NN.TorchSharp.Tests.Nets;
 
 public sealed class DefaultNetTests
 {

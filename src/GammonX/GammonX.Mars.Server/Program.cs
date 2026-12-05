@@ -64,35 +64,18 @@ const int maxInferenceBatchSize = 32;
 // -------------------------------------------------------------------------------
 var inferenceThreads = TorchSharpRuntime.Initialize();
 
-var plakotoInference = BatchedNeuralEvalService.LoadEmbedded(typeof(Program).Assembly, GameModus.Plakoto, maxInferenceBatchSize);
-if (plakotoInference != null)
+GameModus[] neuralModi = [GameModus.Plakoto, GameModus.Fevga, GameModus.Backgammon, GameModus.Tavla, GameModus.Portes];
+foreach (var modus in neuralModi)
 {
-    builder.Services.AddKeyedSingleton<INeuralEvalService>(GameModus.Plakoto, (_, _) => plakotoInference);
-    builder.Services.AddSingleton((IHostedService)plakotoInference);
-}
-var fevgaInference = BatchedNeuralEvalService.LoadEmbedded(typeof(Program).Assembly, GameModus.Fevga, maxInferenceBatchSize);
-if (fevgaInference != null)
-{
-    builder.Services.AddKeyedSingleton<INeuralEvalService>(GameModus.Fevga, (_, _) => fevgaInference);
-    builder.Services.AddSingleton((IHostedService)fevgaInference);
-}
-var backgammonInference = BatchedNeuralEvalService.LoadEmbedded(typeof(Program).Assembly, GameModus.Backgammon, maxInferenceBatchSize);
-if (backgammonInference != null)
-{
-    builder.Services.AddKeyedSingleton<INeuralEvalService>(GameModus.Backgammon, (_, _) => backgammonInference);
-    builder.Services.AddSingleton((IHostedService)backgammonInference);
-}
-var tavlaInference = BatchedNeuralEvalService.LoadEmbedded(typeof(Program).Assembly, GameModus.Tavla, maxInferenceBatchSize);
-if (tavlaInference != null)
-{
-    builder.Services.AddKeyedSingleton<INeuralEvalService>(GameModus.Tavla, (_, _) => tavlaInference);
-    builder.Services.AddSingleton((IHostedService)tavlaInference);
-}
-var portesInference = BatchedNeuralEvalService.LoadEmbedded(typeof(Program).Assembly, GameModus.Portes, maxInferenceBatchSize);
-if (portesInference != null)
-{
-    builder.Services.AddKeyedSingleton<INeuralEvalService>(GameModus.Portes, (_, _) => portesInference);
-    builder.Services.AddSingleton((IHostedService)portesInference);
+    // a missing model keeps the linear evaluation for this modus
+    var inference = EmbeddedNeuralNets.Load(typeof(Program).Assembly, modus, maxInferenceBatchSize);
+    if (inference == null)
+    {
+        continue;
+    }
+
+    builder.Services.AddKeyedSingleton<INeuralEvalService>(modus, (_, _) => inference);
+    builder.Services.AddSingleton<IHostedService>(inference);
 }
 // -------------------------------------------------------------------------------
 // LOGGING SETUP

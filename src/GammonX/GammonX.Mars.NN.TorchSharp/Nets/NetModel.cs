@@ -1,9 +1,11 @@
+using GammonX.Mars.NN.Nets;
+
 using TorchSharp.Modules;
 
 using static TorchSharp.torch;
 using static TorchSharp.torch.nn;
 
-namespace GammonX.Mars.NN.Nets
+namespace GammonX.Mars.NN.TorchSharp.Nets
 {
     /// <summary>
     /// Keeps network configuration and persistence together with its parameters.
@@ -11,6 +13,9 @@ namespace GammonX.Mars.NN.Nets
     public abstract class NetModel : Module<Tensor, Tensor>, INetModel
     {
         public NetModelMetadata Metadata { get; private set; }
+
+        // <inheritdoc />
+        public abstract int FeatureCount { get; }
 
         protected NetModel(string name, NetModelMetadata metadata) : base(name)
         {

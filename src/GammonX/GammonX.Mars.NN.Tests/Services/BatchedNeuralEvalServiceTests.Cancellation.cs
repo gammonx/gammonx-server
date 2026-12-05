@@ -2,8 +2,6 @@ using System.Diagnostics.Metrics;
 
 using GammonX.Diagnostics.Engine;
 
-using static TorchSharp.torch;
-
 namespace GammonX.Mars.NN.Tests.Services;
 
 public partial class BatchedNeuralEvalServiceTests
@@ -38,14 +36,14 @@ public partial class BatchedNeuralEvalServiceTests
         var inputs = new List<float>();
         using var service = CreateService(input =>
         {
-            var values = input.data<float>().ToArray();
+            var values = input;
             inputs.AddRange(values);
             if (values.Contains(1f))
             {
                 entered.TrySetResult();
                 if (!release.Wait(TimeSpan.FromSeconds(10))) throw new TimeoutException("Inference was not released.");
             }
-            return input.clone();
+            return input;
         });
         await service.StartAsync(TestContext.Current.CancellationToken);
         try
@@ -88,10 +86,10 @@ public partial class BatchedNeuralEvalServiceTests
             {
                 entered.TrySetResult();
                 if (!release.Wait(TimeSpan.FromSeconds(10))) throw new TimeoutException("Inference was not released.");
-                Assert.Equal(7f, input.data<float>()[0]);
+                Assert.Equal(7f, input[0]);
                 if (failForward) throw new InvalidDataException("Expected inference failure.");
             }
-            return input.clone();
+            return input;
         });
         await service.StartAsync(TestContext.Current.CancellationToken);
         try
@@ -132,11 +130,11 @@ public partial class BatchedNeuralEvalServiceTests
             }
             else
             {
-                Assert.Equal(new[] { 5f, 6f, 9f }, input.data<float>().ToArray());
+                Assert.Equal(new[] { 5f, 6f, 9f }, input);
                 sharedEntered.TrySetResult();
                 if (!releaseShared.Wait(TimeSpan.FromSeconds(10))) throw new TimeoutException("Shared forward was not released.");
             }
-            return input.clone();
+            return input;
         });
         await service.StartAsync(TestContext.Current.CancellationToken);
         try
@@ -173,7 +171,7 @@ public partial class BatchedNeuralEvalServiceTests
         {
             entered.TrySetResult();
             if (!release.Wait(TimeSpan.FromSeconds(10))) throw new TimeoutException("Inference was not released.");
-            return input.clone();
+            return input;
         });
         await service.StartAsync(TestContext.Current.CancellationToken);
         var queued = new List<Task<float[][]>>();

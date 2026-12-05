@@ -41,6 +41,13 @@ The `.dat` weight format is unchanged. Keep the weights and their sidecar togeth
 copying or embedding a model. A save stages both files before replacing them, but the pair
 cannot be replaced atomically as a single filesystem operation.
 
+Every model embedded in `GammonX.Mars.Server/NeuralNets/{modus}` also has a converted
+`training_net.onnx` and a `training_net.parity.json` fixture. After promoting a new `.dat`,
+regenerate both as described in the
+[model promotion workflow](../../../scripts/mars-onnx-export/README.md#model-promotion-workflow);
+the parity tests fail while the `.dat` and the fixture differ. The converter only accepts
+version 2 sidecars, so re-save older models first.
+
 ## Fevga and Plakoto outcomes
 
 New Fevga and Plakoto training uses architecture B with three physical outputs:

@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+	<PropertyGroup>
+		<TargetFramework>$(TargetFramework)</TargetFramework>
+		<ImplicitUsings>enable</ImplicitUsings>
+		<Nullable>enable</Nullable>
+	</PropertyGroup>
+
+	<ItemGroup>
+		<!-- We use the GPU based package for training a model or generating training data -->
+		<!--<PackageReference Include="TorchSharp-cuda-windows" Version="$(TorchSharpCpuVersion)" />-->
+		<!-- We use the CPU based package for deployment -->
+		<PackageReference Include="TorchSharp-cpu" Version="$(TorchSharpCpuVersion)" />
+	</ItemGroup>
+
+	<ItemGroup>
+		<ProjectReference Include="..\GammonX.Mars.NN\GammonX.Mars.NN.csproj" />
+	</ItemGroup>
+
+</Project>

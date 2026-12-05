@@ -7,18 +7,19 @@
 	</PropertyGroup>
 
 	<ItemGroup>
-		<!-- We use the GPU based package for training a model or generating training data -->
-		<!--<PackageReference Include="TorchSharp-cuda-windows" Version="$(TorchSharpCpuVersion)" />-->
-		<!-- We use the CPU based package for deployment -->
-		<!-- We use the CPU based package for production -->
-		<PackageReference Include="TorchSharp-cpu" Version="$(TorchSharpCpuVersion)" />
-		<PackageReference Include="Serilog.AspNetCore" Version="$(SerilogAspNetCoreVersion)" />
+		<PackageReference Include="Microsoft.Extensions.Hosting.Abstractions" Version="$(MicrosoftExtensionsHostingAbstractionsVersion)" />
 	</ItemGroup>
 
 	<ItemGroup>
 		<ProjectReference Include="../GammonX.Diagnostics/GammonX.Diagnostics.csproj" />
 		<ProjectReference Include="..\GammonX.Engine\GammonX.Engine.csproj" />
 		<ProjectReference Include="..\GammonX.Models\GammonX.Models.csproj" />
+	</ItemGroup>
+
+	<ItemGroup>
+		<InternalsVisibleTo Include="GammonX.Mars.NN.Tests" />
+		<InternalsVisibleTo Include="GammonX.Mars.NN.TorchSharp.Tests" />
+		<InternalsVisibleTo Include="GammonX.Server.Performance" />
 	</ItemGroup>
 
 </Project>

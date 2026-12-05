@@ -1,23 +1,13 @@
-﻿using GammonX.Models.Enums;
+﻿using GammonX.Mars.NN.Nets;
+
+using GammonX.Models.Enums;
 
 using TorchSharp.Modules;
 
 using static TorchSharp.torch;
 
-namespace GammonX.Mars.NN.Nets
+namespace GammonX.Mars.NN.TorchSharp.Nets
 {
-    /// <summary>
-    /// Provides different neural network architecture sizes for different network models.
-    /// </summary>
-    /// <remarks>
-    /// Each model implementation interprets the architecture sizes differently, so the sizes are not necessarily comparable across models.
-    /// </remarks>
-    public enum NetArchitecture
-    {
-        A = 0,
-        B = 1
-    }
-
     /// <summary>
     /// Encapsulates a neural network model that can be used for evaluation.
     /// </summary>
@@ -33,6 +23,11 @@ namespace GammonX.Mars.NN.Nets
         /// Gets the model configuration and any recorded training settings.
         /// </summary>
         NetModelMetadata Metadata { get; }
+
+        /// <summary>
+        /// Gets the number of input features per row.
+        /// </summary>
+        int FeatureCount { get; }
 
         /// <summary>
         /// Configures a new training run without changing the network architecture or output mode.

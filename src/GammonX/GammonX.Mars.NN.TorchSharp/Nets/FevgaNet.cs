@@ -1,11 +1,13 @@
-﻿using TorchSharp.Modules;
+﻿using GammonX.Mars.NN.Nets;
+
+using TorchSharp.Modules;
 
 using static TorchSharp.torch;
 using static TorchSharp.torch.nn;
 
 using GammonX.Models.Enums;
 
-namespace GammonX.Mars.NN.Nets
+namespace GammonX.Mars.NN.TorchSharp.Nets
 {
     // <inheritdoc />
     public sealed class FevgaNet : NetModel
@@ -39,18 +41,21 @@ namespace GammonX.Mars.NN.Nets
 
         public GameOutcomeOutputMode OutputMode => Metadata.OutputMode;
 
+        // <inheritdoc />
+        public override int FeatureCount => 216;
+
         private void InitializeModelArchitecture(NetArchitecture architecture, Device device)
         {
             switch (architecture)
             {
                 case NetArchitecture.A:
-                    _fc1 = Linear(216, 256, true, device);
+                    _fc1 = Linear(FeatureCount, 256, true, device);
                     _fc2 = Linear(256, 128, true, device);
                     _fc3 = Linear(128, 64, true, device);
                     _fc4 = Linear(64, 1, true, device);
                     break;
                 case NetArchitecture.B:
-                    _fc1 = Linear(216, 384, true, device);
+                    _fc1 = Linear(FeatureCount, 384, true, device);
                     _fc2 = Linear(384, 192, true, device);
                     _fc3 = Linear(192, 96, true, device);
                     _fc4 = Linear(96, 3, true, device);

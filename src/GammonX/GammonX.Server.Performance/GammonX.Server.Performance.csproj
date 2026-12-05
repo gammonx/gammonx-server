@@ -11,6 +11,7 @@
     <ProjectReference Include="../GammonX.Diagnostics/GammonX.Diagnostics.csproj" />
     <ProjectReference Include="../GammonX.Server/GammonX.Server.csproj" />
     <ProjectReference Include="../GammonX.Mars.NN/GammonX.Mars.NN.csproj" />
+    <ProjectReference Include="../GammonX.Mars.NN.TorchSharp/GammonX.Mars.NN.TorchSharp.csproj" />
     <PackageReference Include="xunit.v3.assert" Version="$(XunitVersion)" />
     <Using Include="Xunit" />
     <Compile Remove="NN/Tests/**/*.cs" />

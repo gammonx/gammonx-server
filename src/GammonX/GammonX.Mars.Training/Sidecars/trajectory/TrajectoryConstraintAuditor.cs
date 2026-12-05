@@ -1,5 +1,5 @@
-using GammonX.Mars.NN.Nets;
 using GammonX.Mars.NN.Services;
+using GammonX.Mars.NN.TorchSharp.Nets;
 using GammonX.Mars.Training.Validation;
 
 using GammonX.Models.Enums;

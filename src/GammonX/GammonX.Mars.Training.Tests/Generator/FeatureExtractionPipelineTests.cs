@@ -3,12 +3,12 @@ using GammonX.Engine.Services;
 
 using GammonX.Mars.NN.Nets;
 using GammonX.Mars.NN.Services;
+using GammonX.Mars.NN.TorchSharp.Nets;
+using GammonX.Mars.NN.TorchSharp.Services;
 using GammonX.Mars.Training.Generator;
 
 using GammonX.Models.Contracts;
 using GammonX.Models.Enums;
-
-using Microsoft.Extensions.Hosting;
 
 using static TorchSharp.torch;
 
@@ -18,11 +18,11 @@ public sealed class FeatureExtractionPipelineTests
 {
     [Theory]
     [MemberData(nameof(InferencePaths))]
-    public async Task RecorderAndBothInferenceOverloadsUseIdenticalCurrentFeatures(GameModus mode, bool batched)
+    public async Task RecorderAndBothInferenceOverloadsUseIdenticalCurrentFeatures(GameModus mode)
     {
         // we test the whole training pipeline
         var modelPath = Path.Combine(Path.GetTempPath(), $"gammonx-features-{Guid.NewGuid():N}.dat");
-        INeuralEvalService? neural = null;
+        BatchedNeuralEvalService? neural = null;
         try
         {
             // fresh parameters exercise current services without depending on any existing model.
@@ -39,12 +39,8 @@ public sealed class FeatureExtractionPipelineTests
                 (net as IDisposable)?.Dispose();
             }
 
-            neural = batched ? BatchedNeuralEvalService.Load(mode, modelPath, CPU) : NeuralEvalService.Load(mode, modelPath, CPU);
-
-            if (neural is IHostedService worker)
-            {
-                await worker.StartAsync(TestContext.Current.CancellationToken);
-            }
+            neural = TorchSharpEvalServiceFactory.Create(mode, modelPath, CPU);
+            await neural.StartAsync(TestContext.Current.CancellationToken);
 
             // we construct some test boards
             var fields = new int[24];
@@ -105,11 +101,11 @@ public sealed class FeatureExtractionPipelineTests
         }
         finally
         {
-            if (neural is IHostedService worker)
+            if (neural != null)
             {
-                await worker.StopAsync(CancellationToken.None);
+                await neural.StopAsync(CancellationToken.None);
+                neural.Dispose();
             }
-            (neural as IDisposable)?.Dispose();
             File.Delete(modelPath);
             File.Delete(NetModelMetadata.GetPath(modelPath));
         }
@@ -117,5 +113,5 @@ public sealed class FeatureExtractionPipelineTests
 
     public static IEnumerable<object[]> InferencePaths() =>
         new[] { GameModus.Backgammon, GameModus.Tavla, GameModus.Portes, GameModus.Fevga, GameModus.Plakoto }
-            .SelectMany(mode => new[] { false, true }.Select(batched => new object[] { mode, batched }));
+            .Select(mode => new object[] { mode });
 }

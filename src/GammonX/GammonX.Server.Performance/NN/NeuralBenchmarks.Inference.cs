@@ -2,6 +2,7 @@ using GammonX.Mars.NN;
 using GammonX.Engine.Services;
 using GammonX.Mars.NN.Services;
 using GammonX.Mars.NN.Tests.Data;
+using GammonX.Mars.NN.TorchSharp.Services;
 using GammonX.Models.Contracts;
 using GammonX.Models.Enums;
 using Newtonsoft.Json;
@@ -18,8 +19,7 @@ internal partial class NeuralBenchmarks
         var maxBatchSize = ReadTuningInt("GAMMONX_PERF_BATCH_SIZE", 32);
         var modelPath = Path.Combine(AppContext.BaseDirectory, "Data", "NeuralNets", nameof(GameModus.Backgammon), "training_net.dat");
 
-        using var neural = Assert.IsType<BatchedNeuralEvalService>(BatchedNeuralEvalService.Load(GameModus.Backgammon, modelPath, CPU, maxBatchSize));
-        ConfigureInputStaging(neural);
+        using var neural = TorchSharpEvalServiceFactory.Create(GameModus.Backgammon, modelPath, CPU, maxBatchSize);
         await neural.StartAsync(cancellationToken);
 
         try

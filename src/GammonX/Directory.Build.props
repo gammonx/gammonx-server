@@ -30,10 +30,13 @@
     <MicrosoftExtensionsDependencyInjectionVersion>9.0.8</MicrosoftExtensionsDependencyInjectionVersion>
     <MicrosoftExtensionsDependencyInjectionAbstractionsVersion>9.0.8</MicrosoftExtensionsDependencyInjectionAbstractionsVersion>
     <MicrosoftExtensionsConfigurationEnvironmentVariablesVersion>9.0.8</MicrosoftExtensionsConfigurationEnvironmentVariablesVersion>
+    <MicrosoftExtensionsHostingAbstractionsVersion>10.0.8</MicrosoftExtensionsHostingAbstractionsVersion>
     <MicrosoftExtensionsOptionsVersion>9.0.8</MicrosoftExtensionsOptionsVersion>
     <MicrosoftExtensionsOptionsConfigurationExtensionsVersion>8.0.0</MicrosoftExtensionsOptionsConfigurationExtensionsVersion>
     <MicrosoftVisualStudioAzureContainersToolsTargetsVersion>1.22.1</MicrosoftVisualStudioAzureContainersToolsTargetsVersion>
     <!-- ML -->
+    <!-- keep in sync with onnxruntime in scripts/mars-onnx-export/requirements.txt -->
+    <MicrosoftMlOnnxRuntimeVersion>1.32.0</MicrosoftMlOnnxRuntimeVersion>
     <TorchSharpCpuVersion>0.106.0</TorchSharpCpuVersion>
     <!-- Test -->
     <CoverletCollectorVersion>6.0.4</CoverletCollectorVersion>

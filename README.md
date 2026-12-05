@@ -16,9 +16,11 @@ Key endpoints:
 For the selected checker, the server sends each legal single or combined command as one entry in `moveSequences`. [Move hints and client examples](docs/poc/poc.md#movesequences)
 
 ## GammonX.Mars
-Self-trained neural net AI for supported game modi. Feature extraction converts board state into self-crafted positional features (pip counts, blot/anchor counts, hit probabilities, etc.) and a TD style board encoding. Inference runs via **TorchSharp**.
+Self-trained neural net AI for supported game modi. Feature extraction converts board state into self-crafted positional features (pip counts, blot/anchor counts, hit probabilities, etc.) and a TD style board encoding. Training and the Mars server's inference run via **TorchSharp**; the **ONNX Runtime** backend (`Mars.NN.Onnx`) is available but not yet used by the server.
 
-- **Mars.NN** — feature extraction, neural net models, and evaluation services
+- **Mars.NN** — feature extraction, evaluation services and the runtime-independent batching inference service
+- **Mars.NN.TorchSharp** — TorchSharp nets and inference backend
+- **Mars.NN.Onnx** — ONNX Runtime inference backend for models converted with [mars-onnx-export](scripts/mars-onnx-export/README.md)
 - **Mars.Server** — lightweight ASP.NET Core inference server (`POST /api/eval/board`, `POST /api/eval/move`)
 - **Mars.Training** — self-play data generation and supervised training
 

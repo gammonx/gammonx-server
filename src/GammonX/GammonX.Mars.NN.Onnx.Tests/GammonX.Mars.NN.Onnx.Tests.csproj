@@ -1,0 +1,31 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+	<PropertyGroup>
+		<TargetFramework>$(TargetFramework)</TargetFramework>
+		<ImplicitUsings>enable</ImplicitUsings>
+		<Nullable>enable</Nullable>
+		<IsPackable>false</IsPackable>
+	</PropertyGroup>
+
+	<ItemGroup>
+		<PackageReference Include="coverlet.collector" Version="$(CoverletCollectorVersion)" />
+		<PackageReference Include="Microsoft.NET.Test.Sdk" Version="$(MicrosoftNetTestSdkVersion)" />
+		<PackageReference Include="xunit.v3" Version="$(XunitVersion)" />
+		<PackageReference Include="xunit.runner.visualstudio" Version="$(XunitRunnerVisualStudioVersion)" />
+	</ItemGroup>
+
+	<ItemGroup>
+		<ProjectReference Include="..\GammonX.Mars.NN.Onnx\GammonX.Mars.NN.Onnx.csproj" />
+	</ItemGroup>
+
+	<ItemGroup>
+		<Using Include="Xunit" />
+		<Compile Include="..\GammonX.Mars.NN.TorchSharp.Tests\Data\ModelParityFixture.cs" Link="Data\ModelParityFixture.cs" />
+	</ItemGroup>
+
+	<ItemGroup>
+		<None Include="..\GammonX.Mars.Server\NeuralNets\**\training_net.onnx" Link="Data\NeuralNets\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+		<None Include="..\GammonX.Mars.Server\NeuralNets\**\training_net.parity.json" Link="Data\NeuralNets\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+	</ItemGroup>
+
+</Project>

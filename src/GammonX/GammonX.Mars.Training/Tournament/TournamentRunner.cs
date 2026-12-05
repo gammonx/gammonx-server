@@ -4,12 +4,12 @@ using GammonX.Engine.Services;
 
 using GammonX.Mars.NN.Models;
 using GammonX.Mars.NN.Services;
+using GammonX.Mars.NN.TorchSharp.Services;
 
 using GammonX.Models.Contracts;
 using GammonX.Models.Enums;
 
 using GammonX.Server.Bot;
-using GammonX.Server.Models;
 using GammonX.Server.Services;
 
 using GammonX.Server.Tests.Utils;
@@ -55,17 +55,17 @@ namespace GammonX.Mars.Training.Tournament
 
             Console.WriteLine($"Loading model A: {modelA.Path}");
             var device = cuda.is_available() ? CUDA : CPU;
-            var serviceA = BatchedNeuralEvalService.Load(modus, modelA.Path!, device, evalBatchSize);
+            var serviceA = TorchSharpEvalServiceFactory.Create(modus, modelA.Path!, device, evalBatchSize);
             modelA = modelA with { Service = serviceA };
             // we expect the background process to be terminated if the parent process closes
-            await ((BatchedNeuralEvalService)serviceA).StartAsync(CancellationToken.None);
+            await serviceA.StartAsync(CancellationToken.None);
             if (!string.IsNullOrEmpty(modelB?.Path))
             {
                 Console.WriteLine($"Loading model B: {modelB.Path}");
-                var serviceB = BatchedNeuralEvalService.Load(modus, modelB.Path, device, evalBatchSize);
+                var serviceB = TorchSharpEvalServiceFactory.Create(modus, modelB.Path, device, evalBatchSize);
                 modelB = modelB with { Service = serviceB };
                 // we expect the background process to be terminated if the parent process closes
-                await ((BatchedNeuralEvalService)serviceB).StartAsync(CancellationToken.None);
+                await serviceB.StartAsync(CancellationToken.None);
             }
 
             var score = new TournamentScore();

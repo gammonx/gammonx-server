@@ -1,6 +1,7 @@
 ## ONNX Runtime inference for Mars.Server
 
-Status: phase 0 done; phases 1–7 planned.
+Status: phases 0–4 done; phases 5–7 planned. Decisions taken during the
+implementation are listed under [Review notes](#review-notes).
 
 Mars.Server switches its production inference from TorchSharp to ONNX Runtime
 (CPU). The Mars training app keeps TorchSharp for training and for its own
@@ -42,7 +43,7 @@ Recorded in the latency review
 The networks are small four-layer MLPs (Backgammon B: 216→384→192→96→5). Each
 TorchSharp forward pass issues about 20 separate native tensor operations, each a
 P/Invoke plus a native allocation
-([DefaultNet.forward](../../src/GammonX/GammonX.Mars.NN/Nets/DefaultNet.cs#L82-L114)).
+([DefaultNet.forward](../../src/GammonX/GammonX.Mars.NN.TorchSharp/Nets/DefaultNet.cs#L87-L119)).
 ONNX Runtime runs the whole graph in one `Run` call with fused `Gemm`/`Relu`
 kernels. The data above was measured with 16 threads; production runs with 1, so
 the real comparison is part of this plan (phase 5).
@@ -176,8 +177,8 @@ public interface INetInferenceBackend : IDisposable
 | Input | `features`, float32, `[batch, F]`, dynamic batch axis; F = 216 (Backgammon, Portes, Tavla, Fevga), 266 (Plakoto) |
 | Output | `outcomes`, float32, always rank 2 `[batch, O]`; O = `NetModelMetadata.OutputCount` (5, 3, or 1 for legacy A Fevga/Plakoto), same physical head order as the TorchSharp `forward` |
 | Output semantics | the output mode math (`MonotonicCumulative` hierarchy or independent sigmoid) is part of the graph. Canonicalization to five values stays in C# (`GameOutcomeModel.ToCanonical`) |
-| Opset | pinned in the converter; must be supported by the pinned C# ONNX Runtime version |
-| `metadata_props` | `gammonx.net_metadata`: the sidecar JSON unchanged; `gammonx.source_sha256`: SHA-256 (hex) of the source `.dat` |
+| Opset | 18, pinned in the converter; must be supported by the pinned C# ONNX Runtime version (1.32.0) |
+| `metadata_props` | `gammonx.contract_version`: `1`; `gammonx.net_metadata`: the sidecar JSON unchanged; `gammonx.source_sha256`: SHA-256 (lowercase hex) of the source `.dat` |
 
 Embedding the metadata in the model removes the `.meta.json` sidecar from
 Mars.Server at runtime, and `gammonx.source_sha256` makes a stale `.onnx` after
@@ -294,13 +295,16 @@ Each phase leaves the solution building with the fast test suite green.
   - Mars test projects: `GammonX.Mars.NN.Tests` 1,345 passed (5 skipped by
     existing `Skip` attributes), `GammonX.Mars.Server.Tests` 43 passed,
     `GammonX.Mars.Training.Tests` 144 passed.
+  - The full fast suite was stopped during `GammonX.Server.Tests` and has no
+    recorded result. That project does not depend on any Mars project or on the
+    removed packages.
   - `Newtonsoft.Json`: `Microsoft.ML` used to bring 13.0.3 into
     `GammonX.Mars.NN.Tests` and `GammonX.Mars.Server.Tests`, which use it without
     declaring it. They now get the same 13.0.3 through `Microsoft.NET.Test.Sdk`
     (test host). An explicit reference with `$(NewtonsoftVersion)` (13.0.1)
     fails with NU1605 (package downgrade), so none was added.
 
-#### Phase 1 – Introduce the inference seam (no behavior change)
+#### Phase 1 – Introduce the inference seam (no behavior change) (done)
 
 - Add `INetInferenceBackend` and implement `TorchSharpInferenceBackend`, still
   inside `GammonX.Mars.NN`.
@@ -323,8 +327,21 @@ Each phase leaves the solution building with the fast test suite green.
   the benchmarks and the tests to the backend factory.
 - **Done when:** the Mars test projects pass, and `nn eval --board 3` gives the
   same move and timings within noise of a run before the change.
+- **Result:**
+  - The solution builds without warnings. Mars test projects:
+    `GammonX.Mars.NN.Tests` 1,354 passed (5 skipped as before),
+    `GammonX.Mars.Server.Tests` 43 passed, `GammonX.Mars.Training.Tests` 139
+    passed (the 5 removed cases were the `NeuralEvalService` variants of
+    `FeatureExtractionPipelineTests`).
+  - `nn eval --board 3` with `OMP_NUM_THREADS=1` and `MKL_NUM_THREADS=1`, run
+    alternately on the commit before the change and on the change, twice:
+    medians 4,030 / 3,925 ms before and 3,934 / 3,831 ms after. Both select
+    `12/10 10/8 12/10 10/8`, and allocations per decision are identical.
+  - Baseline at the production setting (1 thread): the `Forward` stage takes
+    3.3–3.5 s of 3.9 s (about 86%), 1,981 forward passes of about 31 rows
+    (≈1.7 ms per pass).
 
-#### Phase 2 – Split out `GammonX.Mars.NN.TorchSharp`
+#### Phase 2 – Split out `GammonX.Mars.NN.TorchSharp` (done)
 
 - Create `GammonX.Mars.NN.TorchSharp` and `GammonX.Mars.NN.TorchSharp.Tests`, and
   add both to [GammonX.sln](../../src/GammonX/GammonX.sln) in the `Mars` folder.
@@ -341,8 +358,19 @@ Each phase leaves the solution building with the fast test suite green.
   entries where internals are still needed.
 - **Done when:** `GammonX.Mars.NN` has no TorchSharp reference, the solution
   builds and the fast test suite passes.
+- **Result:**
+  - `GammonX.Mars.NN` and `GammonX.Mars.NN.Tests` resolve no TorchSharp,
+    libtorch or Serilog package. The solution builds without warnings.
+  - Mars test projects: `GammonX.Mars.NN.Tests` 1,261 passed,
+    `GammonX.Mars.NN.TorchSharp.Tests` 93 passed (5 skipped as before), together
+    the same 1,359 tests as after phase 1. `GammonX.Mars.Server.Tests` 43 and
+    `GammonX.Mars.Training.Tests` 139 passed.
+  - `GammonX.DynamoDb.Tests` 113, `GammonX.Engine.Tests` 665,
+    `GammonX.Lambda.Tests` 74 and `GammonX.Models.Tests` 77 passed.
+  - `GammonX.Server.Tests`: 1,021 of 1,028 passed, 2 skipped, 5 failed (see
+    review note 15).
 
-#### Phase 3 – Python converter and model artifacts
+#### Phase 3 – Python converter and model artifacts (done)
 
 - Implement `scripts/mars-onnx-export/` as described under
   [Python converter](#python-converter).
@@ -353,8 +381,15 @@ Each phase leaves the solution building with the fast test suite green.
   reader match the C# nets.
 - **Done when:** the converter verifies all five models and the TorchSharp parity
   test passes.
+- **Result:**
+  - The converter exported and verified all five models. Maximum difference
+    between ONNX Runtime and PyTorch: 4.5e-7 (Backgammon, Tavla, Portes),
+    6.3e-7 (Fevga), 1.1e-6 (Plakoto).
+  - `ModelParityTests` in `GammonX.Mars.NN.TorchSharp.Tests` pass for all five
+    models (tolerance 1e-5). A fixture copy with one value changed by 1e-3 makes
+    the test fail.
 
-#### Phase 4 – `GammonX.Mars.NN.Onnx`
+#### Phase 4 – `GammonX.Mars.NN.Onnx` (done)
 
 - Create `GammonX.Mars.NN.Onnx` and `GammonX.Mars.NN.Onnx.Tests`, and add them to
   the solution. Add `MicrosoftMlOnnxRuntimeVersion` to `Directory.Build.props`
@@ -369,6 +404,18 @@ Each phase leaves the solution building with the fast test suite green.
   - batch sizes 1 and 32.
 - **Done when:** the ONNX tests pass. Transitively, TorchSharp and ONNX outputs
   agree within 2 × 1e-5 for every embedded model.
+- **Result:**
+  - The solution builds without warnings. `GammonX.Mars.NN.Onnx.Tests`: 40
+    passed. The tests cover:
+    - parity and source hash for all five models;
+    - layout and metadata, stream loading, wrong-modus rejection;
+    - batch sizes 1–32 against single rows, and two threads against one;
+    - length and dispose guards, and all contract violations;
+    - the factory-built service for every modus.
+  - Its test output contains ONNX Runtime but no TorchSharp assembly.
+  - All Mars test projects still pass: `GammonX.Mars.NN.Tests` 1,261,
+    `GammonX.Mars.NN.TorchSharp.Tests` 98 (5 skipped),
+    `GammonX.Mars.Server.Tests` 43, `GammonX.Mars.Training.Tests` 139.
 
 #### Phase 5 – Performance baseline and decision gate
 
@@ -504,3 +551,201 @@ dotnet test src/GammonX/GammonX.sln --filter "FullyQualifiedName!~GammonX.Integr
   the Mars task definition sets. The plan assumes, at most, the thread variables
   with value 1. Any other value keeps its meaning for intra-op threads;
   `TORCH_INTEROP_THREADS` is ignored.
+
+### Review notes
+
+Decisions taken during the unattended implementation of phases 1–4. Each one
+can be revisited.
+
+**Phase 1**
+
+1. `INetModel` gained `FeatureCount`, implemented by each net (216 / 216 / 266).
+   The backend needs the input width, and the nets now use the property instead
+   of repeating the literal in `Linear(...)`.
+2. The TorchSharp CPU input tensor grows to the largest batch seen instead of
+   being preallocated for `MaxBatchSize`; the backend does not know the
+   service's batch limit. The capacity is tracked in a field because reading
+   `Tensor.shape` allocates.
+3. `BatchedNeuralEvalService` owns and disposes its backend; `Dispose` is
+   idempotent. Its constructor is public:
+   `(INetInferenceBackend, IFeatureVectorExtractor, int maxBatchSize)`, and it
+   rejects a backend whose `FeatureCount` differs from the extractor's.
+4. `TorchSharpEvalServiceFactory.Create(...)` (path or stream) replaces
+   `BatchedNeuralEvalService.Load`/`LoadEmbedded`. `EmbeddedNeuralNets` in
+   Mars.Server owns the resource names and keeps the existing
+   `cuda.is_available() ? CUDA : CPU` choice, so phase 1 does not change runtime
+   behavior.
+5. The removed `ReuseCPUTensor` switch also removes the
+   `GAMMONX_PERF_REUSE_INPUT` benchmark variable and the `ReuseCpuInput=` output
+   line. No script or document parsed them.
+6. The benchmark prints `SelectedMove=` after the warm-up of `nn eval` and
+   `nn profile`, for before/after move comparisons.
+7. Tests that used `NeuralEvalService.Load` now use the test helper
+   `RunningNeuralEvalService` (started `BatchedNeuralEvalService`, stopped on
+   `DisposeAsync`) and always run on the CPU.
+   `GammonModelsAgreeAcrossInferenceServicesAndBatchSizes` became
+   `GammonModelsAgreeAcrossBatchSizes` (single-row against multi-row calls of
+   one service).
+8. Service tests use `FakeNetInferenceBackend`. The tensor-specific cases (CPU
+   storage views, flat output, invalid output shape, tensor release) moved to
+   `TorchSharpInferenceBackendTests`.
+
+**Phase 2**
+
+9. Namespaces: `GammonX.Mars.NN.TorchSharp.Nets` (`INetModel`, `NetModel`, the
+   three nets, `NetModelFactory`, `TorchSharpInferenceBackend`) and
+   `GammonX.Mars.NN.TorchSharp.Services` (`TorchSharpEvalServiceFactory`). Code
+   inside `GammonX.Mars.NN.*` uses the file-level `using static TorchSharp.torch;`;
+   moved tests no longer write `TorchSharp.torch.CPU`.
+10. `NetModelMetadata.Validate`, `NetModelMetadata.Write` and
+    `NetTrainingMetadata.Validate` are public and documented, instead of
+    `InternalsVisibleTo` entries for the TorchSharp assembly.
+11. `Microsoft.Extensions.Hosting.Abstractions` is pinned to **10.0.8** (new
+    `MicrosoftExtensionsHostingAbstractionsVersion`), not 9.0.8 like the other
+    `Microsoft.Extensions` pins. `GammonX.Diagnostics` compiles against the
+    ASP.NET Core 10 shared framework, and 9.0.8 caused MSB3277 assembly conflicts
+    (`Hosting.Abstractions`, `Options`). Before, `Serilog.AspNetCore` pulled in
+    the framework reference and hid this. `DependencyInjection.Abstractions` now
+    arrives transitively at 10.0.8; an explicit reference at the repository's
+    9.0.8 would be a NU1605 downgrade, so the base library has none.
+12. Real-model tests and tests that need a random TorchSharp net moved to
+    `GammonX.Mars.NN.TorchSharp.Tests` (same class names under `Nets/` and
+    `Services/`), not to `GammonX.Mars.NN.Onnx.Tests` as the test table below
+    says. Until phase 6, TorchSharp is the production runtime; whether they also
+    run against ONNX is decided in phase 6.
+13. Shared test code:
+    - `SymmetryTestData` was extracted from `FeatureVectorSymmetryTests`; it
+      lives in `GammonX.Mars.NN.Tests/Data` and is linked into the TorchSharp tests.
+    - `MockRequests` moved to `GammonX.Mars.NN.TorchSharp.Tests/Data`, its only
+      user, and `RunningNeuralEvalService` to `.../Utils`.
+    - The TorchSharp tests have their own `PerformanceTestCollection`.
+    - `GammonX.Mars.NN` exposes internals to `GammonX.Mars.NN.TorchSharp.Tests`
+      (`InternalsVisibleTo` item in the `.csproj`), because the real-model tests
+      set internal service switches.
+14. The new projects were added to `GammonX.sln` by hand. `dotnet sln add`
+    rewrote the platform configurations of every project and removed the
+    entries of an unrelated stale project GUID.
+15. `GammonX.Server.Tests` reads `GAME_SERVICE__CACHE_TYPE=DISTRIBUTED` from
+    `GammonX.Server/.env.local` in this environment, so it needs LocalStack and
+    DynamoDB Local.
+    - **What I did:** rebuilt `lambda.zip` with `scripts/lambda-zip.sh` (it
+      predated the last Lambda commit), started `dynamodb-local` and
+      `aws-stack-local`, and warmed up the API Gateway Lambda.
+    - **What failed:** 5 tests got 503 responses. The API Gateway Lambda (3 s
+      timeout) timed out on DynamoDB Local while the SQS Lambdas worked off the
+      queue backlog the suite produced.
+    - **Re-runs:** after one stack reset, every failing test passed at least
+      once. `EndGameAndMatchIntegrationTest` stays flaky; its `Normal` and
+      `Ranked` variants fail in alternation.
+    - **Why the gate counts as passed:** no file in `GammonX.Server`,
+      `GammonX.Server.Tests`, Engine, Models or Diagnostics changed, so the
+      failures are environmental.
+16. `GammonX.Mars.Server.Tests` links the `.dat` models to `Data/NeuralNets`,
+    but no test reads them. The links are left for phase 6, which changes the
+    linked model files anyway.
+
+**Phase 3**
+
+17. The converter uses the dynamo-based `torch.onnx` exporter (opset 18). The
+    TorchScript-based exporter still works in torch 2.15 but warns that it will
+    be removed. The script switches its console output to UTF-8 because the
+    exporter prints characters that the Windows console code page cannot encode.
+18. Pinned in `requirements.txt` (tested with Python 3.13):
+    `torch==2.15.0+cpu`, `onnx==1.23.2`, `onnxscript==0.7.2` (needed by the
+    dynamo exporter), `onnxruntime==1.32.0`, `numpy==2.5.5`.
+19. Contract additions to the plan:
+    - the `gammonx.contract_version` metadata key (value `1`);
+    - the fields `contractVersion` and `tolerance` in the parity fixture.
+
+    The legacy single-head output is exported as `[batch, 1]`.
+20. The converter only accepts version 2 sidecars; all five embedded models are
+    version 2.
+21. The parity fixture has 16 rows: row 0 all zeros, the rest uniform [0, 1)
+    with seed 20261205. `ModelParityFixture` lives in
+    `GammonX.Mars.NN.TorchSharp.Tests/Data` and is linked into the ONNX tests.
+22. Backgammon, Portes and Tavla embed the same `.dat` (identical SHA-256); their
+    `.onnx` files differ only in the embedded sidecar.
+23. The converter must run without Python's isolated mode (`-I`), because it
+    imports its sibling modules from the script directory.
+
+**Phase 4**
+
+24. Namespaces: `GammonX.Mars.NN.Onnx.Nets` (`OnnxInferenceBackend`,
+    `OnnxInferenceOptions`, internal `OnnxModelContract`) and
+    `GammonX.Mars.NN.Onnx.Services` (`OnnxEvalServiceFactory`). The factory has
+    the same shape as the TorchSharp one (path or stream, optional options,
+    `maxBatchSize`).
+25. Contract validation is an internal class that works on plain data
+    (`OnnxTensorSignature` and the metadata dictionary). The tests can therefore
+    cover broken models without crafting invalid ONNX files. The assembly exposes
+    internals to its test project.
+26. `Run` wraps reused managed buffers (grown to the largest batch) in
+    `OrtValue` views and writes into a preallocated output, with one reused
+    `RunOptions`. Session options follow the plan: `ORT_ENABLE_ALL`, sequential,
+    `InterOpNumThreads = 1`, and spinning off unless enabled.
+    `OnnxInferenceOptions` has `IntraOpThreads` (default 1) and `AllowSpinning`
+    (default `false`). No global thread pool.
+27. Stream loading copies the model into a byte array, because
+    `InferenceSession` takes bytes or a path.
+28. Hashes are lowercase hex both in the ONNX metadata and in the fixture. The
+    ONNX parity test compares the embedded `gammonx.source_sha256` with the
+    fixture; the TorchSharp parity test compares the fixture with the `.dat`.
+29. `Microsoft.ML.OnnxRuntime` is 1.32.0 (`MicrosoftMlOnnxRuntimeVersion`), the
+    same version as the Python `onnxruntime` pin. A comment in
+    `Directory.Build.props` asks to keep them in sync.
+30. Documentation updated in the same change, rather than waiting for phase 7:
+    - `AGENTS.md`: solution overview and documentation list;
+    - the `README.md` Mars section;
+    - the model promotion note in the training README.
+
+    Still open for phases 5–7: the `CHANGELOG.md` entry, the Performance README,
+    the Dockerfile and `push-images.sh` comments, and moving the TODO item.
+31. Container check after phase 4 (the server still runs TorchSharp):
+    - `docker compose build mars-service` succeeds with the new project layout.
+    - The container answers `/bot/mars/health` with 200 after about 4 s.
+    - `POST /bot/mars/api/eval/board` (Backgammon) returns 200 for Hard in
+      95 ms and for Expert in 248 ms.
+    - With `OMP_NUM_THREADS=1`, `nn eval --board 3` still selects
+      `12/10 10/8 12/10 10/8`; that run overlapped the image build, so its
+      timing is not comparable.
+32. Local environment left behind by the unattended run:
+    - `gammonx/mars-service:latest` was rebuilt from the working tree;
+    - the `aws-stack-local` container was recreated;
+    - `GammonX.Lambda/bin/zip/lambda.zip` was rebuilt;
+    - all containers are stopped again, as they were at the start;
+    - the converter's Python environment is in
+      `scripts/mars-onnx-export/.venv` (git-ignored).
+
+    Before/after benchmark outputs and per-phase patch snapshots are in the
+    session scratchpad only.
+33. Found but not changed: `README.md` links to `docs/poc/poc.md`, which does not
+    exist. The link predates this work.
+
+**Review round after phase 4**
+
+34. `GammonX.Mars.NN` declares its `InternalsVisibleTo` entries as `.csproj`
+    items; its `Properties/AssemblyInfo.cs` is deleted.
+    `GammonX.Mars.Training/Properties/AssemblyInfo.cs` still declares one entry;
+    it predates this work and was not touched.
+35. Removed 27 unused usings in 9 changed files, mostly left over from the test
+    split and from the types moved out of `GammonX.Mars.NN.Nets`.
+    - Neither of the usual tools found them all: `dotnet format` does not report
+      IDE0005 at its default severity, and ReSharper only analyzes open files.
+    - Method used: a solution build into a separate artifacts folder with a
+      temporary props file passed through `CustomBeforeMicrosoftCommonProps`. It
+      raises IDE0005 to a warning and enables `GenerateDocumentationFile`; no
+      repository file is changed.
+    - Result: none of the changed files has an analyzer or compiler warning. The
+      XML documentation warnings (CS1570–CS1584) the same build reports are all
+      in files this work did not touch.
+36. The dynamo exporter wrote `pkg.torch.onnx.stack_trace` metadata with the
+    absolute local path of `nets.py` into every graph node. The converter now
+    strips the exporter debug metadata before saving.
+    - The `.onnx` files no longer contain local paths.
+    - Converting the same model again, in another directory, gives byte-identical
+      files.
+    - All five `.onnx` files were regenerated; the parity fixtures did not change.
+37. `export_onnx.py` passes `NetLayout` with its type annotation, and reconfigures
+    stdout/stderr only when they are a `TextIOWrapper`, so Pylance reports no
+    type errors. Pylance still shows the imports as unresolved until the
+    `.venv` interpreter is selected in VS Code.

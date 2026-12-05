@@ -1,11 +1,13 @@
-﻿using TorchSharp.Modules;
+﻿using GammonX.Mars.NN.Nets;
+
+using TorchSharp.Modules;
 
 using static TorchSharp.torch;
 using static TorchSharp.torch.nn;
 
 using GammonX.Models.Enums;
 
-namespace GammonX.Mars.NN.Nets
+namespace GammonX.Mars.NN.TorchSharp.Nets
 {
     /// <summary>
     /// Encapsulates the neural network architecture for <see cref="GameModus.Backgammon"/>, <see cref="GameModus.Tavla"/> and <see cref="GameModus.Portes"/>.
@@ -30,6 +32,9 @@ namespace GammonX.Mars.NN.Nets
         /// Gets the output transformation used to convert logits into outcome probabilities.
         /// </summary>
         public GameOutcomeOutputMode OutputMode => Metadata.OutputMode;
+
+        // <inheritdoc />
+        public override int FeatureCount => 216;
 
         public DefaultNet(Device device, GameOutcomeOutputMode outputMode, NetArchitecture architecture)
             : this(device, new NetModelMetadata(NetModelMetadata.CurrentFormatVersion, GameModus.Backgammon, outputMode, architecture))
@@ -64,14 +69,14 @@ namespace GammonX.Mars.NN.Nets
             // A lost 0.0587 points/game to B trained on the same data, and 0.5476 to pre-trained gen12 B.
             if (architecture == NetArchitecture.A)
             {
-                _fc1 = Linear(216, 256, true, device);
+                _fc1 = Linear(FeatureCount, 256, true, device);
                 _fc2 = Linear(256, 128, true, device);
                 _fc3 = Linear(128, 64, true, device);
                 _fc4 = Linear(64, 5, true, device);
             }
             else if (architecture == NetArchitecture.B)
             {
-                _fc1 = Linear(216, 384, true, device);
+                _fc1 = Linear(FeatureCount, 384, true, device);
                 _fc2 = Linear(384, 192, true, device);
                 _fc3 = Linear(192, 96, true, device);
                 _fc4 = Linear(96, 5, true, device);

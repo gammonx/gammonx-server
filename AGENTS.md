@@ -17,8 +17,16 @@ responsibility-specific subnamespaces.
   mappings, repositories, table services, and statistics aggregation.
 - **`GammonX.Lambda`** (`GammonX.Lambda.*`): Lambda startup and function
   composition, API Gateway and SQS handlers, and event/request orchestration.
-- **`GammonX.Mars.NN`** (`GammonX.Mars.NN.*`): neural-network models, feature
-  extraction, weights, and bot evaluation services.
+- **`GammonX.Mars.NN`** (`GammonX.Mars.NN.*`): runtime-independent bot
+  evaluation: feature extraction, evaluation models and services, weights, net
+  metadata, the batching `BatchedNeuralEvalService` and the
+  `INetInferenceBackend` abstraction. No TorchSharp or ONNX Runtime dependency.
+- **`GammonX.Mars.NN.TorchSharp`** (`GammonX.Mars.NN.TorchSharp.*`): TorchSharp
+  net definitions (`INetModel`, `DefaultNet`, `FevgaNet`, `PlakotoNet`), `.dat`
+  persistence and the TorchSharp inference backend; used for training.
+- **`GammonX.Mars.NN.Onnx`** (`GammonX.Mars.NN.Onnx.*`): ONNX Runtime inference
+  backend for `.onnx` models converted by
+  [`scripts/mars-onnx-export`](scripts/mars-onnx-export/README.md).
 - **`GammonX.Mars.Server`** (`GammonX.Mars.Server.*`): HTTP hosting and API
   contracts/controllers for Mars bot inference, including runtime setup.
 - **`GammonX.Diagnostics`** (`GammonX.Diagnostics.Engine`,
@@ -58,6 +66,9 @@ boundary; a namespace name alone does not determine the assembly. For example,
 - [`src/GammonX/`](src/GammonX/) also contains subsystem-specific READMEs,
   including Lambda, performance tooling, Mars training, and individual Mars
   neural-net models. Keep subsystem-only details close to their owning project.
+- [`scripts/mars-onnx-export/README.md`](scripts/mars-onnx-export/README.md)
+  documents the `.dat` to `.onnx` model conversion, the ONNX model contract and
+  the model promotion workflow.
 
 #### Keeping documentation current
 

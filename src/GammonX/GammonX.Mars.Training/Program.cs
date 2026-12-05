@@ -1,6 +1,8 @@
 using GammonX.Mars.NN;
 using GammonX.Mars.NN.Services;
 using GammonX.Mars.NN.Nets;
+using GammonX.Mars.NN.TorchSharp.Nets;
+using GammonX.Mars.NN.TorchSharp.Services;
 
 using GammonX.Mars.Training;
 using GammonX.Mars.Training.Tournament;
@@ -1096,13 +1098,13 @@ static async Task RunGenerateTrainingDataAsync()
     {
         if (useNeuralEval)
         {
-            modelAService = (BatchedNeuralEvalService)BatchedNeuralEvalService.Load(modus, modelAPath, device, evalBatchSize);
+            modelAService = TorchSharpEvalServiceFactory.Create(modus, modelAPath, device, evalBatchSize);
             await modelAService.StartAsync(CancellationToken.None);
             Console.WriteLine($"Loaded Model A: {modelAPath}");
 
             if (hasModelBPath)
             {
-                modelBService = (BatchedNeuralEvalService)BatchedNeuralEvalService.Load(modus, modelBPath, device, evalBatchSize);
+                modelBService = TorchSharpEvalServiceFactory.Create(modus, modelBPath, device, evalBatchSize);
                 await modelBService.StartAsync(CancellationToken.None);
                 Console.WriteLine($"Loaded Model B: {modelBPath}");
             }

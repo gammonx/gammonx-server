@@ -1,4 +1,4 @@
-namespace GammonX.Mars.NN.Tests.Data
+namespace GammonX.Mars.NN.TorchSharp.Tests.Data
 {
     public static class MockRequests
     {

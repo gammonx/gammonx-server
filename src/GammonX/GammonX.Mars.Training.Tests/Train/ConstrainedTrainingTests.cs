@@ -1,4 +1,5 @@
 using GammonX.Mars.NN.Nets;
+using GammonX.Mars.NN.TorchSharp.Nets;
 
 using GammonX.Mars.Training.Train;
 using GammonX.Mars.Training.Validation;
