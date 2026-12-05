@@ -6,7 +6,6 @@ using GammonX.Engine.Services;
 using GammonX.Mars.NN.Models;
 using GammonX.Mars.NN.Services;
 using GammonX.Mars.NN.Tests.Data;
-using GammonX.Mars.NN.TorchSharp.Services;
 
 using GammonX.Models.Contracts;
 using GammonX.Models.Enums;
@@ -22,7 +21,7 @@ using static TorchSharp.torch;
 
 namespace GammonX.Server.Performance.NN;
 
-internal partial class NeuralBenchmarks(TextWriter output, CancellationToken cancellationToken)
+internal partial class NeuralBenchmarks(TextWriter output, NeuralBackend backend, CancellationToken cancellationToken)
 {
     private const int MeasurementIterations = 3;
 
@@ -102,16 +101,16 @@ internal partial class NeuralBenchmarks(TextWriter output, CancellationToken can
 
         WriteEnvironment(rolls);
 
-        var modelPath = Path.Combine(AppContext.BaseDirectory, "Data", "NeuralNets", nameof(GameModus.Backgammon), "training_net.dat");
+        var modelPath = backend.ModelPath(GameModus.Backgammon);
         var startup = Stopwatch.StartNew();
-        using var neuralService = TorchSharpEvalServiceFactory.Create(GameModus.Backgammon, modelPath, CPU, tuning?.MaxBatchSize ?? 32);
+        using var neuralService = backend.CreateService(GameModus.Backgammon, tuning?.MaxBatchSize ?? 32);
 
         try
         {
             await neuralService.StartAsync(CancellationToken.None);
             startup.Stop();
             output.WriteLine(FormattableString.Invariant($"ModelStartupMs={startup.Elapsed.TotalMilliseconds:F3}"));
-            output.WriteLine($"TorchThreads={get_num_threads()}; TorchInteropThreads={get_num_interop_threads()}");
+            output.WriteLine(backend.Describe());
             output.WriteLine($"ModelSHA256={Convert.ToHexString(SHA256.HashData(await File.ReadAllBytesAsync(modelPath)))}");
 
             var countingService = new CountingNeuralEvalService(neuralService);
@@ -156,7 +155,7 @@ internal partial class NeuralBenchmarks(TextWriter output, CancellationToken can
                     };
                     workerProbe.SetMeasurementEventCallback<long>((_, _, _, _) =>
                     {
-                        var observed = get_num_threads();
+                        var observed = backend.ObserveWorkerThreads();
                         Interlocked.Exchange(ref workerThreads, observed);
                         Interlocked.Increment(ref workerBatches);
                         if (observed != expectedThreads)
@@ -184,9 +183,9 @@ internal partial class NeuralBenchmarks(TextWriter output, CancellationToken can
                     Assert.All(candidateScores, result => Assert.True(double.IsFinite(result.Equity)));
                     warmup = candidateScores.Select(botLevel);
                     Assert.True(workerBatches > 0);
-                    Assert.True(mismatchedThreads == -1, $"Expected {tuning.Threads} Torch threads on every worker batch; observed {mismatchedThreads}.");
+                    Assert.True(mismatchedThreads == -1, $"Expected {tuning.Threads} intra-op threads on every worker batch; observed {mismatchedThreads}.");
                     Assert.Equal(tuning.Threads, workerThreads);
-                    output.WriteLine($"TuningPhase={tuning.Phase}; WorkerTorchThreads={workerThreads}; WorkerBatchesVerified={workerBatches}; MaxBatchSize={tuning.MaxBatchSize}");
+                    output.WriteLine($"TuningPhase={tuning.Phase}; WorkerIntraOpThreads={workerThreads}; WorkerBatchesVerified={workerBatches}; MaxBatchSize={tuning.MaxBatchSize}");
                 }
                 else
                 {
@@ -377,7 +376,7 @@ internal partial class NeuralBenchmarks(TextWriter output, CancellationToken can
     {
         output.WriteLine($"Runtime={RuntimeInformation.FrameworkDescription}; OS={RuntimeInformation.OSDescription}; Architecture={RuntimeInformation.ProcessArchitecture}; LogicalProcessors={Environment.ProcessorCount}");
         output.WriteLine($"Device=CPU; IsWhite=false; Rolls={string.Join(',', rolls)}; WarmupIterations=1; MeasurementIterations={MeasurementIterations}");
-        output.WriteLine("CPU, allocation and GC measurements are process-wide; allocation bytes exclude native Torch memory. No forced GC.");
+        output.WriteLine("CPU, allocation and GC measurements are process-wide; allocation bytes exclude native runtime memory (libtorch or ONNX Runtime). No forced GC.");
     }
 
     private static int[] CreateRolls(int roll1, int roll2) =>

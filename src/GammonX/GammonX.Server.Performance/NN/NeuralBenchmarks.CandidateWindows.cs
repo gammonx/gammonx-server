@@ -9,14 +9,11 @@ using GammonX.Engine.Services;
 using GammonX.Mars.NN.Models;
 using GammonX.Mars.NN.Services;
 using GammonX.Mars.NN.Tests.Data;
-using GammonX.Mars.NN.TorchSharp.Services;
 
 using GammonX.Models.Contracts;
 using GammonX.Models.Enums;
 
 using Newtonsoft.Json;
-
-using static TorchSharp.torch;
 
 namespace GammonX.Server.Performance.NN;
 
@@ -42,15 +39,15 @@ internal partial class NeuralBenchmarks
         var contract = JsonConvert.DeserializeObject<BoardModelContract>(json);
         Assert.NotNull(contract);
 
-        var modelPath = Path.Combine(AppContext.BaseDirectory, "Data", "NeuralNets", "Backgammon", "training_net.dat");
-        using var neural = TorchSharpEvalServiceFactory.Create(GameModus.Backgammon, modelPath, CPU, 32);
+        var modelPath = backend.ModelPath(GameModus.Backgammon);
+        using var neural = backend.CreateService(GameModus.Backgammon, 32);
 
         await neural.StartAsync(cancellationToken);
 
         try
         {
             WriteEnvironment(boardNumber == 2 ? [3, 2] : [2, 2, 2, 2]);
-            output.WriteLine($"Window={window}; WindowMode={mode}; TorchThreads={get_num_threads()}; TorchInteropThreads={get_num_interop_threads()}");
+            output.WriteLine($"Window={window}; WindowMode={mode}; {backend.Describe()}");
             output.WriteLine($"ModelSHA256={Convert.ToHexString(SHA256.HashData(await File.ReadAllBytesAsync(modelPath, cancellationToken)))}");
             var counting = new CountingNeuralEvalService(neural);
             var service = Assert.IsAssignableFrom<BaseFeatureEvalServiceImpl>(FeatureEvalServiceFactory.Create(GameModus.Backgammon, counting));
@@ -60,7 +57,7 @@ internal partial class NeuralBenchmarks
             long expectedRows;
             FinalEvalResultModels reference;
             FinalEvalResultModels warmup;
-            using (var workerThreads = new WorkerThreadVerifier(ReadTuningInt("GAMMONX_PERF_THREADS", get_num_threads())))
+            using (var workerThreads = new WorkerThreadVerifier(ReadTuningInt("GAMMONX_PERF_THREADS", backend.IntraOpThreads), backend))
             {
                 var defaultBatchAcrossRolls = service.BatchAcrossRolls;
                 var defaultReuseReplyBoard = service.ReuseReplyBoard;
@@ -168,8 +165,8 @@ internal partial class NeuralBenchmarks
             {
                 Board = boardNumber, Window = window, Mode = mode, CrossRollBatching = service.BatchAcrossRolls,
                 service.ReuseReplyBoard,
-                service.ReuseFeatureBuffers, Threads = get_num_threads(),
-                InteropThreads = get_num_interop_threads(), Rows = expectedRows, Candidates = reference.Count,
+                service.ReuseFeatureBuffers, Backend = backend.OptionValue(), Threads = backend.IntraOpThreads,
+                InteropThreads = backend.InterOpThreads, Rows = expectedRows, Candidates = reference.Count,
                 Samples = samples, Probes = probes, Profile = profile,
                 PrivateBytes = memory.PrivateMemorySize64, WorkingSet = memory.WorkingSet64,
                 PeakWorkingSet = memory.PeakWorkingSet64, ManagedLive = GC.GetTotalMemory(false),

@@ -86,22 +86,24 @@ internal sealed class CpuTuningStudy(StudyProcesses processes)
         var context = new Dictionary<string, string>
         {
             ["ModelSHA256"] = StudyProcesses.SingleLine(lines, "ModelSHA256="),
-            ["Runtime"] = StudyProcesses.SingleLine(lines, "Runtime="),
-            ["TorchThreads"] = StudyProcesses.SingleLine(lines, "TorchThreads=")
+            ["Runtime"] = StudyProcesses.SingleLine(lines, "Runtime=")
         };
         var worker = StudyProcesses.SingleLine(lines, "TuningPhase=");
         var workerParts = worker.Split("; ");
-        var torchParts = context["TorchThreads"].Split("; ");
-        if (workerParts.Length != 4 || workerParts[0] != phase || workerParts[1] != $"WorkerTorchThreads={threads}"
+        // "Backend={name}; IntraOpThreads={n}; InterOpThreads={m}"
+        var backendParts = StudyProcesses.SingleLine(lines, "Backend=").Split("; ");
+        if (workerParts.Length != 4 || workerParts[0] != phase || workerParts[1] != $"WorkerIntraOpThreads={threads}"
             || !workerParts[2].StartsWith("WorkerBatchesVerified=", StringComparison.Ordinal)
             || !int.TryParse(workerParts[2]["WorkerBatchesVerified=".Length..], out var batches) || batches <= 0
-            || workerParts[3] != $"MaxBatchSize={batch}" || torchParts.Length != 2 || torchParts[0] != threads.ToString(CultureInfo.InvariantCulture)
-            || !torchParts[1].StartsWith("TorchInteropThreads=", StringComparison.Ordinal)
-            || !int.TryParse(torchParts[1]["TorchInteropThreads=".Length..], out var interopThreads) || interopThreads <= 0)
+            || workerParts[3] != $"MaxBatchSize={batch}" || backendParts.Length != 3
+            || backendParts[1] != $"IntraOpThreads={threads.ToString(CultureInfo.InvariantCulture)}"
+            || !backendParts[2].StartsWith("InterOpThreads=", StringComparison.Ordinal)
+            || !int.TryParse(backendParts[2]["InterOpThreads=".Length..], out var interopThreads) || interopThreads <= 0)
         {
-            throw new InvalidDataException($"Unexpected Torch/worker settings for {name}.");
+            throw new InvalidDataException($"Unexpected runtime/worker settings for {name}.");
         }
-        context["TorchInteropThreads"] = interopThreads.ToString(CultureInfo.InvariantCulture);
+        context["Backend"] = backendParts[0];
+        context["InteropThreads"] = interopThreads.ToString(CultureInfo.InvariantCulture);
         foreach (var row in samples.Concat(candidates).Append(summary).Append(selection))
         {
             if (row["Phase"] != phase || row["Board"] != $"Board{board}" || row["Threads"] != threads.ToString(CultureInfo.InvariantCulture)
@@ -140,7 +142,7 @@ internal sealed class CpuTuningStudy(StudyProcesses processes)
         if (reference.Selection != candidate.Selection || reference.Scores.Count != candidate.Scores.Count
             || reference.Scores.Keys.Any(key => !candidate.Scores.ContainsKey(key))
             || new[] { "RootCandidates", "PredictionsPerIteration" }.Any(key => reference.Summary[key] != candidate.Summary[key])
-            || new[] { "ModelSHA256", "Runtime", "TorchInteropThreads" }.Any(key => reference.Context[key] != candidate.Context[key]))
+            || new[] { "ModelSHA256", "Runtime", "Backend", "InteropThreads" }.Any(key => reference.Context[key] != candidate.Context[key]))
         {
             throw new InvalidDataException($"Search coverage, selected move, or runtime changed in {candidate.Name}.");
         }

@@ -1,7 +1,6 @@
 using GammonX.Mars.NN.Services;
 using GammonX.Diagnostics.Engine;
 using System.Diagnostics.Metrics;
-using static TorchSharp.torch;
 
 namespace GammonX.Server.Performance.NN;
 
@@ -36,12 +35,14 @@ internal partial class NeuralBenchmarks
     private sealed class WorkerThreadVerifier : IDisposable
     {
         private readonly MeterListener _listener = new();
+        private readonly NeuralBackend _backend;
         private readonly int _expected;
         private long _batches;
         private int _mismatch = -1;
 
-        public WorkerThreadVerifier(int expected)
+        public WorkerThreadVerifier(int expected, NeuralBackend backend)
         {
+            _backend = backend;
             _expected = expected;
             _listener.InstrumentPublished = (instrument, listener) =>
             {
@@ -50,7 +51,7 @@ internal partial class NeuralBenchmarks
             };
             _listener.SetMeasurementEventCallback<long>((_, _, _, _) =>
             {
-                var observed = get_num_threads();
+                var observed = _backend.ObserveWorkerThreads();
                 if (observed != _expected)
                     Interlocked.Exchange(ref _mismatch, observed);
                 Interlocked.Increment(ref _batches);
@@ -61,7 +62,7 @@ internal partial class NeuralBenchmarks
         public void Verify()
         {
             Assert.True(Interlocked.Read(ref _batches) > 0);
-            Assert.True(_mismatch == -1, $"Expected {_expected} Torch threads on every warm-up worker batch; observed {_mismatch}.");
+            Assert.True(_mismatch == -1, $"Expected {_expected} intra-op threads on every warm-up worker batch; observed {_mismatch}.");
         }
 
         public void Dispose() => _listener.Dispose();

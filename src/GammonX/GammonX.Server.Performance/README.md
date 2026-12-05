@@ -81,6 +81,21 @@ dotnet run --project src/GammonX/GammonX.Server.Performance/GammonX.Server.Perfo
 
 `--bot-turns on` measures three bot paths on each fixture. `bot-turn-deferred` replays a complete preselected batch. `bot-turn-eager` replays it while also generating the list at every playable position. `bot-turn-fallback` generates one local batch after rolling. The three paths include a game clone and serialization for the human opponent at each publication. The eager stage uses the current snapshot representation. Its allocation differs from historical runs that also cloned stored sequences. `WireBytes` records the prepared observer message. Fixture preparation, Mars inference, leases and transport are outside these bot stages.
 
+## Neural benchmarks
+
+The `nn` subcommand measures Mars neural evaluation in-process. `nn --help` lists the commands and their options. Like the game-server benchmarks, it refuses Debug builds.
+
+```powershell
+$env:OMP_NUM_THREADS = "1"; $env:MKL_NUM_THREADS = "1"
+dotnet run --project src/GammonX/GammonX.Server.Performance/GammonX.Server.Performance.csproj -c Release --no-build -- nn eval --board 3 --level Expert --backend onnx
+```
+
+- `--backend torchsharp|onnx` selects the inference runtime. It defaults to `GAMMONX_PERF_BACKEND`, then `torchsharp`. TorchSharp loads the embedded `training_net.dat`; ONNX Runtime loads the converted `training_net.onnx` of the same model. All commands except `engine` (no inference) and `compare-backends` (always both) accept it. The study commands (`cpu-tuning`, `candidate-windows`, `roll-batching`) pass it to their child processes through `GAMMONX_PERF_BACKEND`.
+- Both runtimes take their intra-op thread count from `MKL_NUM_THREADS`, then `OMP_NUM_THREADS`. libtorch reads the variables itself and defaults to the physical core count; ONNX Runtime defaults to one thread and runs sequentially, so its inter-op count is always 1. Production uses one thread. Each run prints the effective values as `Backend=…; IntraOpThreads=…; InterOpThreads=…`.
+- `nn compare-backends` evaluates Backgammon boards 1–3 and the opening position of every modus at Hard and Expert with both runtimes. Every TorchSharp batch is also sent to ONNX Runtime. Each `COMPARE` line reports the largest output and equity difference, the gap between the two best candidates, and whether both runtimes select the same move. `COMPARE_SUMMARY` aggregates all fixtures.
+
+Recorded results and their interpretation: [inference runtime performance baseline](../../../docs/performance-inference-runtime.md).
+
 ## Production telemetry
 
 The `GammonX.Server` meter is available without an exporter package. Attach a .NET metrics listener, `dotnet-counters`, or an existing exporter configured to subscribe to that meter. No metric includes player ID, match ID, connection ID, URI, or command arguments as labels. Matching IDs are used only in correlated error logs.

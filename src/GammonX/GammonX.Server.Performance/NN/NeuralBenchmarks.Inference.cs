@@ -2,12 +2,10 @@ using GammonX.Mars.NN;
 using GammonX.Engine.Services;
 using GammonX.Mars.NN.Services;
 using GammonX.Mars.NN.Tests.Data;
-using GammonX.Mars.NN.TorchSharp.Services;
 using GammonX.Models.Contracts;
 using GammonX.Models.Enums;
 using Newtonsoft.Json;
 using System.Diagnostics;
-using static TorchSharp.torch;
 
 namespace GammonX.Server.Performance.NN;
 
@@ -17,10 +15,9 @@ internal partial class NeuralBenchmarks
     public async Task MeasureSharedWorkerInference()
     {
         var maxBatchSize = ReadTuningInt("GAMMONX_PERF_BATCH_SIZE", 32);
-        var modelPath = Path.Combine(AppContext.BaseDirectory, "Data", "NeuralNets", nameof(GameModus.Backgammon), "training_net.dat");
-
-        using var neural = TorchSharpEvalServiceFactory.Create(GameModus.Backgammon, modelPath, CPU, maxBatchSize);
+        using var neural = backend.CreateService(GameModus.Backgammon, maxBatchSize);
         await neural.StartAsync(cancellationToken);
+        output.WriteLine(backend.Describe());
 
         try
         {

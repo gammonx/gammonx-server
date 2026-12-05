@@ -417,7 +417,7 @@ Each phase leaves the solution building with the fast test suite green.
     `GammonX.Mars.NN.TorchSharp.Tests` 98 (5 skipped),
     `GammonX.Mars.Server.Tests` 43, `GammonX.Mars.Training.Tests` 139.
 
-#### Phase 5 – Performance baseline and decision gate
+#### Phase 5 – Performance baseline and decision gate (done)
 
 - `GammonX.Server.Performance` references both backends. Add
   `--backend torchsharp|onnx` to the `nn` commands.
@@ -441,6 +441,30 @@ Each phase leaves the solution building with the fast test suite green.
   and ONNX Runtime 2-ply wall time and CPU time are not worse than TorchSharp. If
   the timing criterion fails, stop and decide whether the smaller image alone
   justifies the switch.
+- **Result:** gate passed. Details are in
+  [performance-inference-runtime.md](../performance-inference-runtime.md).
+  - Outputs: at most 3.6e-7 apart over 386,671 feature rows (tolerance 1e-5).
+  - Moves: the same in all 66 `compare-backends` comparisons (all five modi,
+    Hard and Expert) and in every `nn eval` and `nn profile` run. No near-tie
+    needed documenting; the closest top-2 gap is 3.2e-3.
+  - Timing with one thread: ONNX Runtime is faster on every board.
+    - Forward pass: 4.4–4.8 % faster.
+    - 2-ply in the profile runs: wall time 3.9–4.6 % lower, CPU time 5.4–7.8 %
+      lower.
+    - 2-ply in the `nn eval` runs: wall time 2.1–11.8 % lower, CPU time 0.4–9.9 %
+      lower.
+  - Memory with one model: about 115 MB less private memory and 60–65 MB less
+    working set.
+  - Image: libtorch takes 500 MB of the 1.0 GB image. ONNX Runtime adds 35.5 MB,
+    so the expected image is about 0.53 GB. The real size is measured in
+    phase 6.
+  - Found: on Windows, the first ONNX model load takes about 5 s, once per
+    process, inside ONNX Runtime's environment creation. In the Linux image the
+    same step takes about 0.2 s, so production is not affected (review note 42).
+  - The solution builds without warnings; the analyzer build reports no IDE0005
+    in the changed files.
+  - With `--backend onnx`, `inference`, `input-reuse`, `window-case`,
+    `cpu-case` and `roll-batching --quick` also run successfully.
 
 #### Phase 6 – Switch Mars.Server to ONNX Runtime
 
@@ -465,7 +489,8 @@ Each phase leaves the solution building with the fast test suite green.
   - `docker compose up -d mars-service --build` turns healthy and the eval
     endpoints answer;
   - the published image contains no libtorch files;
-  - the image is built for `linux/amd64`;
+  - the image is built for `linux/amd64`, and its size is recorded in
+    [performance-inference-runtime.md](../performance-inference-runtime.md#image-size);
   - `GammonX.Mars.Server.Tests` passes;
   - the `Server` area of `GammonX.Integration.Tests` passes against the new
     container (on demand, needs Docker).
@@ -554,7 +579,7 @@ dotnet test src/GammonX/GammonX.sln --filter "FullyQualifiedName!~GammonX.Integr
 
 ### Review notes
 
-Decisions taken during the unattended implementation of phases 1–4. Each one
+Decisions taken during the implementation; phases 1–4 ran unattended. Each one
 can be revisited.
 
 **Phase 1**
@@ -749,3 +774,38 @@ can be revisited.
     stdout/stderr only when they are a `TextIOWrapper`, so Pylance reports no
     type errors. Pylance still shows the imports as unresolved until the
     `.venv` interpreter is selected in VS Code.
+
+**Phase 5**
+
+38. The harness selects the backend once per process, with `--backend` or with
+    `GAMMONX_PERF_BACKEND`, which the study commands set for their child
+    processes. Only `compare-backends` creates both backends in one process.
+39. In the harness, ONNX Runtime takes its intra-op thread count from
+    `MKL_NUM_THREADS`, then `OMP_NUM_THREADS`, with a default of 1. That is the
+    precedence planned for Mars.Server in phase 6. TorchSharp keeps libtorch's
+    own handling, which defaults to the physical core count, as before.
+40. Worker thread verification: the plan said to keep it for TorchSharp only.
+    `NeuralBackend.ObserveWorkerThreads()` returns the configured session value
+    for ONNX Runtime instead. The existing checks therefore run for both
+    backends in one code path; for ONNX Runtime they always pass. The tuning
+    output line is now `WorkerIntraOpThreads=…`.
+41. `CpuTuningStudy` refuses to compare runs whose `ModelSHA256`, `Runtime`,
+    `Backend` or `InteropThreads` differ. The study fingerprint detects model
+    files that change during a study; it now also covers the Backgammon
+    `.onnx`.
+42. Found, not changed: on the Windows development machine, the first ONNX model
+    load takes 4.6–6.5 s, while TorchSharp takes 0.34–0.44 s.
+    - A probe placed the cost in ONNX Runtime's environment creation (`OrtEnv`),
+      at 4.8–5.0 s once per process. Loading the native library takes 10 ms,
+      and each session 1–22 ms.
+    - The same probe in the Linux Mars image takes about 0.2 s for the
+      environment, so production is not affected.
+    - It slows local Windows runs, including Mars.Server tests, once per
+      process. The cause inside ONNX Runtime was not investigated.
+43. The harness has no mid-game Fevga or Plakoto positions, so
+    `compare-backends` covers those modi with their openings only. In 10 of the
+    12 Fevga openings only one move is legal. The fixtures were not extended:
+    the converter's parity fixtures cover every model.
+44. The image size after the switch needs the phase 6 image. Phase 5 records
+    the libtorch share of the current image and the ONNX Runtime file sizes;
+    phase 6's done-when criterion now records the real size.

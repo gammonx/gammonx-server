@@ -12,11 +12,14 @@
     <ProjectReference Include="../GammonX.Server/GammonX.Server.csproj" />
     <ProjectReference Include="../GammonX.Mars.NN/GammonX.Mars.NN.csproj" />
     <ProjectReference Include="../GammonX.Mars.NN.TorchSharp/GammonX.Mars.NN.TorchSharp.csproj" />
+    <ProjectReference Include="../GammonX.Mars.NN.Onnx/GammonX.Mars.NN.Onnx.csproj" />
     <PackageReference Include="xunit.v3.assert" Version="$(XunitVersion)" />
     <Using Include="Xunit" />
     <Compile Remove="NN/Tests/**/*.cs" />
     <Compile Include="../GammonX.Mars.NN.Tests/Data/MockBoardContracts.cs" Link="NN/MockBoardContracts.cs" />
-    <None Include="../GammonX.Mars.Server/NeuralNets/Backgammon/training_net.dat*" Link="Data/NeuralNets/Backgammon/%(Filename)%(Extension)"
+    <None Include="../GammonX.Mars.Server/NeuralNets/**/training_net.dat*" Link="Data/NeuralNets/%(RecursiveDir)%(Filename)%(Extension)"
+          CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../GammonX.Mars.Server/NeuralNets/**/training_net.onnx" Link="Data/NeuralNets/%(RecursiveDir)%(Filename)%(Extension)"
           CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

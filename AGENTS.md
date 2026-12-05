@@ -62,6 +62,9 @@ boundary; a namespace name alone does not determine the assembly. For example,
   - [`performance-cache-type.md`](docs/performance-cache-type.md) records the
     LOCAL vs DISTRIBUTED cache-type performance baseline of the repository
     stages.
+  - [`performance-inference-runtime.md`](docs/performance-inference-runtime.md)
+    records the TorchSharp vs ONNX Runtime performance baseline and decision
+    agreement of Mars neural evaluation.
   - [`poc/*.md`] contains temporary files, todos, implementation plans and specification which will be removed or migrated in the future. Do not relate to these documents.
 - [`src/GammonX/`](src/GammonX/) also contains subsystem-specific READMEs,
   including Lambda, performance tooling, Mars training, and individual Mars

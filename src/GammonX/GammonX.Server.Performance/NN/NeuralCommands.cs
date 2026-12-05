@@ -12,12 +12,17 @@ internal static class NeuralCommands
         if (args.Length == 0 || args[0] == "--help")
         {
             Console.WriteLine("""
-                nn engine|profile|input-reuse [--board 1|2|3]
-                nn eval [--board 1|2|3] [--level Hard|Expert]
-                nn inference|cpu-case|window-case
-                nn cpu-tuning --baseline-threads N [--output-dir PATH]
-                nn candidate-windows [--threads N] [--output-dir PATH]
-                nn roll-batching [--threads N] [--optimization roll-batching|reply-board|feature-buffers|per-roll-reuse] [--quick] [--output-dir PATH]
+                nn engine [--board 1|2|3]
+                nn profile|input-reuse [--board 1|2|3] [--backend torchsharp|onnx]
+                nn eval [--board 1|2|3] [--level Hard|Expert] [--backend torchsharp|onnx]
+                nn inference|cpu-case|window-case [--backend torchsharp|onnx]
+                nn compare-backends
+                nn cpu-tuning --baseline-threads N [--output-dir PATH] [--backend torchsharp|onnx]
+                nn candidate-windows [--threads N] [--output-dir PATH] [--backend torchsharp|onnx]
+                nn roll-batching [--threads N] [--optimization roll-batching|reply-board|feature-buffers|per-roll-reuse] [--quick] [--output-dir PATH] [--backend torchsharp|onnx]
+
+                --backend defaults to GAMMONX_PERF_BACKEND, then torchsharp. Intra-op threads of both
+                backends follow MKL_NUM_THREADS, then OMP_NUM_THREADS.
                 """);
             return 0;
         }
@@ -38,7 +43,8 @@ internal static class NeuralCommands
 
             var command = args[0];
             var options = ParseOptions(args[1..], command);
-            var benchmark = new NeuralBenchmarks(Console.Out, cancellation.Token);
+            var backend = NeuralBackend.Parse(options.GetValueOrDefault("--backend"));
+            var benchmark = new NeuralBenchmarks(Console.Out, backend, cancellation.Token);
             var board = Positive(options, "--board", 1);
             var roll1 = board == 2 ? 3 : 2;
             var level = options.GetValueOrDefault("--level", "Expert") switch
@@ -55,8 +61,9 @@ internal static class NeuralCommands
                 "inference" => benchmark.MeasureSharedWorkerInference(),
                 "cpu-case" => benchmark.MeasureCpuThreadAndBatchTuning(),
                 "window-case" => benchmark.MeasureCandidateWindows(),
-                "cpu-tuning" => new CpuTuningStudy(CreateStudy(command, options, cancellation.Token)).RunAsync(Positive(options, "--baseline-threads")),
-                "candidate-windows" or "roll-batching" => new CandidateWindowStudy(CreateStudy(command, options, cancellation.Token),
+                "compare-backends" => benchmark.CompareBackends(),
+                "cpu-tuning" => new CpuTuningStudy(CreateStudy(command, options, backend, cancellation.Token)).RunAsync(Positive(options, "--baseline-threads")),
+                "candidate-windows" or "roll-batching" => new CandidateWindowStudy(CreateStudy(command, options, backend, cancellation.Token),
                     Positive(options, "--threads", 16)).RunAsync(command, options.GetValueOrDefault("--optimization", "roll-batching"), options.ContainsKey("--quick")),
                 _ => throw new ArgumentException($"Unknown neural benchmark: {command}")
             });
@@ -77,8 +84,8 @@ internal static class NeuralCommands
         }
     }
 
-    private static StudyProcesses CreateStudy(string command, Dictionary<string, string> options, CancellationToken token) =>
-        new(options.GetValueOrDefault("--output-dir", Path.Combine("out", "performance", $"{command}-{DateTime.UtcNow:yyyyMMdd-HHmmss-fffffff}")), token);
+    private static StudyProcesses CreateStudy(string command, Dictionary<string, string> options, NeuralBackend backend, CancellationToken token) =>
+        new(options.GetValueOrDefault("--output-dir", Path.Combine("out", "performance", $"{command}-{DateTime.UtcNow:yyyyMMdd-HHmmss-fffffff}")), backend, token);
 
     private static int Positive(Dictionary<string, string> options, string key, int? fallback = null)
     {
@@ -97,11 +104,13 @@ internal static class NeuralCommands
     {
         string[] supported = command switch
         {
-            "engine" or "profile" or "input-reuse" => ["--board"],
-            "eval" => ["--board", "--level"],
-            "cpu-tuning" => ["--baseline-threads", "--output-dir"],
-            "candidate-windows" => ["--threads", "--output-dir"],
-            "roll-batching" => ["--threads", "--output-dir", "--quick", "--optimization"],
+            "engine" => ["--board"],
+            "profile" or "input-reuse" => ["--board", "--backend"],
+            "eval" => ["--board", "--level", "--backend"],
+            "inference" or "cpu-case" or "window-case" => ["--backend"],
+            "cpu-tuning" => ["--baseline-threads", "--output-dir", "--backend"],
+            "candidate-windows" => ["--threads", "--output-dir", "--backend"],
+            "roll-batching" => ["--threads", "--output-dir", "--quick", "--optimization", "--backend"],
             _ => []
         };
         var options = new Dictionary<string, string>(StringComparer.Ordinal);

@@ -5,14 +5,11 @@ using GammonX.Engine.Services;
 using GammonX.Mars.NN.Models;
 using GammonX.Mars.NN.Services;
 using GammonX.Mars.NN.Tests.Data;
-using GammonX.Mars.NN.TorchSharp.Services;
 
 using GammonX.Models.Contracts;
 using GammonX.Models.Enums;
 
 using Newtonsoft.Json;
-
-using static TorchSharp.torch;
 
 namespace GammonX.Server.Performance.NN;
 
@@ -34,10 +31,9 @@ internal partial class NeuralBenchmarks
         var board = boardService.CreateBoard(contract);
         int[] rolls = boardNumber == 2 ? [3, 2] : [2, 2, 2, 2];
         var moves = boardService.GetUniqueLegalMoveSequences(board, false, rolls, cancellationToken);
-        using var neural = TorchSharpEvalServiceFactory.Create(
-            GameModus.Backgammon,
-            Path.Combine(AppContext.BaseDirectory, "Data", "NeuralNets", "Backgammon", "training_net.dat"), CPU);
+        using var neural = backend.CreateService(GameModus.Backgammon);
         await neural.StartAsync(cancellationToken);
+        output.WriteLine(backend.Describe());
         try
         {
             var observer = new DuplicateInputObserver(neural);

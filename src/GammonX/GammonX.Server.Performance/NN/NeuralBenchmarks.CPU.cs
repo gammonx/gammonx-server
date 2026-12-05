@@ -4,8 +4,6 @@ using GammonX.Mars.NN.Tests.Data;
 
 using GammonX.Models.Enums;
 
-using static TorchSharp.torch;
-
 namespace GammonX.Server.Performance.NN;
 
 internal partial class NeuralBenchmarks
@@ -18,7 +16,7 @@ internal partial class NeuralBenchmarks
 
     public async Task MeasureCpuThreadAndBatchTuning()
     {
-        var threads = ReadTuningInt("GAMMONX_PERF_THREADS", get_num_threads());
+        var threads = ReadTuningInt("GAMMONX_PERF_THREADS", backend.IntraOpThreads);
         var batchSize = ReadTuningInt("GAMMONX_PERF_BATCH_SIZE", 32);
         var boardNumber = ReadTuningInt("GAMMONX_PERF_BOARD", 1);
         var phase = Environment.GetEnvironmentVariable("GAMMONX_PERF_PHASE") ?? "Configured";
@@ -32,7 +30,7 @@ internal partial class NeuralBenchmarks
             Assert.Equal(expected, Environment.GetEnvironmentVariable("MKL_NUM_THREADS"));
         }
 
-        Assert.Equal(threads, get_num_threads());
+        Assert.Equal(threads, backend.IntraOpThreads);
         var boardJson = boardNumber switch
         {
             1 => MockBoards.PerformanceBoard1,
