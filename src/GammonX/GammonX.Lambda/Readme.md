@@ -4,6 +4,20 @@
 - See [Lambda Functions](LambdaFunctions.cs)
 - See [Lambda Function Payloads](../GammonX.Lambda.Tests/Data/)
 
+## Configuration
+- `AWS__CACHE_TYPE` selects `LOCAL` (default) or `DISTRIBUTED` and must match
+  the game service's `GAME_SERVICE__CACHE_TYPE`.
+  - `LOCAL` ignores `AWS__DYNAMODB_CACHE_TABLENAME` and does not register the
+    `/lobby/{operation}` and `/session/{operation}` routes; they return HTTP 404.
+  - `DISTRIBUTED` requires `AWS__DYNAMODB_CACHE_TABLENAME` and serves the cache
+    API below. Startup fails without the table name.
+- Tables are only created on cold start against a local DynamoDB endpoint
+  (empty `AWS__REGION`, e.g. DynamoDB Local or LocalStack). With a region set,
+  the Lambda neither describes nor creates tables; the infrastructure
+  provisions them, including TTL on `Ttl` for the cache table. See the
+  [storage](../../../docs/dynamodb-storage-table.md) and
+  [cache](../../../docs/dynamodb-cache-table.md) table schemas.
+
 ## Cache API requests
 - `/lobby/{operation}` and `/session/{operation}` share request handling in
   [CacheRequest.cs](Handlers/api/cache/CacheRequest.cs).

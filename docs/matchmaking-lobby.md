@@ -14,7 +14,10 @@ not make SignalR connections or group delivery distributed; see the
 [stateless implementation notes](./poc/stateless-implementation.md).
 
 `DISTRIBUTED` requires `REPOSITORY__BASEURL` to point at the API Gateway stage
-that serves the `lobby` and `session` routes. Startup rejects the URL unless it
+that serves the `lobby` and `session` routes. That Lambda only serves them with
+`AWS__CACHE_TYPE=DISTRIBUTED`; see the
+[Lambda configuration](../src/GammonX/GammonX.Lambda/Readme.md#configuration).
+Startup rejects the URL unless it
 uses HTTPS. Plain HTTP is accepted only on a loopback host or when the host
 environment is `Development`. The local Docker Compose setup depends on that
 `Development` exception to reach LocalStack at

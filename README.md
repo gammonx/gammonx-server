@@ -58,6 +58,7 @@ Self-trained neural net AI for supported game modi. Feature extraction converts 
 - use GammonX API `http://localhost:8080/game/matches/join`
 - mars bot API `http://localhost:8083/bot/mars/`
 - `GAME_SERVICE__CACHE_TYPE=DISTRIBUTED` uses the LocalStack API Gateway configured in `REPOSITORY__BASEURL`; see [matchmaking and lobby lifecycle](docs/matchmaking-lobby.md) for the URL rules
+- the Lambda functions run with `AWS__CACHE_TYPE=DISTRIBUTED` in Docker Compose and `scripts/stack-init.sh`; see the [Lambda configuration](src/GammonX/GammonX.Lambda/Readme.md#configuration)
 
 ### Run the Mars vs. WildBG Benchmark (optional)
 The game server always plays the mars bot; wildbg is kept only as an external

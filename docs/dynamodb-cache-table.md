@@ -8,9 +8,13 @@ pre-start lobbies, live match sessions, session history pages, deadlines, and
 the coordination records used by those operations.
 
 The cache table is configured separately from the durable storage table through
-`AWS__DYNAMODB_CACHE_TABLENAME`. The initializer creates it with string primary
-keys `PK` and `SK`, and a `GSI1` index with string keys `GSI1PK` and `GSI1SK`.
-The index projects all attributes and the table uses on-demand billing.
+`AWS__DYNAMODB_CACHE_TABLENAME` and is only used when the Lambda runs with
+`AWS__CACHE_TYPE=DISTRIBUTED`; see the
+[Lambda configuration](../src/GammonX/GammonX.Lambda/Readme.md#configuration).
+The table has string primary keys `PK` and `SK`, and a `GSI1` index with string
+keys `GSI1PK` and `GSI1SK`. The index projects all attributes and the table uses
+on-demand billing. Against a local DynamoDB endpoint the Lambda initializer
+creates it with this schema; in AWS the infrastructure provisions it.
 
 ## Single Table Design
 
@@ -446,9 +450,10 @@ path carry a DynamoDB TTL attribute instead:
 | Snapshot page (`PAGE#…`) | 7 days |
 
 - `Ttl` is a DynamoDB number holding the expiry in Unix epoch seconds.
-- The Lambda initializer enables TTL on `Ttl` for the cache table only, never
-  for the storage table. Startup fails if the cache table already expires items
-  by another attribute.
+- Against a local DynamoDB endpoint, the Lambda initializer enables TTL on
+  `Ttl` for the cache table only, never for the storage table. Startup fails if
+  the cache table already expires items by another attribute. In AWS the
+  infrastructure must enable TTL on `Ttl`.
 - A live session rewrites its head and adds a revision on every commit, and
   turn deadlines keep commits minutes apart, so a live session's items never
   approach their expiry. Superseded revisions, orphaned pages, and receipts

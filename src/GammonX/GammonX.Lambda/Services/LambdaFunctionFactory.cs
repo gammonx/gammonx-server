@@ -58,7 +58,14 @@ namespace GammonX.Lambda.Services
 						context.Logger.LogInformation($"Extracted path parameters: {string.Join(", ", pathParameters.Select(kvp => $"{kvp.Key}={kvp.Value}"))}");
 					}
 
-					var handler = services.GetRequiredKeyedService<IApiLambdaHandler>(route.Value);
+					// The lobby and session handlers are only registered with the DISTRIBUTED cache type.
+					var handler = services.GetKeyedService<IApiLambdaHandler>(route.Value);
+					if (handler == null)
+					{
+						context.Logger.LogWarning($"Route '{route.Key.pattern}' is disabled by the configured cache type. Returning null (404).");
+						return null;
+					}
+
 					context.Logger.LogInformation("Handler instance created successfully");
 					return handler;
 				}

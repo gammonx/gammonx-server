@@ -187,6 +187,7 @@ public class DynamoDbStartUpTests
         {
             ["DYNAMODB_TABLENAME"] = storage,
             ["DYNAMODB_CACHE_TABLENAME"] = cache,
+            ["CACHE_TYPE"] = string.IsNullOrEmpty(cache) ? "LOCAL" : "DISTRIBUTED",
             ["DYNAMODB_SERVICEURL"] = "http://127.0.0.1:8000",
             ["AWS_ACCESS_KEY_ID"] = "local",
             ["AWS_SECRET_ACCESS_KEY"] = "local"

@@ -3,6 +3,8 @@
 ## 05.12.2026
 - game service stateless support
 	- add support for `CACHE_TYPE` `LOCAL` and `DISTRIBUTED`
+	- lambda `AWS__CACHE_TYPE` defaults to `LOCAL`: ignores the cache table and disables the `lobby`/`session` routes
+	- lambda creates tables only against local DynamoDB endpoints, never in AWS
 	- park the distributed polling workers after `WORKER_IDLE_TIMEOUT_SECONDS` without activity
 	- performance harness supports `--cache-type local|distributed`; recorded a LOCAL/DISTRIBUTED baseline
 - fixed client compatibility of `bot` matchmaking: `join` returns the queue ID again; the first poll returns the match ID

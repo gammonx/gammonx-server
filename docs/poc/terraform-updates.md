@@ -22,8 +22,12 @@
     - enable TTL on attribute `Ttl`
 
 ## Lambda/API Gateway
+- additional env variables (only when switching to DISTRIBUTED)
+    - AWS__CACHE_TYPE=DISTRIBUTED (default LOCAL)
+    - AWS__DYNAMODB_CACHE_TABLENAME
 - api gateway: `POST /lobby/{operation}` and `POST /session/{operation}` with authorization `AWS_IAM`
 - game service task role policy allow `execute-api:Invoke` on `arn:aws:execute-api:{region}:{account}:{api-id}/{stage}/POST/lobby/*` and `.../POST/session/*`
+- AWS__CACHE_TYPE (LOCAL|DISTRIBUTED) 
 
 ## General
 - LOG_LEVEL__DEFAULT=Warn

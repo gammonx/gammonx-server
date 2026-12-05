@@ -74,6 +74,7 @@ internal sealed class DistMatchmakingStub : IAsyncDisposable
         builder.Logging.ClearProviders();
         builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
         {
+            ["AWS:CACHE_TYPE"] = "DISTRIBUTED",
             ["AWS:DYNAMODB_CACHE_TABLENAME"] = _table,
             ["AWS:DYNAMODB_SERVICEURL"] = "http://127.0.0.1:8000",
             ["AWS:DYNAMODB_TABLENAME"] = _storageTable ?? "",

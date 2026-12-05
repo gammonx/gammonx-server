@@ -21,12 +21,22 @@ namespace GammonX.Lambda
 	{
 		private static IServiceProvider? _provider;
 
+		/// <summary>
+		/// Creates the configured tables on a local DynamoDB endpoint (DynamoDB Local or LocalStack).
+		/// Does nothing against AWS, where the tables and the cache table TTL are provisioned by the infrastructure.
+		/// </summary>
+		/// <param name="services">Service provider with the DynamoDB options and client.</param>
+		/// <returns>A task completing once the local tables are usable.</returns>
 		public static async Task ConfigureDynamoDbTableAsync(IServiceProvider services)
 		{
             using (var scope = services.CreateScope())
             {
                 var options = services.GetRequiredService<IOptions<DynamoDbOptions>>().Value;
-                if (options.Required)
+                // Same rule as the client setup: no region means a local endpoint. In AWS the initializer would
+                // need DescribeTable/CreateTable permissions on every cold start and must not create tables.
+                var isLocalEndpoint = string.IsNullOrEmpty(options.REGION);
+                var initializeTables = options.Required && isLocalEndpoint;
+                if (initializeTables)
                 {
                     var dynamoClient = scope.ServiceProvider.GetRequiredService<IAmazonDynamoDB>();
                     await DynamoDbInitializer.EnsureTablesExistAsync(dynamoClient, options);
@@ -87,14 +97,20 @@ namespace GammonX.Lambda
 			services.AddKeyedTransient<ISqsLambdaHandler, PlayerStatsUpdatedHandler>(LambdaFunctions.PlayerStatsUpdatedFunc);
 			services.AddKeyedTransient<ISqsLambdaHandler, PlayerCreatedHandler>(LambdaFunctions.PlayerCreatedFunc);
 
-			AddLobbyServices(services, configuration);
+			// The lobby and session routes serve the DISTRIBUTED game service only. Without them the routes return 404.
+			var awsConfig = configuration.GetSection("AWS");
+			var dynamoDbOptions = awsConfig.Get<DynamoDbOptions>() ?? new DynamoDbOptions();
+			if (dynamoDbOptions.IsDistributedCache)
+			{
+				AddLobbyServices(services, configuration);
+			}
+
 			services.AddKeyedTransient<IApiLambdaHandler, GetPlayerRatingHandler>(typeof(GetPlayerRatingHandler));
 			services.AddKeyedTransient<IApiLambdaHandler, GetPlayerGamesHandler>(typeof(GetPlayerGamesHandler));
 			services.AddKeyedTransient<IApiLambdaHandler, AuthConfigHandler>(typeof(AuthConfigHandler));
 			// -------------------------------------------------------------------------------
 			// DATABASE SETUP
 			// -------------------------------------------------------------------------------
-			var awsConfig = configuration.GetSection("AWS");
 			services.AddConditionalDynamoDb(awsConfig);
 
 			_provider = services.BuildServiceProvider();

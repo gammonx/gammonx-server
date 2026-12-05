@@ -81,7 +81,8 @@ create_and_map_sqs_zip_lambda() {
         AWS__AWS_ACCESS_KEY_ID=local,
         AWS__AWS_SECRET_ACCESS_KEY=local,
         AWS__DYNAMODB_TABLENAME=GammonX,
-        AWS__DYNAMODB_CACHE_TABLENAME=GammonX-Cache
+        AWS__DYNAMODB_CACHE_TABLENAME=GammonX-Cache,
+        AWS__CACHE_TYPE=DISTRIBUTED
       }" \
     --zip-file fileb:///tmp/lambdas/lambda.zip \
     --role arn:aws:iam::000000000000:role/lambda-role
@@ -109,7 +110,8 @@ create_api_gateway_zip_lambda() {
       AWS__AWS_ACCESS_KEY_ID=local,
       AWS__AWS_SECRET_ACCESS_KEY=local,
       AWS__DYNAMODB_TABLENAME=GammonX,
-      AWS__DYNAMODB_CACHE_TABLENAME=GammonX-Cache
+      AWS__DYNAMODB_CACHE_TABLENAME=GammonX-Cache,
+      AWS__CACHE_TYPE=DISTRIBUTED
     }" \
     --zip-file fileb:///tmp/lambdas/lambda.zip \
     --query FunctionArn --output text \
