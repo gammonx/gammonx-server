@@ -27,7 +27,6 @@
     <MicrosoftAspNetCoreAuthenticationJwtBearerVersion>8.0.25</MicrosoftAspNetCoreAuthenticationJwtBearerVersion>
     <MicrosoftAspNetCoreSignalRClientVersion>9.0.21</MicrosoftAspNetCoreSignalRClientVersion>
     <MicrosoftAspNetCoreMvcTestingVersion>10.0.8</MicrosoftAspNetCoreMvcTestingVersion>
-    <MicrosoftBclMemoryVersion>9.0.15</MicrosoftBclMemoryVersion>
     <MicrosoftExtensionsDependencyInjectionVersion>9.0.8</MicrosoftExtensionsDependencyInjectionVersion>
     <MicrosoftExtensionsDependencyInjectionAbstractionsVersion>9.0.8</MicrosoftExtensionsDependencyInjectionAbstractionsVersion>
     <MicrosoftExtensionsConfigurationEnvironmentVariablesVersion>9.0.8</MicrosoftExtensionsConfigurationEnvironmentVariablesVersion>
@@ -35,8 +34,6 @@
     <MicrosoftExtensionsOptionsConfigurationExtensionsVersion>8.0.0</MicrosoftExtensionsOptionsConfigurationExtensionsVersion>
     <MicrosoftVisualStudioAzureContainersToolsTargetsVersion>1.22.1</MicrosoftVisualStudioAzureContainersToolsTargetsVersion>
     <!-- ML -->
-    <MicrosoftMlVersion>5.0.0</MicrosoftMlVersion>
-    <MicrosoftMlTorchSharpVersion>0.23.0</MicrosoftMlTorchSharpVersion>
     <TorchSharpCpuVersion>0.106.0</TorchSharpCpuVersion>
     <!-- Test -->
     <CoverletCollectorVersion>6.0.4</CoverletCollectorVersion>

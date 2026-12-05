@@ -1,6 +1,6 @@
 ## ONNX Runtime inference for Mars.Server
 
-Status: planned, not implemented.
+Status: phase 0 done; phases 1–7 planned.
 
 Mars.Server switches its production inference from TorchSharp to ONNX Runtime
 (CPU). The Mars training app keeps TorchSharp for training and for its own
@@ -272,7 +272,7 @@ does not run Python.
 
 Each phase leaves the solution building with the fast test suite green.
 
-#### Phase 0 – Remove unused packages
+#### Phase 0 – Remove unused packages (done)
 
 - Remove `Microsoft.ML` and `Microsoft.ML.TorchSharp` from
   [GammonX.Mars.NN.csproj](../../src/GammonX/GammonX.Mars.NN/GammonX.Mars.NN.csproj).
@@ -284,6 +284,21 @@ Each phase leaves the solution building with the fast test suite green.
 - Check every remaining package reference in the Mars projects and in
   `GammonX.Server.Performance` for usage. Other projects are out of scope.
 - **Done when:** the solution builds and the Mars test projects pass.
+- **Result:**
+  - The three packages and their `Directory.Build.props` versions are removed.
+    No Mars project resolves them any more.
+  - All remaining package and project references in the Mars projects and
+    `GammonX.Server.Performance` are used. `Serilog.AspNetCore` in
+    `GammonX.Mars.NN` stays until phase 2 replaces it.
+  - The solution builds without warnings.
+  - Mars test projects: `GammonX.Mars.NN.Tests` 1,345 passed (5 skipped by
+    existing `Skip` attributes), `GammonX.Mars.Server.Tests` 43 passed,
+    `GammonX.Mars.Training.Tests` 144 passed.
+  - `Newtonsoft.Json`: `Microsoft.ML` used to bring 13.0.3 into
+    `GammonX.Mars.NN.Tests` and `GammonX.Mars.Server.Tests`, which use it without
+    declaring it. They now get the same 13.0.3 through `Microsoft.NET.Test.Sdk`
+    (test host). An explicit reference with `$(NewtonsoftVersion)` (13.0.1)
+    fails with NU1605 (package downgrade), so none was added.
 
 #### Phase 1 – Introduce the inference seam (no behavior change)
 
