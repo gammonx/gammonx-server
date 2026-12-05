@@ -149,7 +149,53 @@ retries, they may have inflated individual distributed samples.
 - **Component benchmark.** No SignalR host, transport, timers, authentication,
   bot inference or SQS are involved. Lobby setup, match creation and cleanup
   are outside the measured samples.
-- **History head page.** The 1,000-event fixture stays within one history page
-  (up to 1,024 events). Histories that span several pages add one read request
-  per page on every lease load. Pages that a lease already read are not written
-  again on commit.
+- **History pages.** Every fixture is the first game of a match, and the
+  1,000-event fixture stays within one history page (up to 1,024 events). Each
+  further page, whether from a longer game or from an earlier game of the same
+  match, adds one sequential `read-history` request to every lease load. It also
+  adds one page lookup inside every `commit`. Pages that a lease already read
+  are not written again on commit.
+
+## Potential improvements
+
+> Future work. None of these changes are implemented. The latency effects
+> below are estimates derived from the request pattern, not measurements.
+
+### Current request pattern
+
+Each player command (roll, move or end turn) acquires one lease and commits
+once. With `DISTRIBUTED` that costs four sequential gateway requests:
+
+| Step | Request | Work in the Lambda |
+|---|---|---|
+| Lease load | `read` | Head and revision snapshot reads |
+| Lease load | `read-history` | One request per history page, per game |
+| Commit | `write-history` | Head (or lobby) and successor page checks, then a page write |
+| Commit | `commit` | Receipt, head, previous revision, lobby and page checks, then one transaction |
+
+A turn (roll > move > move > end turn) therefore makes about 16 requests, and
+about 24 with doubles. The benchmark turn makes 19 and 25 because it adds a
+check-only lease and a final removal.
+
+Estimated for AWS, warm, in one region: about 100–160 ms per command and
+0.4–0.95 s of summed server time per turn. That is acceptable for the first
+deployment. The estimate grows with every game of a match, and a Lambda cold
+start adds about 0.6–1.5 s to the affected command.
+
+### Improvements by expected payoff
+
+| # | Change | Effect per command | Effort and trade-offs |
+|---|---|---|---|
+| 1 | **Return history pages with `read`.** The Lambda follows the history chain of every game and returns the pages in the `read` response. | Lease load becomes 1 request instead of 1 + pages. Removes the per-game growth of the load, about 15–20 ms per page. | Contract change in GammonX.Models, the Lambda and DistMatchSessionRepository. A long match may exceed the 6 MB Lambda response limit, so the response needs a size budget, with `read-history` as the fallback for pages beyond it. |
+| 2 | **Stage history pages within `commit`.** The commit carries its new pages, usually one, and writes them in the same DynamoDB transaction as the snapshot. | Commit becomes 1 request instead of 2, saving about 25–40 ms. Page checks and storage become atomic with the commit. | Must stay within the transaction limits of 4 MB and 100 items. Two pages per commit are common and fit; larger page sets need a size guard. Removes `write-history`. |
+| 3 | **Skip the load on the hot path.** The game server keeps the last committed snapshot and revision per match and commits against them optimistically. It reloads only on a revision conflict or a cache miss. | Most commands need 1 request, the commit. | Needs memory management per match on each game server. Commands that reach a different game server than the previous one still load. Builds on the existing revision fencing. |
+| 4 | **Batch the reads inside the Lambda.** Read the head, receipt, previous revision and lobby with `BatchGetItem` or in parallel, instead of one after another. Check referenced pages the same way. | Saves a few sequential DynamoDB round trips per request, roughly 5–20 ms per commit. | Internal to GammonX.DynamoDb; no contract change. |
+| 5 | **Avoid cold starts.** Use provisioned concurrency for the session Lambda, and ReadyToRun or Native AOT for its package. | Removes 0.6–1.5 s spikes on affected commands. | Provisioned concurrency has a constant cost; AOT needs trimming-safe serialization. |
+| 6 | **Call DynamoDB directly from the game server.** Run the session repository logic in-process on ECS instead of behind API Gateway and Lambda. | Removes the gateway and Lambda hop, about 20–40 ms per request. | Architectural change. Gives up the IAM-authorized gateway boundary and moves table access rights to the game service task role. |
+| 7 | **Append-only history pages.** Link the pages of a game from newest to oldest, and write only the events added since the last commit as a small new page. | Commits write a few events instead of the whole running page (up to 1,024 events). Removes the allocation growth of long games (4.3 MB per turn with 1,000 events). | Today a page's address includes its successor and pages fill from the oldest event. So every commit rewrites the running page, and a game that spans several pages re-addresses all of them. More, smaller pages make item 1 more important. |
+
+Items 1 and 2 together reduce a command from four requests to two. In a
+match's later games the saving is larger, because the per-game history reads
+disappear. Item 3 on top of them leaves about one request per command. Measure
+on a real AWS stage before and after each change; the harness needs an option
+to sign with real AWS credentials for that.
