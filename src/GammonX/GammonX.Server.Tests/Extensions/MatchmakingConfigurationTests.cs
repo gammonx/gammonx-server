@@ -230,6 +230,33 @@ public sealed class MatchmakingConfigurationTests
         Assert.True(gate.IsActive);
     }
 
+    [Theory]
+    [InlineData(null, null, null)]
+    [InlineData("LOCAL", "7", null)]
+    [InlineData("DISTRIBUTED", null, 5)]
+    [InlineData("DISTRIBUTED", "7", 7)]
+    public void RegistersLobbyCleanupBudgetOfOneCacheRequestTimeoutOnlyForDistributed(string? selection, string? cacheTimeout, int? expectedSeconds)
+    {
+        // Arrange
+        var services = new ServiceCollection();
+        var settings = new Dictionary<string, string?>();
+        if (cacheTimeout != null)
+        {
+            settings["GAME_SERVICE:CACHE_TIMEOUT_SECONDS"] = cacheTimeout;
+        }
+
+        var endpoint = selection == "DISTRIBUTED" ? "http://127.0.0.1/" : null;
+        var expected = expectedSeconds.HasValue ? TimeSpan.FromSeconds(expectedSeconds.Value) : (TimeSpan?)null;
+
+        // Act
+        services.AddMatchmakingServices(Config(selection, endpoint, settings: settings), allowHttp: false, requireSignedRequests: true);
+        using var provider = services.BuildServiceProvider();
+        var options = provider.GetService<LobbyCleanupOptions>();
+
+        // Assert
+        Assert.Equal(expected, options?.Timeout);
+    }
+
     [Fact]
     public void MinimumWorkerIdleTimeoutCoversTheLongestDeadlineAndDisconnectGrace()
     {

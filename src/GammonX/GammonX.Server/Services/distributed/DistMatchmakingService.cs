@@ -7,6 +7,8 @@ using GammonX.Server.Bot;
 using GammonX.Server.Models;
 using GammonX.Server.Repository;
 
+using Serilog;
+
 namespace GammonX.Server.Services;
 
 internal sealed class DistLobbyCount
@@ -273,7 +275,19 @@ internal sealed class DistMatchmakingService(
             }
 
             var pairCommand = new DistLobbyCommand(first.Id, Guid.NewGuid(), OtherId: second?.Id, BotLevel: level);
-            var paired = await client.SendAsync<DistLobbyCommand, DistLobbyResult>(LobbyCommands.Pair, pairCommand, null, cancellationToken);
+            DistLobbyResult paired;
+            try
+            {
+                paired = await client.SendAsync<DistLobbyCommand, DistLobbyResult>(LobbyCommands.Pair, pairCommand, null, cancellationToken);
+            }
+            catch (ArgumentException ex)
+            {
+                // Lambda rechecks ranked eligibility with its own clock and rejects a pair at a window boundary as
+                // Invalid (HTTP 400). Stop this queue only, so the remaining queues of the pass still get matched.
+                Log.Information("Pairing tickets {FirstTicket} and {SecondTicket} was rejected: {Reason}", first.Id, second?.Id, ex.Message);
+                break;
+            }
+
             if (paired.Outcome != CacheOperationOutcome.Ok)
             {
                 // Another worker changed this queue. Rediscover in FIFO order on the next pass.

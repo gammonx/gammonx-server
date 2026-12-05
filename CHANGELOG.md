@@ -7,6 +7,8 @@
 	- lambda creates tables only against local DynamoDB endpoints, never in AWS
 	- park the distributed polling workers after `WORKER_IDLE_TIMEOUT_SECONDS` without activity
 	- performance harness supports `--cache-type local|distributed`; recorded a LOCAL/DISTRIBUTED baseline
+	- a pairing rejected by Lambda no longer aborts the distributed matchmaking pass of the remaining queues
+	- distributed lobby cleanup passes use `CACHE_TIMEOUT_SECONDS` as time budget instead of 1 second
 - fixed client compatibility of `bot` matchmaking: `join` returns the queue ID again; the first poll returns the match ID
 - `ranked` matchmaking waits a 5 second grace period for a human opponent before falling back to a bot
 

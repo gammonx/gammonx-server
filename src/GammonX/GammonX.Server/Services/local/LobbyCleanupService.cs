@@ -10,14 +10,23 @@ namespace GammonX.Server.Services
     /// <summary>
     /// Removes abandoned pre-start lobbies without producing competitive results.
     /// </summary>
+    /// <param name="matchmaking">The matchmaking service that owns the lobbies.</param>
+    /// <param name="matches">The match session repository providing the match-state leases.</param>
+    /// <param name="connections">The player connection repository.</param>
+    /// <param name="timers">The service managing the match timers.</param>
+    /// <param name="events">The delivery of match events to the players.</param>
+    /// <param name="options">
+    /// The cleanup options; <c>null</c> uses <see cref="LobbyCleanupOptions.DefaultTimeout"/> as the time budget of one pass.
+    /// </param>
     public sealed class LobbyCleanupService(
         IMatchmakingService matchmaking,
         IMatchSessionRepository matches,
         IPlayerConnectionRepository connections,
         ICancellationTokenService timers,
-        IMatchEventDelivery events)
+        IMatchEventDelivery events,
+        LobbyCleanupOptions? options = null)
     {
-        private static readonly TimeSpan CleanupTimeout = TimeSpan.FromSeconds(1);
+        private readonly TimeSpan _cleanupTimeout = options?.Timeout ?? LobbyCleanupOptions.DefaultTimeout;
 
         private const int CancelAttempts = 3;
 
@@ -32,7 +41,7 @@ namespace GammonX.Server.Services
             cancellationToken.ThrowIfCancellationRequested();
 
             using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            deadline.CancelAfter(CleanupTimeout);
+            deadline.CancelAfter(_cleanupTimeout);
 
             try
             {
@@ -45,7 +54,7 @@ namespace GammonX.Server.Services
             }
             catch (OperationCanceledException) when (deadline.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
             {
-                Log.Debug("Expired lobby cleanup reached its time budget of {CleanupTimeout}.", CleanupTimeout);
+                Log.Debug("Expired lobby cleanup reached its time budget of {CleanupTimeout}.", _cleanupTimeout);
             }
         }
 

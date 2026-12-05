@@ -80,6 +80,12 @@ internal static class MatchmakingServiceExtensions
         ValidateDistributedOptions(cacheOptions);
         AddWorkerActivityGate(services, TimeSpan.FromSeconds(cacheOptions.WORKER_IDLE_TIMEOUT_SECONDS));
 
+        // Every lobby cleanup step is a sequential cache round trip, so the default in-memory budget would cancel
+        // most passes. One request timeout leaves room for several round trips without stalling matchmaking.
+        var cleanupTimeout = TimeSpan.FromSeconds(cacheOptions.CACHE_TIMEOUT_SECONDS);
+        var cleanupOptions = new LobbyCleanupOptions(cleanupTimeout);
+        services.AddSingleton(cleanupOptions);
+
         var cacheClient = services.AddHttpClient(nameof(LobbyClient), client =>
         {
             client.BaseAddress = new Uri(endpoint.AbsoluteUri.TrimEnd('/') + "/");

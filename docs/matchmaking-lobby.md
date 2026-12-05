@@ -185,7 +185,10 @@ Each worker repeats the following pass about every two seconds:
 
 1. Expire pending tickets that have exceeded the 30-second inactivity period.
 2. Run cleanup for pre-start lobbies whose fixed five-minute start deadline
-   has elapsed.
+   has elapsed. One cleanup pass has a time budget of 1 second in local mode
+   and of `GAME_SERVICE__CACHE_TIMEOUT_SECONDS` in distributed mode, where
+   every cleanup step is a cache request. Lobbies not cleaned up within the
+   budget are retried on the next pass.
 3. Match eligible tickets in its mode.
 
 Bot-mode admission is immediate, so its worker has no queue-pairing work. In
@@ -224,7 +227,10 @@ mode from the Lambda API, queue by queue and each queue in enqueue order. The `P
 eligibility, then atomically claims the tickets, updates player reservations,
 and creates the lobby. If another worker or a client changed a candidate
 first, the conditional transaction prevents duplicate pairing and the next
-pass rediscovers current candidates.
+pass rediscovers current candidates. Lambda evaluates ranked eligibility with
+its own clock, so it can reject a pair at a rating-window boundary as invalid
+input (400). The worker then stops pairing that queue for the pass and
+continues with the remaining queues.
 
 ### 4. Join the published lobby
 

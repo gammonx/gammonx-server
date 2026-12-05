@@ -2,17 +2,14 @@
 - see changelog 
 
 ## Active
-- make game service stateless
-    - dynamodb as cache persistence
-    - AWS ElasticCache as web socket backplate
-- fix bot queue join on client
+- next
 
 ## TODO
+- mars server onnx runtime
 - signalR stateless support
     - elastic search
     - aws web socket gateway
     - steve?
-- mars server onnx runtime
 - move neural net inference to client
     - web assembly bridge?
     - AOT native bridge?
@@ -21,6 +18,7 @@
     - steve?
 - client UI/UX
     - armin?
+    - beta test inputs > collect them
 
 ## Open Points
 - invite friend by link
