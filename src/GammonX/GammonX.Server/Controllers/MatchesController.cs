@@ -76,7 +76,17 @@ namespace GammonX.Server.Controllers
                 }
                 if (await matchMakingService.FindParticipantMatchAsync(req.PlayerId, queueId, HttpContext.RequestAborted) is Guid matchId)
                 {
-                    // Before the start, cancelling abandons the lobby for both players so neither stays reserved.
+                    // Clients cancel their queue ID when they leave the matchmaking view, also after a poll returned the match.
+                    // That cancel must keep the lobby the client is about to connect to; only the match ID abandons it.
+                    var cancelsTicket = queueId != matchId;
+                    if (cancelsTicket)
+                    {
+                        var lobbyCreated = new RequestErrorPayload("QUEUE_ERROR", "Unable to cancel the ticket. The match lobby was already created.");
+                        var lobbyCreatedResponse = new ResponseContract<RequestErrorPayload>("ERROR", lobbyCreated);
+                        return BadRequest(lobbyCreatedResponse);
+                    }
+
+                    // Before the start, cancelling the match abandons the lobby for both players so neither stays reserved.
                     var lobbyCleanup = _serviceProvider.GetRequiredService<LobbyCleanupService>();
                     if (await lobbyCleanup.TryCancelUnstartedAsync(matchId, HttpContext.RequestAborted))
                     {

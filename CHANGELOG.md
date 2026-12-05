@@ -1,5 +1,8 @@
 # Changelog
 
+## 05.12.2026 (2)
+- fixed `force-disconnect` on hub connect: cancelling a paired queue ID is rejected again with `QUEUE_ERROR` and keeps the match lobby; only cancelling the match ID abandons an unstarted lobby
+
 ## 05.12.2026
 - game service stateless support
 	- add support for `CACHE_TYPE` `LOCAL` and `DISTRIBUTED`

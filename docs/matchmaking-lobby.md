@@ -141,7 +141,8 @@ Every join response carries the ticket's queue ID with `WaitingForOpponent`
 and never a match ID; clients learn the match by polling. Joining the same
 queue again returns the existing admission's queue ID, also after pairing.
 Trying to join a different queue while reserved is rejected. To switch before the match starts,
-the client [cancels](#2-poll-or-cancel) first.
+the client [cancels](#2-poll-or-cancel) first: its queue ID while the ticket is
+pending, the match ID once it has been paired.
 
 In distributed mode, a ranked admission first tries to resume an existing
 ticket for that queue. The subsequent join operation also checks the player
@@ -163,15 +164,18 @@ The client may cancel through
 pairing, the match ID:
 
 - A still pending ticket is removed and its reservation released.
-- If pairing has already claimed the ticket and the match has not started, the
-  pre-start lobby is abandoned for both players, as in
-  [lobby expiry](#5-expire-an-abandoned-lobby): both human reservations are
-  released and connected participants receive `ForceDisconnectEvent`. This
-  lets a player who never connects queue again at once instead of waiting for
-  the five-minute start deadline.
-- Both cases return `OK` with status `Discarded`. Once the match has started,
-  cancellation is rejected with `QUEUE_ERROR`; the player resigns through the
-  match hub instead.
+- A queue ID whose ticket pairing has already claimed is rejected with
+  `QUEUE_ERROR`, and the lobby is kept. Clients cancel their queue ID when they
+  leave the matchmaking view, also right after a poll returned the match; that
+  cancel must not abandon the lobby the client is about to connect to.
+- A match ID whose match has not started abandons the pre-start lobby for both
+  players, as in [lobby expiry](#5-expire-an-abandoned-lobby): both human
+  reservations are released and connected participants receive
+  `ForceDisconnectEvent`. This lets a player who never connects queue again at
+  once instead of waiting for the five-minute start deadline.
+- A cancelled pending ticket and an abandoned lobby return `OK` with status
+  `Discarded`. Once the match has started, cancelling its match ID is rejected
+  with `QUEUE_ERROR`; the player resigns through the match hub instead.
 
 Both providers treat a pending ticket as inactive after 30 seconds without a
 successful poll. An inactive ticket no longer exists for status or cancel, which

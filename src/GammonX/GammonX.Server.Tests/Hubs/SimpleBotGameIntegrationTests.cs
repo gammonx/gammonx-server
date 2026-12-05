@@ -18,6 +18,7 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 using Newtonsoft.Json;
 
 using System.Collections.Concurrent;
+using System.Net;
 using System.Net.Http.Json;
 using System.Threading.Channels;
 
@@ -169,6 +170,46 @@ namespace GammonX.Server.Tests.Hubs
             Assert.Equal(GamePhase.Rolling, game.Phase);
             Assert.NotEmpty(game.MoveSequences);
             Assert.Empty(unexpectedEvents);
+        }
+
+        [Fact]
+        public async Task CancelledQueueIdAfterPairingKeepsBotLobbyForHubConnect()
+        {
+            // Arrange: the client cancels its queue ID when it leaves the matchmaking view after the poll found the match.
+            using var client = _factory.CreateClient();
+            var serverUri = client.BaseAddress!.ToString().TrimEnd('/');
+            var cancellationToken = TestContext.Current.CancellationToken;
+            var player = new JoinRequest(Guid.NewGuid(), MatchVariant.Tavli, MatchModus.Bot, MatchType.CashGame, BotLevel.Hard);
+
+            using var response = await client.PostAsJsonAsync("/game/api/matches/join", player, cancellationToken);
+            response.EnsureSuccessStatusCode();
+            var resultJson = await response.Content.ReadAsStringAsync(cancellationToken);
+            var joinPayload = Assert.IsType<RequestTicketPayload>(JsonConvert.DeserializeObject<ResponseContract<RequestTicketPayload>>(resultJson)?.Payload);
+            var queueId = Assert.IsType<Guid>(joinPayload.QueueId);
+            var statusPayload = await client.PollAsync(player.PlayerId, queueId, MatchModus.Bot);
+            var matchId = Assert.IsType<Guid>(statusPayload.MatchId);
+
+            await using var connection = TestHelper.CreateHubConnection(_factory, serverUri, player.PlayerId, () => matchId);
+            var forceDisconnects = new ConcurrentQueue<object>();
+            connection.On<object>(ServerEventTypes.ForceDisconnectEvent, forceDisconnects.Enqueue);
+            var playerConnected = Subscribe(connection, ServerEventTypes.PlayerConnectedEvent);
+            var lobbyFound = Subscribe(connection, ServerEventTypes.MatchLobbyFoundEvent);
+
+            // Act
+            var cancelRequest = new StatusRequest(player.PlayerId, MatchModus.Bot);
+            using var cancelled = await client.PostAsJsonAsync($"/game/api/matches/queues/{queueId}/cancel", cancelRequest, cancellationToken);
+            await connection.StartAsync(cancellationToken);
+            var connected = await ReadPayloadAsync<EventMatchLobbyPayload>(playerConnected);
+            await connection.InvokeAsync(ServerCommands.JoinMatchCommand, matchId.ToString(), player.PlayerId.ToString(), cancellationToken);
+            var lobby = await ReadPayloadAsync<EventMatchLobbyPayload>(lobbyFound);
+
+            // Assert: the cancel is rejected, so the connect resumes the lobby instead of force-disconnecting the client.
+            Assert.Equal(HttpStatusCode.BadRequest, cancelled.StatusCode);
+            Assert.Equal(matchId, connected.Id);
+            Assert.Contains(ServerCommands.JoinMatchCommand, connected.AllowedCommands);
+            Assert.Equal(matchId, lobby.Id);
+            Assert.True(lobby.MatchFound);
+            Assert.Empty(forceDisconnects);
         }
 
         private static void AssertMatchState(EventMatchStatePayload payload, Guid matchId, Guid playerId, Guid botId)
