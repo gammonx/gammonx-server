@@ -70,7 +70,7 @@ internal partial class NeuralBenchmarks
         var root = initial.DeepClone();
         foreach (var step in move.Moves)
             service.MoveCheckerTo(root, step.From, step.To, false);
-        var pending = new List<int>(32);
+        var pending = new List<int>(BaseFeatureEvalServiceImpl.MaxRequestBatchSize);
         for (var die1 = 1; die1 <= 6; die1++)
         {
             for (var die2 = die1; die2 <= 6; die2++)
@@ -80,7 +80,7 @@ internal partial class NeuralBenchmarks
                 for (var row = 0; row < count; row++)
                 {
                     pending.Add(die1 * 10 + die2);
-                    if (pending.Count == 32)
+                    if (pending.Count == BaseFeatureEvalServiceImpl.MaxRequestBatchSize)
                     {
                         yield return pending.ToArray();
                         pending.Clear();

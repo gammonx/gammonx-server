@@ -14,7 +14,7 @@ internal partial class NeuralBenchmarks
 
     public async Task MeasureSharedWorkerInference()
     {
-        var maxBatchSize = ReadTuningInt("GAMMONX_PERF_BATCH_SIZE", 32);
+        var maxBatchSize = ReadTuningInt("GAMMONX_PERF_BATCH_SIZE", BatchedNeuralEvalService.DefaultMaxBatchSize);
         using var neural = backend.CreateService(GameModus.Backgammon, maxBatchSize);
         await neural.StartAsync(cancellationToken);
         output.WriteLine(backend.Describe());
@@ -39,9 +39,12 @@ internal partial class NeuralBenchmarks
                 ContactWeights = EvalWeights.DefaultContactWeights,
                 TurnNumber = 0,
             }, cancellationToken);
+            // a Hard bot move is a one-ply request of one row per candidate, competing with the Expert searches
+            var expectedHardMove = await EvalHardAsync();
 
             WriteProcessMemory("AfterWarmup");
             var singleLatencies = new List<double>();
+            var hardLatencies = new List<double>();
             using var process = Process.GetCurrentProcess();
             var cpuStart = process.TotalProcessorTime;
             var start = Stopwatch.GetTimestamp();
@@ -73,6 +76,11 @@ internal partial class NeuralBenchmarks
                     Assert.InRange(Math.Abs(actual[head] - expected[head]), 0f, 1e-5f);
                 }
 
+                var hardStart = Stopwatch.GetTimestamp();
+                var hardMove = await EvalHardAsync();
+                hardLatencies.Add(Stopwatch.GetElapsedTime(hardStart).TotalMilliseconds);
+                Assert.True(expectedHardMove.Equals(hardMove));
+
                 await Task.Delay(TimeSpan.FromMilliseconds(5), cancellationToken);
             }
 
@@ -85,14 +93,36 @@ internal partial class NeuralBenchmarks
             Assert.NotEmpty(singleLatencies);
 
             var ordered = singleLatencies.Order().ToArray();
-            output.WriteLine($"MixedMaxBatchSize={maxBatchSize}");
-            output.WriteLine("MIXED columns: evaluations,single_predictions,wall_ms,cpu_ms,single_median_ms,single_p95_ms,single_max_ms");
+            var orderedHard = hardLatencies.Order().ToArray();
+            output.WriteLine($"MixedMaxBatchSize={maxBatchSize}; MaxRequestBatchSize={BaseFeatureEvalServiceImpl.MaxRequestBatchSize}");
+            output.WriteLine("MIXED columns: evaluations,single_predictions,wall_ms,cpu_ms,single_median_ms,single_p95_ms,single_max_ms,hard_evaluations,hard_median_ms,hard_p95_ms,hard_max_ms");
             output.WriteLine(FormattableString.Invariant(
-                $"MIXED,2,{ordered.Length},{wall:F6},{cpu:F6},{(ordered[(ordered.Length - 1) / 2] + ordered[ordered.Length / 2]) / 2:F6},{ordered[(int)Math.Ceiling(ordered.Length * 0.95) - 1]:F6},{ordered[^1]:F6}"));
+                $"MIXED,2,{ordered.Length},{wall:F6},{cpu:F6},{Median(ordered):F6},{Percentile95(ordered):F6},{ordered[^1]:F6},{orderedHard.Length},{Median(orderedHard):F6},{Percentile95(orderedHard):F6},{orderedHard[^1]:F6}"));
 
             foreach (var latency in singleLatencies)
             {
                 output.WriteLine(FormattableString.Invariant($"MIXED_SINGLE,{latency:F6}"));
+            }
+
+            foreach (var latency in hardLatencies)
+            {
+                output.WriteLine(FormattableString.Invariant($"MIXED_HARD,{latency:F6}"));
+            }
+
+            static double Median(double[] sorted) => (sorted[(sorted.Length - 1) / 2] + sorted[sorted.Length / 2]) / 2;
+
+            static double Percentile95(double[] sorted) => sorted[(int)Math.Ceiling(sorted.Length * 0.95) - 1];
+
+            Task<GammonX.Engine.Models.MoveSequenceModel> EvalHardAsync()
+            {
+                var request = Request();
+                request.BotLevel = BotLevel.Hard;
+                return service.EvalMoveSequencesAsync(new FeatureEvalOptions
+                {
+                    EvalMoveRequest = request,
+                    ContactWeights = EvalWeights.DefaultContactWeights,
+                    TurnNumber = 0,
+                }, cancellationToken);
             }
 
             EvalMoveRequestContract Request()

@@ -15,7 +15,7 @@ internal static class NeuralCommands
                 nn engine [--board 1|2|3] [--iterations N]
                 nn profile|input-reuse [--board 1|2|3] [--backend torchsharp|onnx]
                 nn eval [--board 1|2|3] [--level Hard|Expert] [--iterations N] [--backend torchsharp|onnx]
-                nn inference|cpu-case [--backend torchsharp|onnx]
+                nn inference|cpu-case|forward-sweep [--backend torchsharp|onnx]
                 nn compare-backends
                 nn cpu-tuning --baseline-threads N [--output-dir PATH] [--backend torchsharp|onnx]
 
@@ -39,6 +39,8 @@ internal static class NeuralCommands
                 throw new InvalidOperationException("Run neural benchmarks with -c Release.");
             }
 
+            ApplyProcessorAffinity();
+
             var command = args[0];
             var options = ParseOptions(args[1..], command);
             var backend = NeuralBackend.Parse(options.GetValueOrDefault("--backend"));
@@ -59,6 +61,7 @@ internal static class NeuralCommands
                 "input-reuse" => benchmark.MeasureIdenticalInputs(board),
                 "inference" => benchmark.MeasureSharedWorkerInference(),
                 "cpu-case" => benchmark.MeasureCpuThreadAndBatchTuning(),
+                "forward-sweep" => benchmark.MeasureForwardSweep(),
                 "compare-backends" => benchmark.CompareBackends(),
                 "cpu-tuning" => new CpuTuningStudy(CreateStudy(command, options, backend, cancellation.Token)).RunAsync(Positive(options, "--baseline-threads")),
                 _ => throw new ArgumentException($"Unknown neural benchmark: {command}")
@@ -78,6 +81,39 @@ internal static class NeuralCommands
         {
             Console.CancelKeyPress -= handler;
         }
+    }
+
+    /// <summary>
+    /// Pins the process to the processors of the hexadecimal mask in <c>GAMMONX_PERF_AFFINITY</c>.
+    /// </summary>
+    /// <remarks>
+    /// Hybrid CPUs run the same work at different speeds on performance and efficiency cores;
+    /// pinning keeps every sample on one core type.
+    /// </remarks>
+    private static void ApplyProcessorAffinity()
+    {
+        var mask = Environment.GetEnvironmentVariable("GAMMONX_PERF_AFFINITY");
+        if (mask == null)
+        {
+            return;
+        }
+
+        var isMask = long.TryParse(mask, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var value) && value > 0;
+        if (!isMask)
+        {
+            throw new ArgumentException("GAMMONX_PERF_AFFINITY must be a positive hexadecimal processor mask.");
+        }
+
+        // the platform check stays inline, so the platform compatibility analyzer recognizes the guard
+        if (OperatingSystem.IsWindows() || OperatingSystem.IsLinux())
+        {
+            using var process = System.Diagnostics.Process.GetCurrentProcess();
+            process.ProcessorAffinity = new IntPtr(value);
+            Console.WriteLine($"ProcessorAffinity=0x{value:X}");
+            return;
+        }
+
+        throw new PlatformNotSupportedException("GAMMONX_PERF_AFFINITY is supported on Windows and Linux only.");
     }
 
     private static StudyProcesses CreateStudy(string command, Dictionary<string, string> options, NeuralBackend backend, CancellationToken token) =>
@@ -103,7 +139,7 @@ internal static class NeuralCommands
             "engine" => ["--board", "--iterations"],
             "profile" or "input-reuse" => ["--board", "--backend"],
             "eval" => ["--board", "--level", "--iterations", "--backend"],
-            "inference" or "cpu-case" => ["--backend"],
+            "inference" or "cpu-case" or "forward-sweep" => ["--backend"],
             "cpu-tuning" => ["--baseline-threads", "--output-dir", "--backend"],
             _ => []
         };

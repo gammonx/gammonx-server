@@ -51,6 +51,10 @@ namespace GammonX.Mars.NN.Services
         /// <summary>
         /// The default maximum number of rows per forward pass.
         /// </summary>
+        /// <remarks>
+        /// Larger forward passes cost less per row on a fast core, but delay concurrent small requests under a CPU quota;
+        /// see docs/performance-eval-batching.md.
+        /// </remarks>
         public const int DefaultMaxBatchSize = 32;
 
         /// <summary>

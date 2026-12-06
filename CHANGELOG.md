@@ -5,6 +5,7 @@
 	- removed the opt-in switches `ParallelCandidateCount`, `BatchAcrossRolls`, `ReuseReplyBoard` and `ReuseFeatureBuffers` and the clone-per-reply search
 	- 1-ply evaluations (Easy, Medium, Hard) predict their candidates in batches of up to 32 rows instead of one forward pass per candidate
 	- performance harness: `nn eval --iterations N` and `GAMMONX_PERF_LEVEL` for `nn cpu-case`
+	- performance harness: `nn forward-sweep`, `GAMMONX_PERF_AFFINITY` (processor pinning) and a Hard probe in `nn inference`; recorded the evaluation batching study, the inference batch size stays at 32 rows
 	- removed the `nn candidate-windows`, `nn roll-batching` and `nn window-case` benchmarks and the `gammonx.evaluation.candidates.active`, `gammonx.evaluation.replies.retained` and `gammonx.evaluation.features.retained` metrics
 - mars server runs inference via ONNX Runtime instead of TorchSharp
 	- embeds the converted `training_net.onnx` models; the `.dat` models stay in the repository as conversion source

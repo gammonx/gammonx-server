@@ -17,7 +17,7 @@ internal partial class NeuralBenchmarks
     public async Task MeasureCpuThreadAndBatchTuning()
     {
         var threads = ReadTuningInt("GAMMONX_PERF_THREADS", backend.IntraOpThreads);
-        var batchSize = ReadTuningInt("GAMMONX_PERF_BATCH_SIZE", 32);
+        var batchSize = ReadTuningInt("GAMMONX_PERF_BATCH_SIZE", GammonX.Mars.NN.Services.BatchedNeuralEvalService.DefaultMaxBatchSize);
         var boardNumber = ReadTuningInt("GAMMONX_PERF_BOARD", 1);
         var phase = Environment.GetEnvironmentVariable("GAMMONX_PERF_PHASE") ?? "Configured";
         var level = (Environment.GetEnvironmentVariable("GAMMONX_PERF_LEVEL") ?? "Expert") switch

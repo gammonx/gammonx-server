@@ -50,9 +50,8 @@ builder.Services.AddKeyedSingleton<IFeatureVectorExtractor, FevgaFeatureVectorEx
 builder.Services.AddKeyedSingleton<IFeatureVectorExtractor, DefaultFeatureVectorExtractor>(GameModus.Backgammon);
 builder.Services.AddKeyedSingleton<IFeatureVectorExtractor, DefaultFeatureVectorExtractor>(GameModus.Tavla);
 builder.Services.AddKeyedSingleton<IFeatureVectorExtractor, DefaultFeatureVectorExtractor>(GameModus.Portes);
-// The given max batch size for neural network inference was evaluated, test and set to 32
-// Consider "../../GammonX.Mars.NN.Tests/Performance/**" for performance evaluation of different batch sizes.
-const int maxInferenceBatchSize = 32;
+// The max batch size of a forward pass; see docs/performance-eval-batching.md for its evaluation
+const int maxInferenceBatchSize = BatchedNeuralEvalService.DefaultMaxBatchSize;
 // -------------------------------------------------------------------------------
 // NEURAL EVAL SERVICE SETUP
 // ONNX Runtime configuration

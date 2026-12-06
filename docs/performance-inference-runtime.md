@@ -220,6 +220,11 @@ includes more than the unpacked layers, so the image shrinks by more than
   forward time per pass and the profile runs agree on a 4–5 % gain. The
   11.8 % board 1 gain of the `nn eval` runs is larger than its forward time
   explains.
+- **Unpinned hybrid CPU.** The processes were not pinned to a core type. The
+  forward times (about 47 µs per row) match the host's slow cores, which run
+  the forward pass about 8.5 times slower than its fast cores; see
+  [performance-eval-batching.md](performance-eval-batching.md#core-types-of-the-development-host).
+  The backend comparison holds, because both backends ran the same way.
 - **One intra-op thread.** Only the production setting was measured. Other
   thread counts can change the ratio.
 - **Few fixtures outside Backgammon.** Fevga and Plakoto are only compared on

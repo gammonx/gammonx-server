@@ -13,8 +13,8 @@ namespace GammonX.Mars.NN.Services
     public abstract class BaseFeatureEvalServiceImpl : IFeatureEvalService
     {
         // Bounds the rows of one inference request, so concurrent requests on the shared worker get fair turns
-        // even when the worker allows larger batches.
-        private const int MaxRequestBatchSize = 32;
+        // even when the worker allows larger batches; see docs/performance-eval-batching.md.
+        internal const int MaxRequestBatchSize = 32;
 
         private readonly INeuralEvalService? _neuralEvalService;
 

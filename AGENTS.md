@@ -64,6 +64,9 @@ boundary; a namespace name alone does not determine the assembly. For example,
   - [`performance-cache-type.md`](docs/performance-cache-type.md) records the
     LOCAL vs DISTRIBUTED cache-type performance baseline of the repository
     stages.
+  - [`performance-eval-batching.md`](docs/performance-eval-batching.md)
+    records the batched 1-ply evaluation, the forward-pass cost per batch size
+    and thread count, and why the inference batch size stays at 32 rows.
   - [`performance-inference-runtime.md`](docs/performance-inference-runtime.md)
     records the TorchSharp vs ONNX Runtime performance baseline and decision
     agreement of Mars neural evaluation.

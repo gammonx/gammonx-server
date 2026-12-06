@@ -6,7 +6,7 @@ namespace GammonX.Server.Performance.NN;
 internal sealed class CpuTuningStudy(StudyProcesses processes)
 {
     private const double ScoreTolerance = 1e-5;
-    private const int DefaultBatchSize = 32;
+    private const int DefaultBatchSize = GammonX.Mars.NN.Services.BatchedNeuralEvalService.DefaultMaxBatchSize;
     private static readonly string[] SampleFields = ["Phase", "Board", "Workload", "Threads", "MaxBatchSize", "Iteration",
         "RootCandidates", "WallMs", "CpuMs", "AllocatedBytes", "Gen0", "Gen1", "Gen2", "Predictions"];
     private static readonly string[] SummaryFields = ["Phase", "Board", "Workload", "Threads", "MaxBatchSize", "RootCandidates",

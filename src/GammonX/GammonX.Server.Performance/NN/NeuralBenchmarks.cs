@@ -105,7 +105,7 @@ internal partial class NeuralBenchmarks(TextWriter output, NeuralBackend backend
 
         var modelPath = backend.ModelPath(GameModus.Backgammon);
         var startup = Stopwatch.StartNew();
-        using var neuralService = backend.CreateService(GameModus.Backgammon, tuning?.MaxBatchSize ?? 32);
+        using var neuralService = backend.CreateService(GameModus.Backgammon, tuning?.MaxBatchSize ?? BatchedNeuralEvalService.DefaultMaxBatchSize);
 
         try
         {
@@ -319,7 +319,7 @@ internal partial class NeuralBenchmarks(TextWriter output, NeuralBackend backend
         Assert.Equal(predictions, profile.GetStage(EvaluationMetrics.QueueWait).Calls);
         Assert.Equal(predictions, profile.BatchSizes.Sum(batch => batch.Key * batch.Value));
         Assert.InRange(profile.InferenceRequests, 1, predictions);
-        Assert.All(profile.BatchSizes, batch => Assert.InRange(batch.Key, 1, 32));
+        Assert.All(profile.BatchSizes, batch => Assert.InRange(batch.Key, 1, BatchedNeuralEvalService.DefaultMaxBatchSize));
         var batches = profile.BatchSizes.Sum(batch => batch.Value);
         Assert.Equal(batches, profile.GetStage(EvaluationMetrics.Forward).Calls);
         Assert.Equal(batches, profile.GetStage(EvaluationMetrics.BatchPreparation).Calls);
