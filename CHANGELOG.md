@@ -1,6 +1,9 @@
 # Changelog
 
-## 05.12.2026 (3)
+## 06.12.2026
+- mars 2-ply search keeps a single evaluation path: sequential candidates, batches filled across rolls, one reused working board and per-search feature buffers (unchanged default behavior)
+	- removed the opt-in switches `ParallelCandidateCount`, `BatchAcrossRolls`, `ReuseReplyBoard` and `ReuseFeatureBuffers` and the clone-per-reply search
+	- removed the `nn candidate-windows`, `nn roll-batching` and `nn window-case` benchmarks and the `gammonx.evaluation.candidates.active`, `gammonx.evaluation.replies.retained` and `gammonx.evaluation.features.retained` metrics
 - mars server runs inference via ONNX Runtime instead of TorchSharp
 	- embeds the converted `training_net.onnx` models; the `.dat` models stay in the repository as conversion source
 	- `.dat` to `.onnx` converter in `scripts/mars-onnx-export` with parity fixtures and a model promotion workflow

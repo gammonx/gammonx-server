@@ -10,7 +10,7 @@ using static TorchSharp.torch;
 namespace GammonX.Mars.NN.TorchSharp.Tests.Services;
 
 [Collection(nameof(PerformanceTestCollection))]
-public class CandidateWindowTests
+public class WorkerShutdownTests
 {
     [Fact]
     public async Task ActualWorkerShutdownFinishesEveryProducer()
@@ -27,7 +27,7 @@ public class CandidateWindowTests
             var board = boards.CreateBoard();
             var original = board.DeepClone();
             var moves = boards.GetUniqueLegalMoveSequences(board, true, [2, 3], TestContext.Current.CancellationToken);
-            var service = new DefaultFeatureEvalService(neural, GameModus.Backgammon) { ParallelCandidateCount = 4 };
+            var service = new DefaultFeatureEvalService(neural, GameModus.Backgammon);
             var options = new FeatureEvalOptions
             {
                 Candidates = moves,

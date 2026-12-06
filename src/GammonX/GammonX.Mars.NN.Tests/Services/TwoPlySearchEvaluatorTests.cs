@@ -21,9 +21,7 @@ namespace GammonX.Mars.NN.Tests.Services
                     var marker = rolls.Length == 4 ? 100 : 0;
                     return [CreateSequence(marker)];
                 });
-            var evaluator = CreateEvaluator(harness, (board, _) => Task.FromResult((double)board.Fields[0]));
-
-            var score = await evaluator.EvaluateAsync(harness.Board.Object, true, TestContext.Current.CancellationToken);
+            var score = await EvaluateMarkersAsync(harness, true, (marker, _) => marker);
 
             Assert.Equal(-600d / 36d, score.Equity, 10);
             Assert.Equal(21, harness.RequestedRolls.Count);
@@ -41,9 +39,7 @@ namespace GammonX.Mars.NN.Tests.Services
                         : rolls[0] * 10 + rolls[1];
                     return [CreateSequence(rollKey), CreateSequence(rollKey + 100)];
                 });
-            var evaluator = CreateEvaluator(harness, (board, _) => Task.FromResult((double)board.Fields[0]));
-
-            var score = await evaluator.EvaluateAsync(harness.Board.Object, true, TestContext.Current.CancellationToken);
+            var score = await EvaluateMarkersAsync(harness, true, (marker, _) => marker);
 
             var expected = 0d;
             for (var die1 = 1; die1 <= 6; die1++)
@@ -60,27 +56,28 @@ namespace GammonX.Mars.NN.Tests.Services
         }
 
         [Fact]
-        public async Task ScoresEveryReplyInTheBatchBeforeRestoringItsBoard()
+        public async Task ScoresRepliesInFullBatchesAfterRestoringTheWorkingBoard()
         {
             var harness = CreateHarness(_ => [CreateSequence(1), CreateSequence(2)]);
             var batchSizes = new List<int>();
-            var scoredBoards = new List<IBoardModel>();
-            var evaluator = new TwoPlySearchEvaluator(harness.BoardService.Object,
-                async (boards, _) =>
+            IBoardModel? working = null;
+            var evaluator = new TwoPlySearchEvaluator(harness.BoardService.Object, board => working = CloneBoard(board));
+
+            var score = await evaluator.EvaluateAsync(harness.Board.Object, true,
+                (board, _) => new PreparedPosition([board.Fields[0]]),
+                async positions =>
                 {
                     await Task.Yield();
-                    Assert.Equal(Enumerable.Range(0, boards.Count).Select(index => index % 2 + 1),
-                        boards.Select(board => board.Fields[0]));
-                    batchSizes.Add(boards.Count);
-                    scoredBoards.AddRange(boards);
-                    return boards.Select(board => new EvalResult(board.Fields[0], null)).ToArray();
-                }, board => CloneBoard(board), batchAcrossRolls: true);
-
-            var score = await evaluator.EvaluateAsync(harness.Board.Object, true, TestContext.Current.CancellationToken);
+                    var markers = positions.Select(position => position.Features![0]).ToArray();
+                    Assert.Equal(Enumerable.Range(0, positions.Count).Select(index => (float)(index % 2 + 1)), markers);
+                    Assert.Equal(0, working!.Fields[0]);
+                    batchSizes.Add(positions.Count);
+                    return markers.Select(marker => new EvalResult(marker, null)).ToArray();
+                }, TestContext.Current.CancellationToken);
 
             Assert.Equal(-2d, score.Equity, 10);
             Assert.Equal(new[] { 32, 10 }, batchSizes);
-            Assert.All(scoredBoards, board => Assert.Equal(0, board.Fields[0]));
+            Assert.Equal(0, working!.Fields[0]);
             Assert.Equal(0, harness.Fields[0]);
         }
 
@@ -88,9 +85,7 @@ namespace GammonX.Mars.NN.Tests.Services
         public async Task MaximizesNegativeOpponentScoreBeforeNegatingIt()
         {
             var harness = CreateHarness(_ => [CreateSequence(-8), CreateSequence(-2)]);
-            var evaluator = CreateEvaluator(harness, (board, _) => Task.FromResult((double)board.Fields[0]));
-
-            var score = await evaluator.EvaluateAsync(harness.Board.Object, true, TestContext.Current.CancellationToken);
+            var score = await EvaluateMarkersAsync(harness, true, (marker, _) => marker);
 
             Assert.Equal(2d, score.Equity, 10);
         }
@@ -106,9 +101,8 @@ namespace GammonX.Mars.NN.Tests.Services
             double expectedActivePlayerEquity)
         {
             var harness = CreateHarness(_ => [CreateSequence(1)]);
-            var evaluator = CreateEvaluator(harness, (_, _) => Task.FromResult(opponentEquity));
 
-            var score = await evaluator.EvaluateAsync(harness.Board.Object, true, TestContext.Current.CancellationToken);
+            var score = await EvaluateMarkersAsync(harness, true, (_, _) => opponentEquity);
 
             Assert.Equal(expectedActivePlayerEquity, score.Equity, 10);
             Assert.InRange(score.Equity, -3.0, 3.0);
@@ -123,15 +117,15 @@ namespace GammonX.Mars.NN.Tests.Services
         {
             var harness = CreateHarness(_ => [] , initialMarker: 7);
             var perspectives = new List<bool>();
-            var evaluator = CreateEvaluator(
+
+            var score = await EvaluateMarkersAsync(
                 harness,
-                (board, isWhite) =>
+                rootIsWhite,
+                (marker, isWhite) =>
                 {
                     perspectives.Add(isWhite);
-                    return Task.FromResult((double)board.Fields[0]);
+                    return marker;
                 });
-
-            var score = await evaluator.EvaluateAsync(harness.Board.Object, rootIsWhite, TestContext.Current.CancellationToken);
 
             Assert.Equal(-7d, score.Equity, 10);
             Assert.Equal(21, perspectives.Count);
@@ -144,19 +138,20 @@ namespace GammonX.Mars.NN.Tests.Services
         public async Task RejectsMissingPassScoreInsteadOfReturningInfinity()
         {
             var harness = CreateHarness(_ => []);
-            var evaluator = new TwoPlySearchEvaluator(harness.BoardService.Object,
-                (_, _) => Task.FromResult(Array.Empty<EvalResult>()));
+            var evaluator = new TwoPlySearchEvaluator(harness.BoardService.Object, CloneBoard);
 
-            await Assert.ThrowsAsync<InvalidDataException>(() => evaluator.EvaluateAsync(harness.Board.Object, true, TestContext.Current.CancellationToken));
+            await Assert.ThrowsAsync<InvalidDataException>(() => evaluator.EvaluateAsync(harness.Board.Object, true,
+                (board, _) => new PreparedPosition([board.Fields[0]]),
+                _ => Task.FromResult(Array.Empty<EvalResult>()),
+                TestContext.Current.CancellationToken));
         }
 
         [Fact]
         public async Task UndoesOpponentMovesInReverseOrder()
         {
             var harness = CreateHarness(_ => [CreateSequence(1, 2)]);
-            var evaluator = CreateEvaluator(harness, (board, _) => Task.FromResult((double)board.Fields[0]));
 
-            await evaluator.EvaluateAsync(harness.Board.Object, true, TestContext.Current.CancellationToken);
+            await EvaluateMarkersAsync(harness, true, (marker, _) => marker);
 
             Assert.Equal(0, harness.Fields[0]);
             Assert.Equal(42, harness.UndoneMoves.Count);
@@ -201,14 +196,23 @@ namespace GammonX.Mars.NN.Tests.Services
             await AssertRealBackgammonTraversalRestoresBoard(fields);
         }
 
-        private static TwoPlySearchEvaluator CreateEvaluator(
+        private static Task<EvalResult> EvaluateMarkersAsync(
             Harness harness,
-            Func<IBoardModel, bool, Task<double>> scorePosition)
+            bool rootIsWhite,
+            Func<int, bool, double> scoreMarker)
         {
-            return new TwoPlySearchEvaluator(
-                harness.BoardService.Object,
-                (boards, isWhite) => Task.WhenAll(boards.Select(async board => new EvalResult(await scorePosition(board, isWhite), null))),
-                CloneBoard);
+            var evaluator = new TwoPlySearchEvaluator(harness.BoardService.Object, CloneBoard);
+            // the prepared row captures the marker and perspective, since the working board is restored before scoring
+            return evaluator.EvaluateAsync(harness.Board.Object, rootIsWhite,
+                (board, isWhite) => new PreparedPosition([board.Fields[0], isWhite ? 1f : 0f]),
+                positions =>
+                {
+                    var scores = positions
+                        .Select(position => new EvalResult(scoreMarker((int)position.Features![0], position.Features[1] == 1f), null))
+                        .ToArray();
+                    return Task.FromResult(scores);
+                },
+                TestContext.Current.CancellationToken);
         }
 
         private static IBoardModel CloneBoard(IBoardModel board)
@@ -306,8 +310,11 @@ namespace GammonX.Mars.NN.Tests.Services
             var expectedBearOffWhite = board.BearOffCountWhite;
             var expectedBearOffBlack = board.BearOffCountBlack;
 
-            var evaluator = new TwoPlySearchEvaluator(boardService, (boards, _) => Task.FromResult(new EvalResult[boards.Count]));
-            await evaluator.EvaluateAsync(board, true, TestContext.Current.CancellationToken);
+            var evaluator = new TwoPlySearchEvaluator(boardService);
+            await evaluator.EvaluateAsync(board, true,
+                (_, _) => new PreparedPosition([0f]),
+                positions => Task.FromResult(new EvalResult[positions.Count]),
+                TestContext.Current.CancellationToken);
 
             Assert.Equal(expectedFields, board.Fields);
             Assert.Equal(expectedBearOffWhite, board.BearOffCountWhite);

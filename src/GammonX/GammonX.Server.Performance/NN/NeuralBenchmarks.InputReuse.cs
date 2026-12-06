@@ -41,7 +41,7 @@ internal partial class NeuralBenchmarks
             output.WriteLine("DUPLICATES columns: board,root,logical_rows,unique_rows,within_batch_duplicates,cross_batch_duplicates,groups,groups_with_new_rows,unique_payload_bytes,cross_roll_duplicates");
             for (var index = 0; index < moves.Length; index++)
             {
-                observer.Reset(ExpectedReplyGroups(boardService, board, moves[index], service.BatchAcrossRolls));
+                observer.Reset(ExpectedReplyGroups(boardService, board, moves[index]));
                 var result = await service.EvalMoveSequenceAsync(new FeatureEvalOptions
                 {
                     BoardContract = contract,
@@ -65,7 +65,7 @@ internal partial class NeuralBenchmarks
     }
 
     private IEnumerable<int[]> ExpectedReplyGroups(
-        IBoardService service, IBoardModel initial, MoveSequenceModel move, bool batchAcrossRolls)
+        IBoardService service, IBoardModel initial, MoveSequenceModel move)
     {
         var root = initial.DeepClone();
         foreach (var step in move.Moves)
@@ -85,11 +85,6 @@ internal partial class NeuralBenchmarks
                         yield return pending.ToArray();
                         pending.Clear();
                     }
-                }
-                if (!batchAcrossRolls && pending.Count > 0)
-                {
-                    yield return pending.ToArray();
-                    pending.Clear();
                 }
             }
         }

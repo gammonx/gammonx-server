@@ -15,11 +15,9 @@ internal static class NeuralCommands
                 nn engine [--board 1|2|3]
                 nn profile|input-reuse [--board 1|2|3] [--backend torchsharp|onnx]
                 nn eval [--board 1|2|3] [--level Hard|Expert] [--backend torchsharp|onnx]
-                nn inference|cpu-case|window-case [--backend torchsharp|onnx]
+                nn inference|cpu-case [--backend torchsharp|onnx]
                 nn compare-backends
                 nn cpu-tuning --baseline-threads N [--output-dir PATH] [--backend torchsharp|onnx]
-                nn candidate-windows [--threads N] [--output-dir PATH] [--backend torchsharp|onnx]
-                nn roll-batching [--threads N] [--optimization roll-batching|reply-board|feature-buffers|per-roll-reuse] [--quick] [--output-dir PATH] [--backend torchsharp|onnx]
 
                 --backend defaults to GAMMONX_PERF_BACKEND, then torchsharp. Intra-op threads of both
                 backends follow MKL_NUM_THREADS, then OMP_NUM_THREADS.
@@ -60,11 +58,8 @@ internal static class NeuralCommands
                 "input-reuse" => benchmark.MeasureIdenticalInputs(board),
                 "inference" => benchmark.MeasureSharedWorkerInference(),
                 "cpu-case" => benchmark.MeasureCpuThreadAndBatchTuning(),
-                "window-case" => benchmark.MeasureCandidateWindows(),
                 "compare-backends" => benchmark.CompareBackends(),
                 "cpu-tuning" => new CpuTuningStudy(CreateStudy(command, options, backend, cancellation.Token)).RunAsync(Positive(options, "--baseline-threads")),
-                "candidate-windows" or "roll-batching" => new CandidateWindowStudy(CreateStudy(command, options, backend, cancellation.Token),
-                    Positive(options, "--threads", 16)).RunAsync(command, options.GetValueOrDefault("--optimization", "roll-batching"), options.ContainsKey("--quick")),
                 _ => throw new ArgumentException($"Unknown neural benchmark: {command}")
             });
             return 0;
@@ -107,10 +102,8 @@ internal static class NeuralCommands
             "engine" => ["--board"],
             "profile" or "input-reuse" => ["--board", "--backend"],
             "eval" => ["--board", "--level", "--backend"],
-            "inference" or "cpu-case" or "window-case" => ["--backend"],
+            "inference" or "cpu-case" => ["--backend"],
             "cpu-tuning" => ["--baseline-threads", "--output-dir", "--backend"],
-            "candidate-windows" => ["--threads", "--output-dir", "--backend"],
-            "roll-batching" => ["--threads", "--output-dir", "--quick", "--optimization", "--backend"],
             _ => []
         };
         var options = new Dictionary<string, string>(StringComparer.Ordinal);
@@ -120,11 +113,6 @@ internal static class NeuralCommands
             if (!supported.Contains(option) || options.ContainsKey(option))
             {
                 throw new ArgumentException($"Unexpected or repeated option: {option}");
-            }
-            if (option == "--quick")
-            {
-                options.Add(option, "true");
-                continue;
             }
             if (++i == args.Length || args[i].StartsWith("--", StringComparison.Ordinal))
             {

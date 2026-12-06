@@ -115,7 +115,6 @@ internal partial class NeuralBenchmarks(TextWriter output, NeuralBackend backend
 
             var countingService = new CountingNeuralEvalService(neuralService);
             var evalService = FeatureEvalServiceFactory.Create(GameModus.Backgammon, countingService);
-            ConfigureRollBatching(evalService);
             var features = evalService.EvalPositionForTraining(new FeatureEvalOptions
             {
                 BoardContract = boardContract,
@@ -222,8 +221,7 @@ internal partial class NeuralBenchmarks(TextWriter output, NeuralBackend backend
                 },
                 countingService,
                 collectDiagnostics,
-                tuning,
-                Assert.IsAssignableFrom<BaseFeatureEvalServiceImpl>(evalService).ReuseReplyBoard);
+                tuning);
             WriteProcessMemory("AfterMeasurements");
             return new EvaluationMeasurement(warmup, legalMoves.Length, candidateScores, samples);
         }
@@ -242,8 +240,7 @@ internal partial class NeuralBenchmarks(TextWriter output, NeuralBackend backend
         Action<T> validate,
         CountingNeuralEvalService? neuralService = null,
         bool collectDiagnostics = false,
-        CpuTuningConfiguration? tuning = null,
-        bool reuseReplyBoard = true)
+        CpuTuningConfiguration? tuning = null)
     {
         using var process = Process.GetCurrentProcess();
         var samples = new Measurement[MeasurementIterations];
@@ -277,7 +274,7 @@ internal partial class NeuralBenchmarks(TextWriter output, NeuralBackend backend
             if (diagnostics != null)
             {
                 var profile = diagnostics.Snapshot();
-                ValidateProfile(profile, rootCandidates, samples[iteration].Predictions, reuseReplyBoard);
+                ValidateProfile(profile, rootCandidates, samples[iteration].Predictions);
                 WriteProfile(boardName, workload, iteration + 1, profile);
             }
         }
@@ -302,7 +299,7 @@ internal partial class NeuralBenchmarks(TextWriter output, NeuralBackend backend
         return samples;
     }
 
-    private static void ValidateProfile(EvaluationProfile profile, int rootCandidates, long predictions, bool reuseReplyBoard)
+    private static void ValidateProfile(EvaluationProfile profile, int rootCandidates, long predictions)
     {
         var generation = profile.GetStage(EvaluationMetrics.MoveGeneration);
         Assert.Equal(1 + 21L * rootCandidates, generation.Calls);
@@ -312,8 +309,8 @@ internal partial class NeuralBenchmarks(TextWriter output, NeuralBackend backend
         Assert.True(profile.GetStage(EvaluationMetrics.GenerationClone).Calls < profile.RawSequences);
         Assert.True(profile.ReusedStates > 0);
         Assert.True(profile.GetStage(EvaluationMetrics.TraversalSnapshot).Calls > 0);
-        Assert.Equal(reuseReplyBoard ? rootCandidates : profile.UniqueSequences - rootCandidates,
-            profile.GetStage(EvaluationMetrics.ReplyClone).Calls);
+        // one working board is cloned per root candidate and reused for all of its replies
+        Assert.Equal(rootCandidates, profile.GetStage(EvaluationMetrics.ReplyClone).Calls);
         Assert.True(profile.GetStage(EvaluationMetrics.ReplyClone).Calls <= predictions);
         Assert.Equal(rootCandidates + predictions, profile.GetStage(EvaluationMetrics.Features).Calls);
         Assert.Equal(predictions, profile.GetStage(EvaluationMetrics.FeatureVector).Calls);

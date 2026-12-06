@@ -123,12 +123,6 @@ internal sealed class StudyProcesses
         return (ordered[(ordered.Length - 1) / 2] + ordered[ordered.Length / 2]) / 2;
     }
 
-    internal static double Percentile(IEnumerable<double> values, double quantile)
-    {
-        var ordered = values.Order().ToArray();
-        return ordered[(int)Math.Ceiling(ordered.Length * quantile) - 1];
-    }
-
     internal static string SingleLine(string[] lines, string prefix) =>
         lines.Single(line => line.StartsWith(prefix, StringComparison.Ordinal))[prefix.Length..];
 }

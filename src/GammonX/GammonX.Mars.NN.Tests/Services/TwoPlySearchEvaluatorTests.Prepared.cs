@@ -7,30 +7,31 @@ namespace GammonX.Mars.NN.Tests.Services;
 public partial class TwoPlySearchEvaluatorTests
 {
     [Theory]
-    [InlineData(false, 1)]
-    [InlineData(false, 4)]
-    [InlineData(true, 1)]
-    [InlineData(true, 4)]
-    [InlineData(true, 32)]
-    public async Task PreparedRowsMatchClonedRepliesAndUseOnlyOneWorkingBoard(bool crossRoll, int cap)
+    [InlineData(1)]
+    [InlineData(4)]
+    [InlineData(32)]
+    public async Task PreparedRowsMatchAppliedRepliesAndUseOnlyOneWorkingBoard(int cap)
     {
         var harness = CreateHarness(rolls => rolls[0] == 3 ? [] :
             [CreateSequence(rolls[0], rolls[^1] + 10), CreateSequence(rolls[^1], rolls[0] + 20)], initialMarker: 7);
-        var referenceRows = new List<double>();
-        var reference = await new TwoPlySearchEvaluator(harness.BoardService.Object,
-            (boards, _) =>
+        var expectedRows = new List<double>();
+        var expectedScore = 0d;
+        for (var die1 = 1; die1 <= 6; die1++)
+        {
+            for (var die2 = die1; die2 <= 6; die2++)
             {
-                var scores = boards.Select(board => (double)board.Fields[0]).ToArray();
-                referenceRows.AddRange(scores);
-                return Task.FromResult(scores.Select(value => new EvalResult(value, null)).ToArray());
-            }, CloneBoard, cap, crossRoll).EvaluateAsync(harness.Board.Object, true, TestContext.Current.CancellationToken);
+                // a pass scores the unchanged root, otherwise each reply scores its last move target
+                double[] replies = die1 == 3 ? [7] : [die2 + 10, die1 + 20];
+                expectedRows.AddRange(replies);
+                expectedScore -= (die1 == die2 ? 1d : 2d) * replies.Max() / 36d;
+            }
+        }
         var clones = new List<IBoardModel>();
         var rows = new List<double>();
         var evaluator = new TwoPlySearchEvaluator(harness.BoardService.Object,
-            (_, _) => throw new Exception("Prepared path must not score boards."),
-            board => { var clone = CloneBoard(board); clones.Add(clone); return clone; }, cap, crossRoll);
+            board => { var clone = CloneBoard(board); clones.Add(clone); return clone; }, cap);
 
-        var score = await evaluator.EvalPreparedAsync(harness.Board.Object, true,
+        var score = await evaluator.EvaluateAsync(harness.Board.Object, true,
             (board, white) =>
             {
                 Assert.False(white);
@@ -45,8 +46,8 @@ public partial class TwoPlySearchEvaluatorTests
                 return values.Select(value => new EvalResult(value, null)).ToArray();
             }, TestContext.Current.CancellationToken);
 
-        Assert.Equal(referenceRows, rows);
-        Assert.Equal(BitConverter.DoubleToInt64Bits(reference.Equity), BitConverter.DoubleToInt64Bits(score.Equity));
+        Assert.Equal(expectedRows, rows);
+        Assert.Equal(BitConverter.DoubleToInt64Bits(expectedScore), BitConverter.DoubleToInt64Bits(score.Equity));
         Assert.Equal(7, Assert.Single(clones).Fields[0]);
         Assert.Equal(7, harness.Fields[0]);
     }
@@ -58,9 +59,8 @@ public partial class TwoPlySearchEvaluatorTests
         IBoardModel? working = null;
         var prepared = 0;
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var evaluator = new TwoPlySearchEvaluator(harness.BoardService.Object, (_, _) => throw new Exception(),
-            board => working = CloneBoard(board), 4, true);
-        var evaluation = evaluator.EvalPreparedAsync(harness.Board.Object, true,
+        var evaluator = new TwoPlySearchEvaluator(harness.BoardService.Object, board => working = CloneBoard(board), 4);
+        var evaluation = evaluator.EvaluateAsync(harness.Board.Object, true,
             (board, _) => { prepared++; return new PreparedPosition([board.Fields[0]]); },
             async rows =>
             {
@@ -105,9 +105,9 @@ public partial class TwoPlySearchEvaluatorTests
             harness.BoardService.Setup(service => service.MoveCheckerTo(It.IsAny<IBoardModel>(), 1, 2, false))
                 .Throws(new InvalidDataException("move before mutation"));
         IBoardModel? working = null;
-        var evaluator = new TwoPlySearchEvaluator(harness.BoardService.Object, (_, _) => throw new Exception(),
-            board => failure == "clone" ? throw new InvalidDataException("clone") : working = CloneBoard(board), 4, true);
-        var error = await Record.ExceptionAsync(() => evaluator.EvalPreparedAsync(harness.Board.Object, true,
+        var evaluator = new TwoPlySearchEvaluator(harness.BoardService.Object,
+            board => failure == "clone" ? throw new InvalidDataException("clone") : working = CloneBoard(board), 4);
+        var error = await Record.ExceptionAsync(() => evaluator.EvaluateAsync(harness.Board.Object, true,
             (board, _) => failure == "prepare" ? throw new InvalidDataException("prepare") : new PreparedPosition([board.Fields[0]]),
             async _ =>
             {
