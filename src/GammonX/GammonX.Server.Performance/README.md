@@ -91,7 +91,9 @@ dotnet run --project src/GammonX/GammonX.Server.Performance/GammonX.Server.Perfo
 ```
 
 - `--backend torchsharp|onnx` selects the inference runtime. It defaults to `GAMMONX_PERF_BACKEND`, then `torchsharp`. TorchSharp loads the embedded `training_net.dat`; ONNX Runtime loads the converted `training_net.onnx` of the same model. All commands except `engine` (no inference) and `compare-backends` (always both) accept it. The `cpu-tuning` study passes it to its child processes through `GAMMONX_PERF_BACKEND`.
+- `--iterations N` (`engine` and `eval`) sets the number of measured iterations after the warmup; it defaults to 3. Short workloads such as `--level Hard` need more samples, for example `--iterations 50`.
 - Both runtimes take their intra-op thread count from `MKL_NUM_THREADS`, then `OMP_NUM_THREADS`. libtorch reads the variables itself and defaults to the physical core count; ONNX Runtime defaults to one thread and runs sequentially, so its inter-op count is always 1. Production uses one thread. Each run prints the effective values as `Backend=…; IntraOpThreads=…; InterOpThreads=…`.
+- `nn cpu-case` measures one configuration per process. It reads `GAMMONX_PERF_BOARD`, `GAMMONX_PERF_BATCH_SIZE`, `GAMMONX_PERF_PHASE` and `GAMMONX_PERF_LEVEL` (`Hard` or `Expert`, default `Expert`), and prints every candidate score as a `TUNING_CANDIDATE` line.
 - `nn compare-backends` evaluates Backgammon boards 1–3 and the opening position of every modus at Hard and Expert with both runtimes. Every TorchSharp batch is also sent to ONNX Runtime. Each `COMPARE` line reports the largest output and equity difference, the gap between the two best candidates, and whether both runtimes select the same move. `COMPARE_SUMMARY` aggregates all fixtures.
 
 Recorded results and their interpretation: [inference runtime performance baseline](../../../docs/performance-inference-runtime.md).

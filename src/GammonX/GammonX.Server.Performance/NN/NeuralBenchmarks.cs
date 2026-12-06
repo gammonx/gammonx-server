@@ -21,9 +21,11 @@ using static TorchSharp.torch;
 
 namespace GammonX.Server.Performance.NN;
 
-internal partial class NeuralBenchmarks(TextWriter output, NeuralBackend backend, CancellationToken cancellationToken)
+internal partial class NeuralBenchmarks(TextWriter output, NeuralBackend backend, CancellationToken cancellationToken, int measurementIterations = NeuralBenchmarks.DefaultMeasurementIterations)
 {
-    private const int MeasurementIterations = 3;
+    internal const int DefaultMeasurementIterations = 3;
+
+    private int MeasurementIterations { get; } = measurementIterations;
 
     internal Task MeasureBoard(int board, int roll1, BotLevel level, bool engineOnly)
     {
@@ -396,7 +398,7 @@ internal partial class NeuralBenchmarks(TextWriter output, NeuralBackend backend
         Measurement[] Samples)
     {
         // ReSharper disable once UnusedMember.Local
-        public double MedianMs => Samples.OrderBy(sample => sample.WallMs).ElementAt(MeasurementIterations / 2).WallMs;
+        public double MedianMs => Samples.OrderBy(sample => sample.WallMs).ElementAt(Samples.Length / 2).WallMs;
     }
 
     private sealed record CpuTuningConfiguration(string Phase, int Threads, int MaxBatchSize);

@@ -11,7 +11,7 @@ internal partial class NeuralBenchmarks
     /// <summary>
     /// Measures one CPU configuration per fresh test process. Set OMP_NUM_THREADS and
     /// MKL_NUM_THREADS before launch; GAMMONX_PERF_THREADS verifies the requested value.
-    /// Optional GAMMONX_PERF_BOARD, GAMMONX_PERF_BATCH_SIZE and GAMMONX_PERF_PHASE select the workload.
+    /// Optional GAMMONX_PERF_BOARD, GAMMONX_PERF_BATCH_SIZE, GAMMONX_PERF_PHASE and GAMMONX_PERF_LEVEL (Hard|Expert) select the workload.
     /// </summary>
 
     public async Task MeasureCpuThreadAndBatchTuning()
@@ -20,6 +20,12 @@ internal partial class NeuralBenchmarks
         var batchSize = ReadTuningInt("GAMMONX_PERF_BATCH_SIZE", 32);
         var boardNumber = ReadTuningInt("GAMMONX_PERF_BOARD", 1);
         var phase = Environment.GetEnvironmentVariable("GAMMONX_PERF_PHASE") ?? "Configured";
+        var level = (Environment.GetEnvironmentVariable("GAMMONX_PERF_LEVEL") ?? "Expert") switch
+        {
+            "Hard" => BotLevel.Hard,
+            "Expert" => BotLevel.Expert,
+            _ => throw new ArgumentException("GAMMONX_PERF_LEVEL must be Hard or Expert.")
+        };
 
         Assert.Contains(phase, new[] { "Configured", "ThreadScreen", "BatchScreen", "ConfirmDefault", "ConfirmTuned" });
 
@@ -42,7 +48,7 @@ internal partial class NeuralBenchmarks
         var configuration = new CpuTuningConfiguration(phase, threads, batchSize);
         output.WriteLine("CPU settings are applied before process startup, not mutated at runtime. Timed iterations have no metrics collector.");
 
-        var result = await MeasureEvalPerformanceAsync($"Board{boardNumber}", boardJson, boardNumber == 2 ? 3 : 2, 2, BotLevel.Expert, tuning: configuration);
+        var result = await MeasureEvalPerformanceAsync($"Board{boardNumber}", boardJson, boardNumber == 2 ? 3 : 2, 2, level, tuning: configuration);
 
         var scores = result.CandidateScores;
         Assert.NotNull(scores);

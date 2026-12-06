@@ -12,9 +12,9 @@ internal static class NeuralCommands
         if (args.Length == 0 || args[0] == "--help")
         {
             Console.WriteLine("""
-                nn engine [--board 1|2|3]
+                nn engine [--board 1|2|3] [--iterations N]
                 nn profile|input-reuse [--board 1|2|3] [--backend torchsharp|onnx]
-                nn eval [--board 1|2|3] [--level Hard|Expert] [--backend torchsharp|onnx]
+                nn eval [--board 1|2|3] [--level Hard|Expert] [--iterations N] [--backend torchsharp|onnx]
                 nn inference|cpu-case [--backend torchsharp|onnx]
                 nn compare-backends
                 nn cpu-tuning --baseline-threads N [--output-dir PATH] [--backend torchsharp|onnx]
@@ -42,7 +42,8 @@ internal static class NeuralCommands
             var command = args[0];
             var options = ParseOptions(args[1..], command);
             var backend = NeuralBackend.Parse(options.GetValueOrDefault("--backend"));
-            var benchmark = new NeuralBenchmarks(Console.Out, backend, cancellation.Token);
+            var iterations = Positive(options, "--iterations", NeuralBenchmarks.DefaultMeasurementIterations);
+            var benchmark = new NeuralBenchmarks(Console.Out, backend, cancellation.Token, iterations);
             var board = Positive(options, "--board", 1);
             var roll1 = board == 2 ? 3 : 2;
             var level = options.GetValueOrDefault("--level", "Expert") switch
@@ -99,9 +100,9 @@ internal static class NeuralCommands
     {
         string[] supported = command switch
         {
-            "engine" => ["--board"],
+            "engine" => ["--board", "--iterations"],
             "profile" or "input-reuse" => ["--board", "--backend"],
-            "eval" => ["--board", "--level", "--backend"],
+            "eval" => ["--board", "--level", "--iterations", "--backend"],
             "inference" or "cpu-case" => ["--backend"],
             "cpu-tuning" => ["--baseline-threads", "--output-dir", "--backend"],
             _ => []

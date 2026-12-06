@@ -133,6 +133,33 @@ public class FeatureBufferTests
 
     [Theory]
     [MemberData(nameof(Variants))]
+    public async Task OnePlyReusesOnlyCompletedRows(GameModus modus, bool white)
+    {
+        var probe = new Probe(modus);
+        var service = (BaseFeatureEvalServiceImpl)FeatureEvalServiceFactory.Create(modus, probe);
+        var boardService = BoardServiceFactory.Create(modus);
+        var board = boardService.CreateBoard();
+        BatchEvaluationTests.PlayOpening(boardService, board);
+        // the probe allows four rows per batch, so every buffer is reused at least once
+        var moves = BatchEvaluationTests.CandidatesForSeveralBatches(boardService, board, white);
+
+        var result = await service.GetCandidatesByEvalAsync(new FeatureEvalOptions
+        {
+            Candidates = moves,
+            IsWhite = white,
+            TurnNumber = 0,
+            ContactWeights = EvalWeights.GetContactWeights(modus),
+            BotLevel = BotLevel.Hard,
+        }, board, TestContext.Current.CancellationToken);
+
+        Assert.Equal(moves.Length, result.Count());
+        Assert.Equal(moves.Length, probe.Rows);
+        Assert.Equal(4, probe.Buffers.Count);
+        Assert.True(probe.Reuses > 0);
+    }
+
+    [Theory]
+    [MemberData(nameof(Variants))]
     public void ExtractorsOverwriteEveryValueAndRejectWrongWidth(GameModus modus, bool white)
     {
         var board = BoardServiceFactory.Create(modus).CreateBoard();
