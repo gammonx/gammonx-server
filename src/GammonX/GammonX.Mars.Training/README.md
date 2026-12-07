@@ -86,6 +86,12 @@ Choose the tournament size before starting and use its final report for the deci
 
 `SelfPlayRunner.RunContinuationAsync` resumes a cloned afterstate with a supplied dice service and a single fixed Mars evaluator for both players. Pass the color due to roll and the number of turns already completed. Both sides play their highest-ranked move at the supplied search level. The result contains the original mover's cubeless outcome and the absolute final turn number. A game still unfinished at turn 250 returns `GameResult.Unknown`. A bearoff on turn 250 counts as completed.
 
+### Position IDs and rollout labels
+
+`GnuBgPositionId.Encode(board, nextIsWhite)` and `Decode(positionId, nextIsWhite)` in `GammonX.Engine.Services` convert standard backgammon checker positions to and from the 14-character GNUbg ID used in WildBG's `position_id` column. Supply the color that rolls next in Mars. The same ID can be decoded with either color on roll. GNUbg stores each side's points from its own ace through its bar, starting with the player who just moved. Bearoffs follow from fifteen checkers per side. Keep the completed turn number in the Mars snapshot. WildBG CSV probabilities describe the on-roll player. To use them as mover-perspective labels, take `[1-win, lose_g, lose_bg, win_g, win_bg]`.
+
+`PositionRollout.RunAsync` derives a separate deterministic dice stream for every zero-based trial using the pilot seed and canonical Position ID. It counts six exclusive cubeless results from the original mover's perspective and reports turn-limit exits in `Unfinished`. `GetLabels()` divides cumulative outcome counts by `Completed` and requires at least one completed trial.
+
 ## Search-assisted TD
 
 Each recorded after state stores one outcome prediction: the played move's two-ply evaluation when searched, otherwise its one-ply evaluation. If no prediction is available, the recorder evaluates Model A directly. Model B supplies moves in dual-model games; Model A remains the teacher for those positions.
