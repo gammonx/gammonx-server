@@ -92,6 +92,10 @@ The interval uses the sample standard error and a large-sample normal approximat
 
 Choose the tournament size before starting and use its final report for the decision. Progress estimates are informational: repeatedly extending a run until its interval excludes zero does not preserve the stated confidence level. This interval assumes independent games; paired dice and sequential stopping need different analysis.
 
+## Resuming a Mars game for a rollout
+
+`SelfPlayRunner.RunContinuationAsync` resumes a cloned afterstate with a supplied dice service and a single fixed Mars evaluator for both players. Pass the color due to roll and the number of turns already completed. Both sides play their highest-ranked move at the supplied search level. The result contains the original mover's cubeless outcome and the absolute final turn number. A game still unfinished at turn 250 returns `GameResult.Unknown`. A bearoff on turn 250 counts as completed.
+
 ## Search-assisted TD
 
 Each recorded after state stores one outcome prediction: the played move's two-ply evaluation when searched, otherwise its one-ply evaluation. If no prediction is available, the recorder evaluates Model A directly. Model B supplies moves in dual-model games; Model A remains the teacher for those positions.
