@@ -319,6 +319,16 @@ namespace GammonX.Mars.Training.Generator
                 _searchDecisions);
         }
 
+        internal static async Task PlayCaptureGameAsync(SelfPlayEntry model, IDiceService dice, bool whiteStarts,
+            Action<IBoardModel, bool, int> observeAfterstate)
+        {
+            var service = BoardServiceFactory.Create(GameModus.Backgammon);
+            var board = service.CreateBoard();
+            var weights = GammonX.Mars.NN.EvalWeights.GetContactWeights(board.Modus);
+            await PlayTurnsAsync(board, service, whiteStarts, 0, dice, weights,
+                model, null, whiteStarts, null, observeAfterstate);
+        }
+
         private static async Task<(int TurnCount, GameResult WinnerResult, GameResult LoserResult, bool WhiteWon)> PlayTurnsAsync(
             IBoardModel board, 
             IBoardService boardService, 
@@ -329,7 +339,7 @@ namespace GammonX.Mars.Training.Generator
             SelfPlayEntry? entryA, 
             SelfPlayEntry? entryB, 
             bool modelAWhite,
-            SelfPlayRunner? training)
+            SelfPlayRunner? training, Action<IBoardModel, bool, int>? observeAfterstate = null)
         {
             var modelAEvalService = FeatureEvalServiceFactory.Create(board.Modus, entryA?.EvalService!);
             var modelBEvalService = entryB?.EvalService == null ? null : FeatureEvalServiceFactory.Create(board.Modus, entryB.EvalService);
@@ -404,6 +414,12 @@ namespace GammonX.Mars.Training.Generator
                         TurnNumber = turnCount,
                     });
                     await training._recorder.RecordPositionAsync(passEval, board, isWhite);
+                }
+
+                if (observeAfterstate != null && board.BearOffCountWhite < board.WinConditionCount
+                    && board.BearOffCountBlack < board.WinConditionCount)
+                {
+                    observeAfterstate(board, isWhite, turnCount);
                 }
 
                 isWhite = !isWhite;

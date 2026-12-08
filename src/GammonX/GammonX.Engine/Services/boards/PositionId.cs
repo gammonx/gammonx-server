@@ -12,6 +12,7 @@ namespace GammonX.Engine.Services;
 public static class PositionId
 {
     // TODO: create abstraction and then implemnt for tavla, plakoto and fevga
+    // TODO: use for board equality and hashing in move generation
 
     private const int Checkers = 15;
 

@@ -32,6 +32,8 @@ Console.WriteLine("  8  Select random replay games");
 Console.WriteLine("  9  Analyze score-gap diagnostics");
 Console.WriteLine(" 10  Audit trajectory output constraints");
 Console.WriteLine(" 11  Analyze selective 2-ply diagnostics");
+Console.WriteLine(" 12  Capture or verify rollout batch sample");
+Console.WriteLine(" 13  Run frozen rollout batch");
 Console.WriteLine();
 Console.Write("Select mode: ");
 
@@ -80,12 +82,80 @@ else if (modeInput == "11")
 {
     RunAnalyzeSelectiveTwoPlySearch();
 }
+else if (modeInput is "12" or "13")
+{
+    RunRolloutSampleAsync(modeInput == "13").GetAwaiter().GetResult();
+}
 else
 {
     Console.WriteLine("Invalid selection. Exiting.");
 }
 
 Console.ReadLine();
+
+static async Task RunRolloutSampleAsync(bool runBatch)
+{
+    string checkpoint = PromptString("Default model checkpoint", "training_net.dat");
+    string path = PromptString("Frozen sample JSON (verification)", "rollout-sample.json");
+    
+    var hash = RolloutSample.HashFile(checkpoint);
+    var metadataHash = RolloutSample.HashFile(checkpoint + ".meta.json");
+    
+    set_num_threads(1);
+    
+    using var net = (BatchedNeuralEvalService)BatchedNeuralEvalService.Load(GameModus.Backgammon, checkpoint, CPU, 128);
+    await net.StartAsync(CancellationToken.None);
+    
+    try
+    {
+        if (runBatch)
+        {
+            using var frozen = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+            var sampleHash = RolloutSample.HashFile(path);
+            var sample = await RolloutSample.LoadVerifiedAsync(path, hash, metadataHash, net);
+            string output = PromptString("New batch output directory", Path.ChangeExtension(path, null) + "-results");
+            int workers = PromptInt("Concurrent positions", Math.Min(16, Environment.ProcessorCount));
+            int trials = PromptInt("Continuations per position", 256);
+            int validationPercent = PromptInt("Validation percentage (0 for a single CSV)", 0);
+            await RolloutBatch.RunAsync(sample, sampleHash, net, workers, trials, validationPercent, output, Console.WriteLine);
+            Console.WriteLine($"Wrote verified training.csv and report.json to {Path.GetFullPath(output)}");
+            return;
+        }
+
+        RolloutSample captured;
+        if (File.Exists(path))
+        {
+            captured = await RolloutSample.LoadVerifiedAsync(path, hash, metadataHash, net);
+        }
+        else
+        {
+            int seed = PromptInt("Seed", 14);
+            int workers = PromptInt("Concurrent games", Math.Min(8, Environment.ProcessorCount));
+            int contact = PromptInt("Contact positions", 50);
+            int race = PromptInt("Race positions", 50);
+            string exclusion = PromptString("Exclude positions from sample JSON (optional)", "");
+            string[] excludedIds = [];
+            if (!string.IsNullOrWhiteSpace(exclusion))
+            {
+                var benchmark = await RolloutSample.LoadVerifiedAsync(exclusion, hash, metadataHash, net);
+                if (seed == benchmark.Seed)
+                {
+                    throw new ArgumentException("Choose a different seed to keep source games independent.");
+                }
+                excludedIds = benchmark.Positions.Select(p => p.PositionId).ToArray();
+            }
+            captured = await RolloutSample.CaptureAsync(checkpoint, hash, metadataHash, net, seed, workers, Console.WriteLine,
+                contact, race, excludedIds);
+            await captured.SaveVerifiedAsync(path, net);
+        }
+        
+        Console.WriteLine($"Verified {captured.ContactCount} contact and {captured.RaceCount} race positions in {Path.GetFullPath(path)}");
+    }
+    finally
+    {
+        await net.StopAsync(CancellationToken.None);
+    }
+}
 
 #region Train Model
 

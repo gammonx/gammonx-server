@@ -19,12 +19,12 @@ public static class PositionRollout
     /// <param name="completedTurns">Absolute turn number of the afterstate.</param>
     /// <param name="model">Fixed evaluator and search level for both players.</param>
     /// <param name="contactWeights">Mars weights used for move ranking.</param>
-    /// <param name="pilotSeed">Shared pilot seed. Each zero-based trial index and Position ID determines its own dice stream.</param>
+    /// <param name="seed">Shared seed. Each zero-based trial index and Position ID determines its own dice stream.</param>
     /// <param name="trialCount">Number of trials to attempt.</param>
     /// <param name="cancellationToken">Checked between games.</param>
     /// <returns>Exclusive outcome counts from the original mover's perspective, including unfinished trials.</returns>
     public static async Task<RolloutCounts> RunAsync(IBoardModel board, bool nextIsWhite, int completedTurns,
-        SelfPlayEntry model, ContactWeightModel contactWeights, int pilotSeed, int trialCount,
+        SelfPlayEntry model, ContactWeightModel contactWeights, int seed, int trialCount,
         CancellationToken cancellationToken = default)
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(trialCount);
@@ -33,7 +33,7 @@ public static class PositionRollout
         for (int trial = 0; trial < trialCount; trial++)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var dice = new RolloutDice(pilotSeed, positionId, trial);
+            var dice = new RolloutDice(seed, positionId, trial);
 
             var result = await SelfPlayRunner.RunContinuationAsync(
                 board, 

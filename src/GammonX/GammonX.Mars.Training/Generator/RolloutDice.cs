@@ -20,9 +20,9 @@ internal sealed class RolloutDice : IDiceService
     
     private ulong _counter;
 
-    internal RolloutDice(int pilotSeed, string positionId, int trialIndex)
+    internal RolloutDice(int seed, string positionId, int trialIndex)
     {
-        BinaryPrimitives.WriteInt32LittleEndian(_input, pilotSeed);
+        BinaryPrimitives.WriteInt32LittleEndian(_input, seed);
         Encoding.ASCII.GetBytes(positionId, _input.AsSpan(4, 14));
         BinaryPrimitives.WriteInt32LittleEndian(_input.AsSpan(18), trialIndex);
     }
