@@ -1,4 +1,5 @@
 ﻿using GammonX.Engine.History;
+using GammonX.Engine.Board;
 
 using GammonX.Models.Enums;
 
@@ -19,7 +20,7 @@ namespace GammonX.Engine.Models
         /// </summary>
         /// <remarks>
         /// Negative numbers in the array represent the number of pieces for the white player, 
-        /// while positive numbers represent the peices for the black player.
+        /// while positive numbers represent the pieces for the black player.
         /// </remarks>
         int[] Fields { get; }
 
@@ -81,47 +82,9 @@ namespace GammonX.Engine.Models
 		int PipCountBlack { get; }
 
 		/// <summary>
-		/// Operator function for moving a checker for the given player.
-		/// First parameter <c>true</c> for white player, <c>false</c> for black player.
-		/// Second int represents the current position of the checker,
-		/// Third int represents the dice roll or move distance.
-		/// Returns the new position of the checker after the move.
+		/// Gets the precomputed movement geometry of this board type.
 		/// </summary>
-		Func<bool, int, int, int> MoveOperator { get; }
-
-		/// <summary>
-		/// Operator function for lookup the roll for a given from/to move.
-		/// First parameter <c>true</c> for white player, <c>false</c> for black player.
-		/// Second int represents the from position index,
-		/// Third int represents the to position index.
-		/// Returns the roll value which was used for the given move.
-		/// </summary>
-		Func<bool, int, int, int> RecoverRollOperator { get; }
-
-		/// <summary>
-		/// Operator function to check if a checker can be borne off for the given player.
-		/// First parameter <c>true</c> for white player, <c>false</c> for black player.
-		/// Second int represents the current position of the checker,
-		/// Third int represents the dice roll or move distance.
-		/// Returns <c>true</c> if the checker can be borne off, otherwise <c>false</c>.
-		/// </summary>
-		Func<bool, int, int, bool> CanBearOffOperator { get; }
-
-		/// <summary>
-		/// Operator function to check if a given checker is within the home range.
-		/// First parameter <c>true</c> for white player, <c>false</c> for black player.
-		/// Second int represents the current position of the checker.
-		/// Returns <c>true</c> if the checker is within the home range, otherwise <c>false</c>.
-		/// </summary>
-		Func<bool, int, bool> IsInHomeOperator { get; }
-
-        /// <summary>
-        /// Operator function to check if a given checker is within the start range.
-        /// First parameter <c>true</c> for white player, <c>false</c> for black player.
-        /// Second int represents the current position of the checker.
-        /// Returns <c>true</c> if the checker is within the start range, otherwise <c>false</c>.
-        /// </summary>
-        Func<bool, int, bool> IsInStartOperator { get; }
+		BoardGeometry Geometry { get; }
 
         /// <summary>
         /// Bears off a checker for the specified player.

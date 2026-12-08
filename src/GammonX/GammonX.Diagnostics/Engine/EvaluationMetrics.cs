@@ -60,19 +60,9 @@ namespace GammonX.Diagnostics.Engine
         public const string WorkerIdleName = "gammonx.evaluation.worker.empty_wait";
 
         /// <summary>
-        /// Stage covering move generation, including nested traversal and cloning work.
+        /// Stage covering move generation, including the traversal and the position deduplication.
         /// </summary>
         public const string MoveGeneration = "MoveGeneration";
-
-        /// <summary>
-        /// Stage isolating board cloning when materializing generated moves.
-        /// </summary>
-        public const string GenerationClone = "GenerationClone";
-
-        /// <summary>
-        /// Stage isolating board snapshots during move traversal.
-        /// </summary>
-        public const string TraversalSnapshot = "TraversalSnapshot";
 
         /// <summary>
         /// Stage isolating board cloning for reply evaluation.

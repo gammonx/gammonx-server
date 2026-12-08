@@ -14,6 +14,11 @@ namespace GammonX.Engine.History
             _to = isWhite ? BoardPositions.HomeBarWhite : BoardPositions.HomeBarBlack;
         }
 
+        /// <summary>
+        /// Gets the board index of the hit checker.
+        /// </summary>
+        internal int Field => _from;
+
         // <inheritdoc />
         public object GetValue()
         {

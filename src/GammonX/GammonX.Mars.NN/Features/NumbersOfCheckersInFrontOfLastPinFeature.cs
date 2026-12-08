@@ -1,4 +1,5 @@
 using GammonX.Engine.Models;
+using GammonX.Engine.Board;
 
 namespace GammonX.Mars.NN.Features
 {
@@ -13,14 +14,13 @@ namespace GammonX.Mars.NN.Features
             if (board is not IPinModel pins)
                 return 0;
 
-            var view = new FeatureView(board, isWhite);
+            var view = new BoardView(board, isWhite);
             var pinnedFields = pins.PinnedFields;
-            var isInHome = board.IsInHomeOperator;
             var lastPinPosition = -1;
             for (var index = 0; index < pinnedFields.Length; index++)
             {
-                if (FeatureBoardGeometry.OwnCount(pinnedFields[index], !isWhite) > 0
-                    && isInHome(isWhite, index))
+                if (BoardView.CheckerCount(pinnedFields[index], !isWhite) > 0
+                    && view.Geometry.IsInHome(index))
                 {
                     lastPinPosition = Math.Max(lastPinPosition, view.MovementPosition(index));
                 }

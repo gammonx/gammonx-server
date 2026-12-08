@@ -10,7 +10,7 @@ using GammonX.Models.Enums;
 
 namespace GammonX.Mars.NN.Tests.Features;
 
-public sealed class FeatureBoardGeometryTests
+public sealed class BoardGeometryFeatureTests
 {
     public static IEnumerable<object[]> Modes() =>
         new[] { GameModus.Backgammon, GameModus.Tavla, GameModus.Portes, GameModus.Fevga, GameModus.Plakoto }

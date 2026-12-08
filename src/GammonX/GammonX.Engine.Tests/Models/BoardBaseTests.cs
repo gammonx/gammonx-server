@@ -101,30 +101,30 @@ namespace GammonX.Engine.Tests.Models
 			var service = BoardServiceFactory.Create(modus);
 			var board = service.CreateBoard();
 			// white checkers
-			var roll = board.RecoverRollOperator(true, 0, 5);
+			var roll = board.Geometry.Of(true).RecoverRoll(0, 5);
 			Assert.Equal(5, roll);
-			roll = board.RecoverRollOperator(true, 17, 23);
+			roll = board.Geometry.Of(true).RecoverRoll(17, 23);
 			Assert.Equal(6, roll);
-			roll = board.RecoverRollOperator(true, BoardPositions.HomeBarWhite, 5);
+			roll = board.Geometry.Of(true).RecoverRoll(BoardPositions.HomeBarWhite, 5);
 			Assert.Equal(6, roll);
-			roll = board.RecoverRollOperator(true, 18, BoardPositions.BearOffWhite);
+			roll = board.Geometry.Of(true).RecoverRoll(18, BoardPositions.BearOffWhite);
 			Assert.Equal(6, roll);
-			roll = board.RecoverRollOperator(true, board.StartRangeWhite.Start.Value, BoardPositions.BearOffWhite);
+			roll = board.Geometry.Of(true).RecoverRoll(board.StartRangeWhite.Start.Value, BoardPositions.BearOffWhite);
 			Assert.Equal(24, roll);
-			roll = board.RecoverRollOperator(true, BoardPositions.HomeBarWhite, BoardPositions.BearOffWhite);
+			roll = board.Geometry.Of(true).RecoverRoll(BoardPositions.HomeBarWhite, BoardPositions.BearOffWhite);
 			Assert.Equal(25, roll);
 			// black checkers
-			roll = board.RecoverRollOperator(false, 23, 17);
+			roll = board.Geometry.Of(false).RecoverRoll(23, 17);
 			Assert.Equal(6, roll);
-			roll = board.RecoverRollOperator(false, 6, 0);
+			roll = board.Geometry.Of(false).RecoverRoll(6, 0);
 			Assert.Equal(6, roll);
-			roll = board.RecoverRollOperator(false, BoardPositions.HomeBarBlack, 18);
+			roll = board.Geometry.Of(false).RecoverRoll(BoardPositions.HomeBarBlack, 18);
 			Assert.Equal(6, roll);
-			roll = board.RecoverRollOperator(false, 5, BoardPositions.BearOffBlack);
+			roll = board.Geometry.Of(false).RecoverRoll(5, BoardPositions.BearOffBlack);
 			Assert.Equal(6, roll);
-			roll = board.RecoverRollOperator(false, board.StartRangeBlack.Start.Value, BoardPositions.BearOffBlack);
+			roll = board.Geometry.Of(false).RecoverRoll(board.StartRangeBlack.Start.Value, BoardPositions.BearOffBlack);
 			Assert.Equal(24, roll);
-			roll = board.RecoverRollOperator(false, BoardPositions.HomeBarBlack, BoardPositions.BearOffBlack);
+			roll = board.Geometry.Of(false).RecoverRoll(BoardPositions.HomeBarBlack, BoardPositions.BearOffBlack);
 			Assert.Equal(25, roll);
 		}
 
@@ -135,30 +135,30 @@ namespace GammonX.Engine.Tests.Models
 			var service = BoardServiceFactory.Create(modus);
 			var board = service.CreateBoard();
 			// white checkers
-			var roll = board.RecoverRollOperator(true, 0, 5);
+			var roll = board.Geometry.Of(true).RecoverRoll(0, 5);
 			Assert.Equal(5, roll);
-			roll = board.RecoverRollOperator(true, 17, 23);
+			roll = board.Geometry.Of(true).RecoverRoll(17, 23);
 			Assert.Equal(6, roll);
-			roll = board.RecoverRollOperator(true, BoardPositions.HomeBarWhite, 5);
+			roll = board.Geometry.Of(true).RecoverRoll(BoardPositions.HomeBarWhite, 5);
 			Assert.Equal(6, roll);
-			roll = board.RecoverRollOperator(true, 18, BoardPositions.BearOffWhite);
+			roll = board.Geometry.Of(true).RecoverRoll(18, BoardPositions.BearOffWhite);
 			Assert.Equal(6, roll);
-			roll = board.RecoverRollOperator(true, board.StartRangeWhite.Start.Value, BoardPositions.BearOffWhite);
+			roll = board.Geometry.Of(true).RecoverRoll(board.StartRangeWhite.Start.Value, BoardPositions.BearOffWhite);
 			Assert.Equal(24, roll);
-			roll = board.RecoverRollOperator(true, BoardPositions.HomeBarWhite, BoardPositions.BearOffWhite);
+			roll = board.Geometry.Of(true).RecoverRoll(BoardPositions.HomeBarWhite, BoardPositions.BearOffWhite);
 			Assert.Equal(25, roll);
 			// black checkers
-			roll = board.RecoverRollOperator(false, 12, 18);
+			roll = board.Geometry.Of(false).RecoverRoll(12, 18);
 			Assert.Equal(6, roll);
-			roll = board.RecoverRollOperator(false, 18, 24);
+			roll = board.Geometry.Of(false).RecoverRoll(18, 24);
 			Assert.Equal(6, roll);
-			roll = board.RecoverRollOperator(false, 18, 2);
+			roll = board.Geometry.Of(false).RecoverRoll(18, 2);
 			Assert.Equal(8, roll);
-			roll = board.RecoverRollOperator(false, BoardPositions.HomeBarBlack, 18);
+			roll = board.Geometry.Of(false).RecoverRoll(BoardPositions.HomeBarBlack, 18);
 			Assert.Equal(7, roll);
-			roll = board.RecoverRollOperator(false, board.StartRangeBlack.Start.Value, BoardPositions.BearOffBlack);
+			roll = board.Geometry.Of(false).RecoverRoll(board.StartRangeBlack.Start.Value, BoardPositions.BearOffBlack);
 			Assert.Equal(24, roll);
-			roll = board.RecoverRollOperator(false, BoardPositions.HomeBarBlack, BoardPositions.BearOffBlack);
+			roll = board.Geometry.Of(false).RecoverRoll(BoardPositions.HomeBarBlack, BoardPositions.BearOffBlack);
 			Assert.Equal(25, roll);
 		}
 

@@ -1,4 +1,5 @@
 ﻿using GammonX.Engine.History;
+using GammonX.Engine.Board;
 
 using GammonX.Models.Enums;
 
@@ -11,15 +12,6 @@ namespace GammonX.Engine.Models
 	/// </summary>
 	internal abstract class BoardBaseImpl : IBoardModel, ICloneable, IEquatable<IBoardModel>
 	{
-		private readonly Func<bool, int, int, int> _recoverRollOperator;
-		private readonly Func<bool, int, bool> _isInHomeOperator;
-
-		protected BoardBaseImpl()
-		{
-			_recoverRollOperator = RecoverRoll;
-			_isInHomeOperator = IsInHomeRange;
-		}
-
 		// <inheritdoc />
 		public abstract GameModus Modus { get; }
 
@@ -60,131 +52,7 @@ namespace GammonX.Engine.Models
 		public int PipCountBlack => GetPipCount(false);
 
 		// <inheritdoc />
-		public virtual Func<bool, int, int, int> MoveOperator => Move;
-
-		private static int Move(bool isWhite, int currentPosition, int moveDistance)
-		{
-			if (isWhite)
-			{
-				// White moves from 0 to 23
-				int newPosition = currentPosition + moveDistance;
-				return newPosition;
-			}
-			else
-			{
-				// Black moves from 23 to 0
-				int newPosition = currentPosition - moveDistance;
-				return newPosition;
-			}
-		}
-
-		// <inheritdoc />
-		public virtual Func<bool, int, int, int> RecoverRollOperator => _recoverRollOperator;
-
-		private int RecoverRoll(bool isWhite, int from, int to)
-		{
-			if (isWhite)
-			{
-				// white moves from 0 to 23
-				if (to == BoardPositions.BearOffWhite)
-				{
-					return HomeRangeWhite.End.Value + 1 - from;
-				}
-
-				return to - from;
-			}
-			else
-			{
-				// black moves forward (wraps from 23 -> 0)
-				if (to == BoardPositions.BearOffBlack)
-				{
-					return from - HomeRangeBlack.End.Value + 1;
-				}
-
-				return from - to;
-			}
-		}
-
-		// <inheritdoc />
-		public virtual Func<bool, int, int, bool> CanBearOffOperator => CanBearOff;
-
-		private bool CanBearOff(bool isWhite, int currentPosition, int moveDistance)
-		{
-			if (isWhite)
-			{
-				int to = MoveOperator(isWhite, currentPosition, moveDistance);
-				// checkers with the perfect bear off roll can always be taken out
-				if (to == HomeRangeWhite.End.Value + 1)
-				{
-					return true;
-				}
-				// checkers with a higher roll than their bear off value can only be taken off
-				// if there does not exist a checker with a higher index/distance.
-				else if (to > HomeRangeWhite.End.Value)
-				{
-					// check if there are any checkers in the home range with above the current position
-					bool highestCheckerIndex = !Fields
-						.Skip(HomeRangeWhite.Start.Value)
-						.Take(currentPosition - HomeRangeWhite.Start.Value)
-						.Any(v => v < 0);
-					return highestCheckerIndex;
-				}
-
-				return false;
-			}
-			else
-			{
-				int to = MoveOperator(isWhite, currentPosition, moveDistance);
-				// checkers with the perfect bear off roll can always be taken out
-				if (to == HomeRangeBlack.End.Value - 1)
-				{
-					return true;
-				}
-				// checkers with a higher roll than their bear off value can only be taken off
-				// if there does not exist a checker with a lower index/distance.
-				else if (to < HomeRangeBlack.End.Value)
-				{
-					// check if there are any checkers in the home range with above the current position
-					bool highestCheckerIndex = !Fields
-						.Skip(currentPosition + 1)
-						.Any(v => v > 0);
-					return highestCheckerIndex;
-				}
-
-				return false;
-			}
-		}
-
-		// <inheritdoc />
-		public virtual Func<bool, int, bool> IsInHomeOperator => _isInHomeOperator;
-
-		private bool IsInHomeRange(bool isWhite, int position)
-		{
-			var homeRange = isWhite ? HomeRangeWhite : HomeRangeBlack;
-			var start = homeRange.Start.Value;
-			var end = homeRange.End.Value;
-			return isWhite
-				? position >= start && position <= end
-				: position <= start && position >= end;
-		}
-
-		// <inheritdoc />
-		public virtual Func<bool, int, bool> IsInStartOperator => IsInStartRange;
-
-		private bool IsInStartRange(bool isWhite, int position)
-		{
-			if (isWhite && (position < StartRangeWhite.Start.Value || position > StartRangeWhite.End.Value))
-			{
-				return false;
-			}
-
-			if (!isWhite && (position > StartRangeBlack.Start.Value || position < StartRangeBlack.End.Value))
-			{
-				return false;
-			}
-
-			return true;
-		}
+		public abstract BoardGeometry Geometry { get; }
 
 		// <inheritdoc />
 		public virtual void BearOffChecker(bool isWhite, int amount)
@@ -242,10 +110,17 @@ namespace GammonX.Engine.Models
 				return false;
 			}
 
-			return Fields.SequenceEqual(otherBoard.Fields)
-			       && BearOffCountWhite == otherBoard.BearOffCountWhite
-			       && BearOffCountBlack == otherBoard.BearOffCountBlack
-			       && EqualsVariantState(otherBoard);
+			var length = PositionKey.Length(this);
+			if (PositionKey.Length(otherBoard) != length)
+			{
+				return false;
+			}
+
+			Span<int> key = stackalloc int[length];
+			Span<int> otherKey = stackalloc int[length];
+			PositionKey.Write(this, key);
+			PositionKey.Write(otherBoard, otherKey);
+			return key.SequenceEqual(otherKey);
 		}
 
 		// <inheritdoc />
@@ -257,91 +132,44 @@ namespace GammonX.Engine.Models
 		// <inheritdoc />
 		public override int GetHashCode()
 		{
-			var bearOffCountWhite = BearOffCountWhite;
-			var bearOffCountBlack = BearOffCountBlack;
-			var hash = new HashCode();
-			hash.Add(Modus);
-			AddArrayHash(ref hash, Fields);
-			hash.Add(bearOffCountWhite);
-			hash.Add(bearOffCountBlack);
-			AddVariantStateHash(ref hash);
-			return hash.ToHashCode();
+			Span<int> key = stackalloc int[PositionKey.Length(this)];
+			PositionKey.Write(this, key);
+			return HashCode.Combine(Modus, PositionKey.Hash(key));
 		}
 
-        /// <summary>
-        /// Determines whether the variant-specific state of this board is equal to that of another board.
-        /// </summary>
-        /// <param name="other">The other board to compare against.</param>
-        /// <returns>True if the variant-specific state is equal; otherwise, false.</returns>
-		protected abstract bool EqualsVariantState(BoardBaseImpl other);
-
-        /// <summary>
-        /// Adds the variant-specific state of this board to the provided hash code.
-        /// </summary>
-        /// <param name="hash">The hash code to which the variant-specific state will be added.</param>
-		protected abstract void AddVariantStateHash(ref HashCode hash);
-        
-        /// <summary>
-        /// Adds the hash of an array of integers to the provided hash code.
-        /// </summary>
-        /// <param name="hash">The hash code to which the array's hash will be added.</param>
-        /// <param name="values">The array of integers whose hash will be added.</param>
-		protected static void AddArrayHash(ref HashCode hash, int[] values)
-		{
-			hash.Add(values.Length);
-			foreach (var value in values)
-			{
-				hash.Add(value);
-			}
-		}
-
-        /// <summary>
-        /// Calculates the pip count for the specified player (white or black) on the board, including checkers on the home bar.
-        /// </summary>
-        /// <param name="isWhite">Indicates whether to calculate the pip count for the white player (true) or the black player (false).</param>
-        /// <returns>The total pip count for the specified player.</returns>
+		/// <summary>
+		/// Calculates the pip count of one color: every checker on the board needs its bear-off pips, every checker on
+		/// the bar one pip more than the farthest board point.
+		/// </summary>
+		/// <param name="isWhite">Indicates whether to calculate the pip count of white.</param>
+		/// <returns>The pip count of the color.</returns>
 		protected virtual int GetPipCount(bool isWhite)
 		{
-			var pipCount = 0;
-			if (isWhite)
+			var geometry = Geometry.Of(isWhite);
+			var pipCount = GetPipCount(Fields, geometry, isWhite);
+			if (this is IHomeBarModel homeBar)
 			{
-				pipCount += GetPipeCountForBoard(isWhite, Fields, HomeRangeWhite.End.Value, (i) => i < 0);
-				if (this is IHomeBarModel homeBar)
-				{
-					pipCount += homeBar.HomeBarCountWhite * (Fields.Length + 1);
-				}
-			}
-			else
-			{
-				pipCount += GetPipeCountForBoard(isWhite, Fields, HomeRangeBlack.End.Value, (i) => i > 0);
-				if (this is IHomeBarModel homeBar)
-				{
-					pipCount += homeBar.HomeBarCountBlack * (Fields.Length + 1);
-				}
+				var barCount = isWhite ? homeBar.HomeBarCountWhite : homeBar.HomeBarCountBlack;
+				pipCount += barCount * (Fields.Length + 1);
 			}
 
 			return pipCount;
 		}
 
-        /// <summary>
-        /// Calculates the pip count for the specified player on the given board fields, considering only the checkers that satisfy the value checker.
-        /// </summary>
-        /// <param name="isWhite">Indicates whether to calculate the pip count for the white player (true) or the black player (false).</param>
-        /// <param name="fields">The array of board fields representing the checkers' positions.</param>
-        /// <param name="homeRangeEndIndex">The index of the end of the home range for the player.</param>
-        /// <param name="valueChecker">A function that determines which checkers should be included in the pip count.</param>
-        /// <returns>The total pip count for the specified player on the given board fields.</returns>
-		protected int GetPipeCountForBoard(bool isWhite, int[] fields, int homeRangeEndIndex, Func<int, bool> valueChecker)
+		/// <summary>
+		/// Calculates the bear-off pips of one color's checkers in a signed field array.
+		/// </summary>
+		/// <param name="fields">The fields or pinned fields; negative counts are white checkers, positive counts black checkers.</param>
+		/// <param name="geometry">The geometry of the color.</param>
+		/// <param name="isWhite">Indicates whether to count white checkers.</param>
+		/// <returns>The pips of the color's checkers in <paramref name="fields"/>.</returns>
+		protected static int GetPipCount(int[] fields, PlayerGeometry geometry, bool isWhite)
 		{
 			var pipCount = 0;
-			for (int i = 0; i < fields.Length; i++)
+			for (var index = 0; index < fields.Length; index++)
 			{
-				var checkers = fields[i];
-				if (valueChecker.Invoke(checkers))
-				{
-					int distance = RecoverRollOperator.Invoke(isWhite, i, homeRangeEndIndex);
-					pipCount += Math.Abs(checkers) * (1 + Math.Abs(distance));
-				}
+				var checkers = BoardView.CheckerCount(fields[index], isWhite);
+				pipCount += checkers * geometry.BearOffPips(index);
 			}
 
 			return pipCount;

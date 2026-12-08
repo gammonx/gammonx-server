@@ -2,6 +2,7 @@ using GammonX.Diagnostics.Engine;
 using GammonX.Engine.Models;
 using GammonX.Engine.Services;
 using GammonX.Engine.Extensions;
+using GammonX.Engine.Board;
 
 using GammonX.Mars.NN.Models;
 
@@ -152,7 +153,7 @@ namespace GammonX.Mars.NN.Services
             if (searchDepth == SearchDepth.TwoPly && _neuralEvalService != null)
             {
                 // we calculate the eval based on a two-ply evaluation of the resulting board state
-                var positionIndex = new ReplyPositionIndex();
+                var positionIndex = new PositionIndex();
                 var twoPlyEval = await CalculateTwoPlyEquityAsync(board, turnNumber, isWhite, positionIndex, cancellationToken);
                 return twoPlyEval;
             }
@@ -298,7 +299,7 @@ namespace GammonX.Mars.NN.Services
             {
                 // we process the two-ply search or the linear score sequentially on the same board instance;
                 // the root candidates of a two-ply search share one reply position index
-                var positionIndex = _neuralEvalService == null ? null : new ReplyPositionIndex();
+                var positionIndex = _neuralEvalService == null ? null : new PositionIndex();
                 for (var index = 0; index < evalCount; index++)
                 {
                     await EvaluateCandidateAsync(index, positionIndex);
@@ -310,7 +311,7 @@ namespace GammonX.Mars.NN.Services
             // Stable sorting preserves original candidate order for equal evals.
             return evals.OrderByDescending(e => e.Equity);
 
-            async Task EvaluateCandidateAsync(int index, ReplyPositionIndex? positionIndex)
+            async Task EvaluateCandidateAsync(int index, PositionIndex? positionIndex)
             {
                 cancellationToken.ThrowIfCancellationRequested();
 
@@ -460,7 +461,7 @@ namespace GammonX.Mars.NN.Services
             IBoardModel board,
             int turnNumber,
             bool isWhite,
-            ReplyPositionIndex positionIndex,
+            PositionIndex positionIndex,
             CancellationToken cancellationToken)
         {
             cancellationToken.ThrowIfCancellationRequested();

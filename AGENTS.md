@@ -20,7 +20,10 @@ owns the responsibility, and use that project's namespace root with
 responsibility-specific subnamespaces.
 
 - **`GammonX.Engine`** (`GammonX.Engine.*`): game rules and state, legal move
-  generation, dice services, and engine-level history.
+  generation, dice services, and engine-level history. Also the precomputed
+  board geometry and read-once `BoardView` used by the Mars features, and the
+  position key and `PositionIndex` used for board equality and position
+  deduplication.
 - **`GammonX.Models`** (`GammonX.Models.*`): shared contracts, payloads and data
   models, enums, helpers, and history types consumed across projects.
 - **`GammonX.Server`** (`GammonX.Server.*`): main game-server host, including
@@ -83,6 +86,9 @@ boundary; a namespace name alone does not determine the assembly. For example,
   - [`performance-inference-runtime.md`](docs/performance-inference-runtime.md)
     records the TorchSharp vs ONNX Runtime performance baseline and decision
     agreement of Mars neural evaluation.
+  - [`performance-move-generation.md`](docs/performance-move-generation.md)
+    records the allocation-free move generation, how its results are proven
+    identical, and its effect on a 2-ply evaluation.
   - [`poc/*.md`] contains temporary files, todos, implementation plans and specification which will be removed or migrated in the future. Do not relate to these documents.
 - [`src/GammonX/`](src/GammonX/) also contains subsystem-specific READMEs,
   including Lambda, performance tooling, Mars training, and individual Mars

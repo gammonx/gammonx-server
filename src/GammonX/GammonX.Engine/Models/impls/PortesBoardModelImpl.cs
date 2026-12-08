@@ -1,5 +1,6 @@
 ﻿using GammonX.Engine.History;
 using GammonX.Engine.Services;
+using GammonX.Engine.Board;
 
 using GammonX.Models.Contracts;
 using GammonX.Models.Enums;
@@ -58,6 +59,9 @@ namespace GammonX.Engine.Models
 
 		// <inheritdoc />
 		public override int[] Fields { get; protected set; }
+
+		// <inheritdoc />
+		public override BoardGeometry Geometry => BoardGeometry.Portes;
 
 		// <inheritdoc />
 		public override Range HomeRangeWhite { get; } = new(18, 23);
@@ -142,21 +146,6 @@ namespace GammonX.Engine.Models
 				Fields = (int[])Fields.Clone(),
 				History = history
 			};
-		}
-
-		// <inheritdoc />
-		protected override bool EqualsVariantState(BoardBaseImpl other)
-		{
-			return other is PortesBoardModelImpl otherBoard
-			       && HomeBarCountWhite == otherBoard.HomeBarCountWhite
-			       && HomeBarCountBlack == otherBoard.HomeBarCountBlack;
-		}
-
-		// <inheritdoc />
-		protected override void AddVariantStateHash(ref HashCode hash)
-		{
-			hash.Add(HomeBarCountWhite);
-			hash.Add(HomeBarCountBlack);
 		}
 	}
 }

@@ -1,5 +1,6 @@
 ﻿using GammonX.Engine.Models;
 using GammonX.Engine.Services;
+using GammonX.Engine.Board;
 
 using GammonX.Models.Enums;
 
@@ -49,34 +50,18 @@ namespace GammonX.Mars.NN.Features
                     // has as many gaps as the available dice count (2 or 4 for doubles)
                     if (CanPotentiallyFormPrime(playerCounts, diceCount))
                     {
-                        var playerCanFormPrime = false;
-                        _boardService.ExploreLegalMoveSequences(board, isWhite, rolls, moves =>
-                        {
-                            if (FormsPrime(playerCounts, moves))
-                            {
-                                playerCanFormPrime = true;
-                                return true;
-                            }
-                            return false;
-                        });
-                        if (playerCanFormPrime)
+                        var playerPrime = new PrimeVisitor(playerCounts);
+                        _boardService.ExploreLegalMoveSequences(board, isWhite, rolls, ref playerPrime);
+                        if (playerPrime.Found)
                             playerPrimeRolls += weight;
                     }
 
                     // we check opponents chance to form a prime, same pre check for opponent
                     if (CanPotentiallyFormPrime(oppCounts, diceCount))
                     {
-                        var oppCanFormPrime = false;
-                        _boardService.ExploreLegalMoveSequences(board, !isWhite, rolls, moves =>
-                        {
-                            if (FormsPrime(oppCounts, moves))
-                            {
-                                oppCanFormPrime = true;
-                                return true;
-                            }
-                            return false;
-                        });
-                        if (oppCanFormPrime)
+                        var oppPrime = new PrimeVisitor(oppCounts);
+                        _boardService.ExploreLegalMoveSequences(board, !isWhite, rolls, ref oppPrime);
+                        if (oppPrime.Found)
                             oppPrimeRolls += weight;
                     }
                 }
@@ -166,7 +151,7 @@ namespace GammonX.Mars.NN.Features
             var fields = board.Fields;
             for (var index = 0; index < fields.Length; index++)
             {
-                var count = FeatureBoardGeometry.OwnCount(fields[index], isWhite);
+                var count = BoardView.CheckerCount(fields[index], isWhite);
                 if (count > 0)
                 {
                     counts[index] = count;
@@ -175,5 +160,30 @@ namespace GammonX.Mars.NN.Features
             return counts;
         }
 
+        /// <summary>
+        /// Records whether a legal sequence of one roll forms a prime.
+        /// </summary>
+        private struct PrimeVisitor : IMoveSequenceVisitor
+        {
+            private readonly Dictionary<int, int> _counts;
+
+            public PrimeVisitor(Dictionary<int, int> counts)
+            {
+                _counts = counts;
+            }
+
+            public bool Found { get; private set; }
+
+            public bool Visit(IReadOnlyList<MoveModel> moves)
+            {
+                if (FormsPrime(_counts, moves))
+                {
+                    Found = true;
+                    return true;
+                }
+
+                return false;
+            }
+        }
     }
 }

@@ -15,10 +15,6 @@ namespace GammonX.Server.Performance.NN;
 internal partial class NeuralBenchmarks
 {
     private const int ParityPositionsPerModus = 2000;
-    private const int ParityMaxPlies = 200;
-
-    private static readonly GameModus[] ParityModi =
-        [GameModus.Backgammon, GameModus.Tavla, GameModus.Portes, GameModus.Fevga, GameModus.Plakoto];
 
     /// <summary>
     /// Writes or checks the feature model and feature vector of generated positions, to prove that a feature refactoring
@@ -34,40 +30,8 @@ internal partial class NeuralBenchmarks
     /// <exception cref="InvalidDataException">The check found a different value.</exception>
     public Task CheckFeatureParity(string path, bool write)
     {
-        var lines = ParityModi.SelectMany(ParityLines).ToList();
-        if (write)
-        {
-            File.WriteAllLines(path, lines);
-            output.WriteLine($"FEATURE_PARITY,written,{lines.Count},{Path.GetFullPath(path)}");
-            return Task.CompletedTask;
-        }
-
-        var reference = File.ReadAllLines(path);
-        var mismatches = 0;
-        for (var index = 0; index < Math.Max(reference.Length, lines.Count); index++)
-        {
-            var expected = index < reference.Length ? reference[index] : "<missing>";
-            var actual = index < lines.Count ? lines[index] : "<missing>";
-            if (expected == actual)
-            {
-                continue;
-            }
-
-            mismatches++;
-            if (mismatches <= 5)
-            {
-                output.WriteLine($"FEATURE_PARITY_MISMATCH,{index}");
-                output.WriteLine($"  expected {expected}");
-                output.WriteLine($"  actual   {actual}");
-            }
-        }
-
-        output.WriteLine($"FEATURE_PARITY,checked,{lines.Count},mismatches={mismatches}");
-        if (mismatches > 0)
-        {
-            throw new InvalidDataException($"{mismatches} feature parity lines differ from the reference.");
-        }
-
+        var lines = ParityModi.SelectMany(ParityLines);
+        WriteOrCheckParity("FEATURE_PARITY", path, write, lines);
         return Task.CompletedTask;
     }
 

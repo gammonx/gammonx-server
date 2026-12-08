@@ -243,8 +243,8 @@ namespace GammonX.Engine.Tests.Services
             homeBarModel.AddToHomeBar(true, 6);
             board.BearOffChecker(false, 2);
 
-            var canBearOffOperator = board.CanBearOffOperator(false, homeBarModel.StartIndexBlack, 4);
-            Assert.False(canBearOffOperator);
+            var canBearOffFromBar = board.CanBearOff(homeBarModel.StartIndexBlack, 4, false);
+            Assert.False(canBearOffFromBar);
             var allInHomeRange = board.AllPiecesInHomeRange(false);
             Assert.False(allInHomeRange);
             var canBearOff = service.CanBearOffChecker(board, homeBarModel.StartIndexBlack, 4, false);

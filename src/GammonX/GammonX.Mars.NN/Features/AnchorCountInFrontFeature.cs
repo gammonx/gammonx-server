@@ -1,4 +1,5 @@
 using GammonX.Engine.Models;
+using GammonX.Engine.Board;
 
 namespace GammonX.Mars.NN.Features
 {
@@ -10,8 +11,8 @@ namespace GammonX.Mars.NN.Features
     {
         public int Eval(IBoardModel board, bool isWhite)
         {
-            var view = new FeatureView(board, isWhite);
-            var opponent = new FeatureView(board, !isWhite);
+            var view = new BoardView(board, isWhite);
+            var opponent = new BoardView(board, !isWhite);
             var opponentRearDistance = opponent.RearDistance();
             var count = 0;
             for (var index = 0; index < view.Fields.Length; index++)

@@ -46,6 +46,7 @@ namespace GammonX.Server.Models
 
             distances.Remove(0);
             var bearOff = white ? BoardPositions.BearOffWhite : BoardPositions.BearOffBlack;
+            var geometry = board.Geometry.Of(white);
             points = points.Append(white ? BoardPositions.HomeBarWhite : BoardPositions.HomeBarBlack);
 
             // we iterate through all possible and well known board indices
@@ -58,7 +59,7 @@ namespace GammonX.Server.Models
 
                 // we fetch all destinations based on the given from position
                 var destinations = distances
-                    .Select(distance => board.MoveOperator(white, from, distance))
+                    .Select(distance => geometry.Destination(from, distance))
                     .Where(to => (uint)to < board.Fields.Length).Append(bearOff);
 
                 foreach (var to in destinations)
