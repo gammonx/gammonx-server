@@ -9,6 +9,8 @@ using GammonX.Mars.NN.Tests.Data;
 using GammonX.Models.Contracts;
 using GammonX.Models.Enums;
 
+using GammonX.Server.Performance.NN;
+
 using Newtonsoft.Json;
 using Moq;
 
@@ -112,9 +114,12 @@ public class BatchEvaluationTests
                 return positions.Select(position => new EvalResult(position.Features!.Sum(value => (double)value), null)).ToArray();
             }, TestContext.Current.CancellationToken);
         Assert.Equal(referenceEquity, preparedScore.Equity, 10);
-        Assert.Equal(referenceFeatures.Count, preparedFeatures.Count);
-        for (var row = 0; row < referenceFeatures.Count; row++)
-            Assert.Equal(referenceFeatures[row], preparedFeatures[row]);
+        // repeated reply positions are prepared once, at their first occurrence
+        var distinctFeatures = referenceFeatures.Distinct(NeuralInputComparer.Instance).ToList();
+        Assert.True(distinctFeatures.Count < referenceFeatures.Count);
+        Assert.Equal(distinctFeatures.Count, preparedFeatures.Count);
+        for (var row = 0; row < distinctFeatures.Count; row++)
+            Assert.Equal(distinctFeatures[row], preparedFeatures[row]);
         Assert.Equal(originalHistory, board.History.Events.ToArray());
 
         var score = await eval.EvalBoardStateAsync(new FeatureEvalOptions
@@ -334,7 +339,7 @@ public class BatchEvaluationTests
     }
 
     [Fact]
-    public async Task NoLegalOpponentReplyContributesOneRowPerRollToBoundedBatches()
+    public async Task NoLegalOpponentReplyScoresThePassPositionOnce()
     {
         var fields = new int[24];
         Array.Fill(fields, 2, 0, 6);
@@ -363,9 +368,9 @@ public class BatchEvaluationTests
         }, TestContext.Current.CancellationToken);
 
         Assert.True(double.IsFinite(score.Equity));
-        // 21 pass rows fill bounded batches of four across rolls
-        Assert.Equal(21, neural.Predictions);
-        Assert.Equal(6, neural.Batches);
+        // all 21 rolls pass and share the unchanged position
+        Assert.Equal(1, neural.Predictions);
+        Assert.Equal(1, neural.Batches);
     }
 
     [Fact]
@@ -420,7 +425,8 @@ public class BatchEvaluationTests
         // Only 11, 12, 13, 14 and 23 fail to bear off: nine of 36 equally likely rolls.
         // Their neural equity is zero; all other rolls win a single for the opponent.
         Assert.Equal(-27d / 36d, score.Equity, 12);
-        Assert.Equal(new[] { 4, 1 }, sizes);
+        // the bear-off rolls share one terminal position; the five other rolls reach three distinct positions
+        Assert.Equal(new[] { 3 }, sizes);
         Assert.Equal(1, fields[5]);
         Assert.Equal(-1, fields[23]);
     }
@@ -496,7 +502,12 @@ public class BatchEvaluationTests
         var board = boards.CreateBoard(contract);
         boards.AddRollEventToHistory(board, true, [2, 3]);
         var original = Snapshot(board);
-        var expected = ReferenceReplies(boards, board, !rootIsWhite).Select(entry => Snapshot(entry.Reply)).ToList();
+        // each distinct reply position is prepared once, on the board of its first occurrence
+        var seenPositions = new HashSet<string>();
+        var expected = ReferenceReplies(boards, board, !rootIsWhite)
+            .Where(entry => seenPositions.Add(JsonConvert.SerializeObject(entry.Reply.ToContract(false))))
+            .Select(entry => Snapshot(entry.Reply))
+            .ToList();
         var actual = new List<string>();
         IBoardModel? working = null;
         var evaluator = new TwoPlySearchEvaluator(boards, position => working = position.DeepClone(), 4);

@@ -17,6 +17,7 @@ internal static class NeuralCommands
                 nn eval [--board 1|2|3] [--level Hard|Expert] [--iterations N] [--backend torchsharp|onnx]
                 nn inference|cpu-case|forward-sweep [--backend torchsharp|onnx]
                 nn compare-backends
+                nn cold-start-requests
                 nn cpu-tuning --baseline-threads N [--output-dir PATH] [--backend torchsharp|onnx]
 
                 --backend defaults to GAMMONX_PERF_BACKEND, then torchsharp. Intra-op threads of both
@@ -62,6 +63,7 @@ internal static class NeuralCommands
                 "inference" => benchmark.MeasureSharedWorkerInference(),
                 "cpu-case" => benchmark.MeasureCpuThreadAndBatchTuning(),
                 "forward-sweep" => benchmark.MeasureForwardSweep(),
+                "cold-start-requests" => benchmark.WriteColdStartRequests(),
                 "compare-backends" => benchmark.CompareBackends(),
                 "cpu-tuning" => new CpuTuningStudy(CreateStudy(command, options, backend, cancellation.Token)).RunAsync(Positive(options, "--baseline-threads")),
                 _ => throw new ArgumentException($"Unknown neural benchmark: {command}")

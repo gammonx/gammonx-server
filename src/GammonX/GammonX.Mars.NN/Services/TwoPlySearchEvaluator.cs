@@ -13,16 +13,20 @@ namespace GammonX.Mars.NN.Services
         private readonly IBoardService _boardService;
         private readonly Func<IBoardModel, IBoardModel> _cloneBoard;
         private readonly int _maxBatchSize;
+        private readonly ReplyPositionIndex _positionIndex;
 
         public TwoPlySearchEvaluator(
             IBoardService boardService,
             Func<IBoardModel, IBoardModel>? cloneBoard = null,
-            int maxBatchSize = 32)
+            int maxBatchSize = 32,
+            ReplyPositionIndex? positionIndex = null)
         {
             _boardService = boardService ?? throw new ArgumentNullException(nameof(boardService));
             _cloneBoard = cloneBoard ?? (board => board.DeepClone());
             ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxBatchSize);
             _maxBatchSize = maxBatchSize;
+            // a search shares one index across its root candidates, so the storage is reused
+            _positionIndex = positionIndex ?? new ReplyPositionIndex();
         }
 
         /// <summary>
@@ -31,6 +35,9 @@ namespace GammonX.Mars.NN.Services
         /// <remarks>
         /// One working board is reused for every reply: each move sequence is applied, the position is prepared
         /// and the moves are undone before the next reply. Batches are filled across rolls up to the max batch size.
+        /// Different rolls often reach the same position; each distinct position is prepared and scored once, and every
+        /// reply takes the score of its position. The best reply per roll is chosen in generation order after scoring,
+        /// so ties between equal equities resolve exactly as if every reply were scored on its own.
         /// </remarks>
         /// <param name="board">The board to evaluate.</param>
         /// <param name="isWhite">Indicates if the player is white.</param>
@@ -48,12 +55,14 @@ namespace GammonX.Mars.NN.Services
             cancellationToken.ThrowIfCancellationRequested();
 
             var opponentIsWhite = !isWhite;
-            var bestByRoll = new EvalResult[21];
-            Array.Fill(bestByRoll, new EvalResult(double.NegativeInfinity, null));
             var positions = new List<PreparedPosition>(_maxBatchSize);
-            var rollIndices = new int[_maxBatchSize];
+            // the score of each distinct position, indexed by its position id
+            var positionScores = new List<EvalResult>();
+            // every reply and pass in generation order, as its roll and position id
+            var replies = new List<(int Roll, int Position)>();
             IBoardModel? working = null;
             var rollIndex = 0;
+            _positionIndex.Clear();
 
             // we iterate over all 21 unique rolls
             for (var die1 = 1; die1 <= 6; die1++)
@@ -66,7 +75,7 @@ namespace GammonX.Mars.NN.Services
                     // we extract the features directly from the board if no legal moves are available, which is the case for a pass
                     if (sequences.Length == 0)
                     {
-                        Add(prepare(board, opponentIsWhite));
+                        Add(board);
                         if (positions.Count == _maxBatchSize)
                         {
                             await FlushAsync();
@@ -95,8 +104,8 @@ namespace GammonX.Mars.NN.Services
                                     _boardService.MoveCheckerTo(working, move.From, move.To, opponentIsWhite);
                                     applied++;
                                 }
-                                // we prepare the feature vectors
-                                Add(prepare(working, opponentIsWhite));
+                                // we prepare the feature vectors of a new position
+                                Add(working);
                             }
                             finally
                             {
@@ -119,12 +128,28 @@ namespace GammonX.Mars.NN.Services
 
             await FlushAsync();
 
+            var bestByRoll = new EvalResult[21];
+            Array.Fill(bestByRoll, new EvalResult(double.NegativeInfinity, null));
+            foreach (var (roll, position) in replies)
+            {
+                var score = positionScores[position];
+                if (score.Equity > bestByRoll[roll].Equity)
+                {
+                    bestByRoll[roll] = score;
+                }
+            }
+
             return AverageBestReplies(bestByRoll);
 
-            void Add(PreparedPosition position)
+            void Add(IBoardModel position)
             {
-                rollIndices[positions.Count] = rollIndex;
-                positions.Add(position);
+                var positionId = _positionIndex.GetOrAdd(position, out var added);
+                replies.Add((rollIndex, positionId));
+                if (added)
+                {
+                    // position ids are consecutive, so the scores of the prepared rows line up with the ids
+                    positions.Add(prepare(position, opponentIsWhite));
+                }
             }
 
             async Task FlushAsync()
@@ -145,15 +170,7 @@ namespace GammonX.Mars.NN.Services
                     throw new InvalidDataException("Batch scoring must return one score per reply or pass.");
                 }
 
-                for (var index = 0; index < scores.Length; index++)
-                {
-                    var roll = rollIndices[index];
-                    if (scores[index].Equity > bestByRoll[roll].Equity)
-                    {
-                        bestByRoll[roll] = scores[index];
-                    }
-                }
-
+                positionScores.AddRange(scores);
                 positions.Clear();
             }
         }

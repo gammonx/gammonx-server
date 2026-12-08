@@ -152,7 +152,8 @@ namespace GammonX.Mars.NN.Services
             if (searchDepth == SearchDepth.TwoPly && _neuralEvalService != null)
             {
                 // we calculate the eval based on a two-ply evaluation of the resulting board state
-                var twoPlyEval = await CalculateTwoPlyEquityAsync(board, turnNumber, isWhite, cancellationToken);
+                var positionIndex = new ReplyPositionIndex();
+                var twoPlyEval = await CalculateTwoPlyEquityAsync(board, turnNumber, isWhite, positionIndex, cancellationToken);
                 return twoPlyEval;
             }
 
@@ -295,10 +296,12 @@ namespace GammonX.Mars.NN.Services
             }
             else
             {
-                // we process the two-ply search or the linear score sequentially on the same board instance
+                // we process the two-ply search or the linear score sequentially on the same board instance;
+                // the root candidates of a two-ply search share one reply position index
+                var positionIndex = _neuralEvalService == null ? null : new ReplyPositionIndex();
                 for (var index = 0; index < evalCount; index++)
                 {
-                    await EvaluateCandidateAsync(index);
+                    await EvaluateCandidateAsync(index, positionIndex);
                 }
             }
 
@@ -307,7 +310,7 @@ namespace GammonX.Mars.NN.Services
             // Stable sorting preserves original candidate order for equal evals.
             return evals.OrderByDescending(e => e.Equity);
 
-            async Task EvaluateCandidateAsync(int index)
+            async Task EvaluateCandidateAsync(int index, ReplyPositionIndex? positionIndex)
             {
                 cancellationToken.ThrowIfCancellationRequested();
 
@@ -330,7 +333,7 @@ namespace GammonX.Mars.NN.Services
                     if (_neuralEvalService != null)
                     {
                         // we calculate the equity based on a two-ply evaluation of the resulting board state
-                        evalResult = await CalculateTwoPlyEquityAsync(board, turnNumber, isWhite, cancellationToken);
+                        evalResult = await CalculateTwoPlyEquityAsync(board, turnNumber, isWhite, positionIndex!, cancellationToken);
                     }
                     else
                     {
@@ -453,7 +456,12 @@ namespace GammonX.Mars.NN.Services
             }
         }
 
-        private Task<EvalResult> CalculateTwoPlyEquityAsync(IBoardModel board, int turnNumber, bool isWhite, CancellationToken cancellationToken)
+        private Task<EvalResult> CalculateTwoPlyEquityAsync(
+            IBoardModel board,
+            int turnNumber,
+            bool isWhite,
+            ReplyPositionIndex positionIndex,
+            CancellationToken cancellationToken)
         {
             cancellationToken.ThrowIfCancellationRequested();
 
@@ -469,7 +477,7 @@ namespace GammonX.Mars.NN.Services
             }
 
             var maxBatchSize = GetRequestBatchSize(_neuralEvalService);
-            var evaluator = new TwoPlySearchEvaluator(BoardService, maxBatchSize: maxBatchSize);
+            var evaluator = new TwoPlySearchEvaluator(BoardService, maxBatchSize: maxBatchSize, positionIndex: positionIndex);
             // the feature vector buffers belong to this root search and are reused only after a completed inference batch
             var buffers = new float[maxBatchSize][];
             var nextBuffer = 0;

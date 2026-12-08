@@ -91,6 +91,36 @@ public partial class TwoPlySearchEvaluatorTests
             Assert.Equal(expected[head], result.Prediction[head], 6);
     }
 
+    [Fact]
+    public async Task RepeatedPositionsKeepTheTieOrderOfEachRoll()
+    {
+        // doubles reach the two positions in reverse order; equal equities keep the first reply of each roll
+        var harness = CreateHarness(rolls => rolls.Length == 4
+            ? [CreateSequence(2), CreateSequence(1)]
+            : [CreateSequence(1), CreateSequence(2)]);
+        var scored = 0;
+        var evaluator = new TwoPlySearchEvaluator(harness.BoardService.Object, CloneBoard);
+
+        var result = await evaluator.EvaluateAsync(harness.Board.Object, true,
+            (board, _) => new PreparedPosition([board.Fields[0]]),
+            positions =>
+            {
+                scored += positions.Count;
+                return Task.FromResult(positions.Select(position => new EvalResult(0.25d, position.Features![0] == 1
+                    ? [0.625f, 0.125f, 0f, 0.125f, 0f]
+                    : [0.5f, 0.25f, 0f, 0f, 0f])).ToArray());
+            },
+            TestContext.Current.CancellationToken);
+
+        Assert.Equal(2, scored);
+        Assert.Equal(-0.25d, result.Equity, 12);
+        // thirty non-double rolls keep reply 1, six doubles keep reply 2 (inverted to the player's perspective)
+        float[] expected = [0.39583333f, 0.10416667f, 0f, 0.14583333f, 0f];
+        Assert.NotNull(result.Prediction);
+        for (var head = 0; head < expected.Length; head++)
+            Assert.Equal(expected[head], result.Prediction[head], 6);
+    }
+
     private static Task<EvalResult> EvaluatePredictions(
         Harness harness, int cap, Func<int, EvalResult> evaluate)
     {

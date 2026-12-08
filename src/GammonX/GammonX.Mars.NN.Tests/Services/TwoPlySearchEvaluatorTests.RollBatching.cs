@@ -50,9 +50,11 @@ public partial class TwoPlySearchEvaluatorTests
             },
             TestContext.Current.CancellationToken);
 
-        Assert.Equal(expectedRows, actualRows);
+        // the passing rolls share the root position, which is a row once at its first occurrence
+        var distinctRows = expectedRows.Distinct().ToList();
+        Assert.Equal(distinctRows, actualRows);
         Assert.Equal(BitConverter.DoubleToInt64Bits(expectedScore), BitConverter.DoubleToInt64Bits(score.Equity));
-        Assert.Equal((expectedRows.Count + cap - 1) / cap, sizes.Count);
+        Assert.Equal((distinctRows.Count + cap - 1) / cap, sizes.Count);
         Assert.All(sizes.SkipLast(1), size => Assert.Equal(cap, size));
         Assert.InRange(sizes[^1], 1, cap);
         Assert.Equal(21, harness.RequestedRolls.Count);

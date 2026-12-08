@@ -46,7 +46,8 @@ public partial class TwoPlySearchEvaluatorTests
                 return values.Select(value => new EvalResult(value, null)).ToArray();
             }, TestContext.Current.CancellationToken);
 
-        Assert.Equal(expectedRows, rows);
+        // different rolls reach the same reply position; each position is a row once, at its first occurrence
+        Assert.Equal(expectedRows.Distinct(), rows);
         Assert.Equal(BitConverter.DoubleToInt64Bits(expectedScore), BitConverter.DoubleToInt64Bits(score.Equity));
         Assert.Equal(7, Assert.Single(clones).Fields[0]);
         Assert.Equal(7, harness.Fields[0]);
@@ -55,7 +56,7 @@ public partial class TwoPlySearchEvaluatorTests
     [Fact]
     public async Task PreparedRowsRemainIndependentAndAdmissionStopsDuringAwait()
     {
-        var harness = CreateHarness(_ => [CreateSequence(1), CreateSequence(2)]);
+        var harness = CreateHarness(rolls => [CreateSequence(RollKey(rolls) * 10 + 1), CreateSequence(RollKey(rolls) * 10 + 2)]);
         IBoardModel? working = null;
         var prepared = 0;
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -67,7 +68,7 @@ public partial class TwoPlySearchEvaluatorTests
                 await release.Task;
                 Assert.Equal(0, working!.Fields[0]);
                 var values = rows.Select(row => (double)row.Features![0]).ToArray();
-                Assert.Equal(Enumerable.Range(0, rows.Count).Select(index => (double)(index % 2 + 1)), values);
+                Assert.Equal(Enumerable.Range(0, rows.Count).Select(index => (double)(index % 2 + 1)), values.Select(value => value % 10));
                 return values.Select(value => new EvalResult(value, null)).ToArray();
             }, TestContext.Current.CancellationToken);
         try

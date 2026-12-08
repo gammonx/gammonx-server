@@ -1,3 +1,4 @@
+using GammonX.Engine.Extensions;
 using GammonX.Mars.NN;
 using GammonX.Engine.Models;
 using GammonX.Engine.Services;
@@ -38,10 +39,11 @@ internal partial class NeuralBenchmarks
         {
             var observer = new DuplicateInputObserver(neural);
             var service = Assert.IsAssignableFrom<BaseFeatureEvalServiceImpl>(FeatureEvalServiceFactory.Create(GameModus.Backgammon, observer));
-            output.WriteLine("DUPLICATES columns: board,root,logical_rows,unique_rows,within_batch_duplicates,cross_batch_duplicates,groups,groups_with_new_rows,unique_payload_bytes,cross_roll_duplicates,cross_candidate_duplicates");
+            output.WriteLine("DUPLICATES columns: board,root,logical_rows,unique_rows,within_batch_duplicates,cross_batch_duplicates,groups,groups_with_new_rows,unique_payload_bytes,cross_roll_duplicates,cross_candidate_duplicates,pass_rows,skipped_repeats");
             for (var index = 0; index < moves.Length; index++)
             {
-                observer.Reset(ExpectedReplyGroups(boardService, board, moves[index]));
+                var (groups, skippedRepeats) = ExpectedReplyGroups(boardService, board, moves[index]);
+                observer.Reset(groups);
                 var result = await service.EvalMoveSequenceAsync(new FeatureEvalOptions
                 {
                     BoardContract = contract,
@@ -55,7 +57,7 @@ internal partial class NeuralBenchmarks
                 Assert.Equal(observer.Rows, observer.Unique + observer.WithinBatchDuplicates + observer.CrossBatchDuplicates);
                 Assert.Equal(0, observer.RemainingGroups);
                 output.WriteLine(FormattableString.Invariant(
-                    $"DUPLICATES,Board{boardNumber},{index + 1},{observer.Rows},{observer.Unique},{observer.WithinBatchDuplicates},{observer.CrossBatchDuplicates},{observer.Groups},{observer.GroupsWithNewRows},{observer.PayloadBytes},{observer.CrossRollDuplicates},{observer.CrossCandidateDuplicates}"));
+                    $"DUPLICATES,Board{boardNumber},{index + 1},{observer.Rows},{observer.Unique},{observer.WithinBatchDuplicates},{observer.CrossBatchDuplicates},{observer.Groups},{observer.GroupsWithNewRows},{observer.PayloadBytes},{observer.CrossRollDuplicates},{observer.CrossCandidateDuplicates},{CountPassRows(boardService, board, moves[index])},{skippedRepeats}"));
             }
 
             // a cache shared by all root candidates needs one exact key per unique row of the search
@@ -70,32 +72,95 @@ internal partial class NeuralBenchmarks
         }
     }
 
-    private IEnumerable<int[]> ExpectedReplyGroups(
-        IBoardService service, IBoardModel initial, MoveSequenceModel move)
+    /// <summary>
+    /// Counts the opponent rolls without a legal move after the candidate; each of them scores the same pass position.
+    /// </summary>
+    private int CountPassRows(IBoardService service, IBoardModel initial, MoveSequenceModel move)
     {
         var root = initial.DeepClone();
         foreach (var step in move.Moves)
+        {
             service.MoveCheckerTo(root, step.From, step.To, false);
-        var pending = new List<int>(BaseFeatureEvalServiceImpl.MaxRequestBatchSize);
+        }
+
+        var passes = 0;
         for (var die1 = 1; die1 <= 6; die1++)
         {
             for (var die2 = die1; die2 <= 6; die2++)
             {
                 int[] rolls = die1 == die2 ? [die1, die1, die1, die1] : [die1, die2];
-                var count = Math.Max(1, service.GetUniqueLegalMoveSequences(root, true, rolls, cancellationToken).Length);
-                for (var row = 0; row < count; row++)
+                if (service.GetUniqueLegalMoveSequences(root, true, rolls, cancellationToken).Length == 0)
                 {
+                    passes++;
+                }
+            }
+        }
+
+        return passes;
+    }
+
+    /// <summary>
+    /// Predicts the inference groups of one candidate: the search sends each distinct reply position once, at its first
+    /// occurrence, so repeated positions of later rolls are counted as skipped repeats instead of rows.
+    /// </summary>
+    private (List<int[]> Groups, int SkippedRepeats) ExpectedReplyGroups(
+        IBoardService service, IBoardModel initial, MoveSequenceModel move)
+    {
+        var root = initial.DeepClone();
+        foreach (var step in move.Moves)
+        {
+            service.MoveCheckerTo(root, step.From, step.To, false);
+        }
+
+        var groups = new List<int[]>();
+        var pending = new List<int>(BaseFeatureEvalServiceImpl.MaxRequestBatchSize);
+        var seenPositions = new HashSet<string>();
+        var skippedRepeats = 0;
+        for (var die1 = 1; die1 <= 6; die1++)
+        {
+            for (var die2 = die1; die2 <= 6; die2++)
+            {
+                int[] rolls = die1 == die2 ? [die1, die1, die1, die1] : [die1, die2];
+                var sequences = service.GetUniqueLegalMoveSequences(root, true, rolls, cancellationToken);
+                var replies = sequences.Length == 0
+                    ? [root]
+                    : sequences.Select(sequence => ApplyReply(service, root, sequence));
+                foreach (var reply in replies)
+                {
+                    var newPosition = seenPositions.Add(JsonConvert.SerializeObject(reply.ToContract(false)));
+                    if (!newPosition)
+                    {
+                        skippedRepeats++;
+                        continue;
+                    }
+
                     pending.Add(die1 * 10 + die2);
                     if (pending.Count == BaseFeatureEvalServiceImpl.MaxRequestBatchSize)
                     {
-                        yield return pending.ToArray();
+                        groups.Add(pending.ToArray());
                         pending.Clear();
                     }
                 }
             }
         }
+
         if (pending.Count > 0)
-            yield return pending.ToArray();
+        {
+            groups.Add(pending.ToArray());
+        }
+
+        return (groups, skippedRepeats);
+    }
+
+    private static IBoardModel ApplyReply(IBoardService service, IBoardModel root, MoveSequenceModel sequence)
+    {
+        var reply = root.DeepClone();
+        foreach (var step in sequence.Moves)
+        {
+            service.MoveCheckerTo(reply, step.From, step.To, true);
+        }
+
+        return reply;
     }
 
     private sealed class DuplicateInputObserver(INeuralEvalService inner) : INeuralEvalService

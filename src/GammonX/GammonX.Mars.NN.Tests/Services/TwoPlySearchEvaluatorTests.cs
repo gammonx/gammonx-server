@@ -58,7 +58,8 @@ namespace GammonX.Mars.NN.Tests.Services
         [Fact]
         public async Task ScoresRepliesInFullBatchesAfterRestoringTheWorkingBoard()
         {
-            var harness = CreateHarness(_ => [CreateSequence(1), CreateSequence(2)]);
+            // two distinct replies per roll, so no position repeats and every reply is a row
+            var harness = CreateHarness(rolls => [CreateSequence(RollKey(rolls) * 10 + 1), CreateSequence(RollKey(rolls) * 10 + 2)]);
             var batchSizes = new List<int>();
             IBoardModel? working = null;
             var evaluator = new TwoPlySearchEvaluator(harness.BoardService.Object, board => working = CloneBoard(board));
@@ -69,13 +70,21 @@ namespace GammonX.Mars.NN.Tests.Services
                 {
                     await Task.Yield();
                     var markers = positions.Select(position => position.Features![0]).ToArray();
-                    Assert.Equal(Enumerable.Range(0, positions.Count).Select(index => (float)(index % 2 + 1)), markers);
+                    Assert.Equal(Enumerable.Range(0, positions.Count).Select(index => (float)(index % 2 + 1)), markers.Select(marker => marker % 10));
                     Assert.Equal(0, working!.Fields[0]);
                     batchSizes.Add(positions.Count);
                     return markers.Select(marker => new EvalResult(marker, null)).ToArray();
                 }, TestContext.Current.CancellationToken);
 
-            Assert.Equal(-2d, score.Equity, 10);
+            var expected = 0d;
+            for (var die1 = 1; die1 <= 6; die1++)
+            {
+                for (var die2 = die1; die2 <= 6; die2++)
+                {
+                    expected -= (die1 == die2 ? 1d : 2d) * ((die1 * 10 + die2) * 10 + 2) / 36d;
+                }
+            }
+            Assert.Equal(expected, score.Equity, 10);
             Assert.Equal(new[] { 32, 10 }, batchSizes);
             Assert.Equal(0, working!.Fields[0]);
             Assert.Equal(0, harness.Fields[0]);
@@ -128,7 +137,8 @@ namespace GammonX.Mars.NN.Tests.Services
                 });
 
             Assert.Equal(-7d, score.Equity, 10);
-            Assert.Equal(21, perspectives.Count);
+            // every passing roll scores the same root position, so it is scored once
+            Assert.Single(perspectives);
             Assert.All(perspectives, perspective => Assert.Equal(expectedOpponentIsWhite, perspective));
             Assert.Equal(7, harness.Fields[0]);
             Assert.Empty(harness.UndoneMoves);
@@ -213,6 +223,11 @@ namespace GammonX.Mars.NN.Tests.Services
                     return Task.FromResult(scores);
                 },
                 TestContext.Current.CancellationToken);
+        }
+
+        private static int RollKey(int[] rolls)
+        {
+            return rolls.Length == 4 ? rolls[0] * 11 : rolls[0] * 10 + rolls[1];
         }
 
         private static IBoardModel CloneBoard(IBoardModel board)

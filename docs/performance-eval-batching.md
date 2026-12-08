@@ -34,11 +34,13 @@ Runtime differences between ONNX Runtime and TorchSharp are recorded in
   0.25 vCPU, the cost per row does not depend on the batch size.
 - **Threads.** Two intra-op threads are slower per row than one, even in
   wall time. Production keeps one thread.
-- **Duplicate rows.** 7–11 % of the feature rows within one 2-ply root
-  candidate repeat an earlier row of the same candidate; across root
-  candidates almost none do (6 of 104,291 rows on board 1). A cache is not
-  pursued: across candidates it would cost more lookup time than it saves and
-  need 22–84 MB of keys per search.
+- **Duplicate rows.** 7–11 % of the reply positions within one 2-ply root
+  candidate repeat an earlier position of the same candidate. Since
+  2026-12-08 the search scores each distinct position once, which saves
+  4–6 % CPU with identical results. Across root candidates almost no rows
+  repeat (6 of 104,291 on board 1); a cache across candidates is not pursued,
+  because it would cost more lookup time than it saves and need 22–84 MB of
+  keys per search.
 - **Larger batches across candidates: rejected.** A 128-row worker with
   96-row requests streamed across root candidates saves 6–8 % CPU of a 2-ply
   evaluation on a fast core. It fails the fairness gate under the production
@@ -186,6 +188,28 @@ per row on CPU 2. On board 1 a cache shared by all candidates would save
 2-ply evaluation, and it would hold 84 MB of keys per concurrent search
 against the 500 MB container limit. It is not pursued. Only the Backgammon
 model was measured.
+
+### Repeated positions within a candidate
+
+Since 2026-12-08, `TwoPlySearchEvaluator` scores each distinct opponent reply
+position of a root candidate once (`ReplyPositionIndex`). The key holds the
+fields, pins, bar and bear-off counts: the only state the evaluation reads that
+replies change. Every reply takes the score of its position, and the best
+reply per roll is still chosen in generation order, so ties resolve as before.
+
+| Board | Rows before → after | CPU 2: wall / CPU, median of 8 paired rounds | New faster in |
+|---|---|---|---|
+| 1 | 104,291 → 96,948 (-7.0 %) | -3.2 % / -3.8 % | 7 of 8 rounds |
+| 2 | 28,008 → 25,044 (-10.6 %) | -4.9 % / -6.3 % | 8 of 8 rounds |
+| 3 | 61,717 → 56,925 (-7.8 %) | -4.9 % / -6.2 % | 7 of 8 rounds |
+
+Every candidate equity and the selected move stayed bit-identical, on the host
+and in the 0.25 vCPU container. In the container the timing samples varied by
+±15 % between rounds and do not separate the change; the mixed fairness run
+(two concurrent board 1 searches with probes) used 5.7 % less CPU (28.1 →
+26.5 s), with unchanged probe latencies (single-row median 7.8 → 7.7 ms, Hard
+median 215 → 218 ms). The fixtures contain no passes; all repeats come from
+different rolls that reach the same position.
 
 ## Rejected change
 

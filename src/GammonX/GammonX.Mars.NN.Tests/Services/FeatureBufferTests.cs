@@ -60,9 +60,10 @@ public class FeatureBufferTests
     }
 
     [Theory]
-    [InlineData("pass", 21)]
+    // the 21 passing rolls share one position; the mixed board reaches three distinct non-terminal positions
+    [InlineData("pass", 1)]
     [InlineData("terminal", 0)]
-    [InlineData("mixed", 5)]
+    [InlineData("mixed", 3)]
     public async Task ReusePreservesPassAndTerminalRowMapping(string scenario, int expectedRows)
     {
         var reference = await Evaluate();

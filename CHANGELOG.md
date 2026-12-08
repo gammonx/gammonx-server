@@ -4,6 +4,8 @@
 - mars 2-ply search keeps a single evaluation path: sequential candidates, batches filled across rolls, one reused working board and per-search feature buffers (unchanged default behavior)
 	- removed the opt-in switches `ParallelCandidateCount`, `BatchAcrossRolls`, `ReuseReplyBoard` and `ReuseFeatureBuffers` and the clone-per-reply search
 	- 1-ply evaluations (Easy, Medium, Hard) predict their candidates in batches of up to 32 rows instead of one forward pass per candidate
+	- 2-ply evaluations score each distinct opponent reply position of a root candidate once: 7–11 % fewer rows, identical results, about 4–6 % less CPU
+	- performance harness: `nn cold-start-requests`, and `nn input-reuse` reports duplicates across root candidates, pass rows and skipped repeats
 	- performance harness: `nn eval --iterations N` and `GAMMONX_PERF_LEVEL` for `nn cpu-case`
 	- performance harness: `nn forward-sweep`, `GAMMONX_PERF_AFFINITY` (processor pinning) and a Hard probe in `nn inference`; recorded the evaluation batching study, the inference batch size stays at 32 rows
 	- removed the `nn candidate-windows`, `nn roll-batching` and `nn window-case` benchmarks and the `gammonx.evaluation.candidates.active`, `gammonx.evaluation.replies.retained` and `gammonx.evaluation.features.retained` metrics
