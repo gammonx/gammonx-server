@@ -506,14 +506,14 @@ public class BatchEvaluationTests
         var seenPositions = new HashSet<string>();
         var expected = ReferenceReplies(boards, board, !rootIsWhite)
             .Where(entry => seenPositions.Add(JsonConvert.SerializeObject(entry.Reply.ToContract(false))))
-            .Select(entry => Snapshot(entry.Reply))
+            .Select(entry => Position(entry.Reply))
             .ToList();
         var actual = new List<string>();
         IBoardModel? working = null;
         var evaluator = new TwoPlySearchEvaluator(boards, position => working = position.DeepClone(), 4);
         await evaluator.EvaluateAsync(board, rootIsWhite, (position, _) =>
         {
-            actual.Add(Snapshot(position));
+            actual.Add(Position(position));
             return new PreparedPosition([0]);
         }, async positions =>
         {
@@ -524,6 +524,10 @@ public class BatchEvaluationTests
         Assert.NotEmpty(expected);
         Assert.Equal(expected, actual);
         Assert.Equal(original, Snapshot(board));
+
+        // replies are applied without history, so they are compared by their position; the boards the search works on
+        // must keep their history
+        static string Position(IBoardModel position) => JsonConvert.SerializeObject(position.ToContract(false));
 
         static string Snapshot(IBoardModel position) => JsonConvert.SerializeObject(new
         {

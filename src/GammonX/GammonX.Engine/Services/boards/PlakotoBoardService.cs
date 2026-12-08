@@ -1,6 +1,7 @@
 ﻿using GammonX.Models.Contracts;
 
 using GammonX.Engine.Models;
+using GammonX.Engine.Board;
 
 using GammonX.Models.Enums;
 
@@ -25,56 +26,43 @@ namespace GammonX.Engine.Services
         }
 
         // <inheritdoc />
-        public override void MoveCheckerTo(IBoardModel model, int from, int to, bool isWhite)
+        protected override void ApplyMove(IBoardModel model, int from, int to, bool isWhite, bool recordHistory)
         {
-            var pinModel = model as IPinModel;
             // we do not have to check for pinned checker if the move bears the moving checker off
-            if (!IsBearOffMove(model, to ,isWhite))
+            if (!IsBearOffMove(model, to, isWhite) && model is IPinModel)
             {
-				if (pinModel != null)
-				{
-					// we check if we would pin an opponents checker with this move
-					EvaluatePinnedCheckers(model, to, isWhite);
-				}
-			}
+                // we check if we would pin an opponents checker with this move
+                EvaluatePinnedCheckers(model, to, isWhite);
+            }
 
-            base.MoveCheckerTo(model, from, to, isWhite);
+            base.ApplyMove(model, from, to, isWhite, recordHistory);
         }
 
 		// <inheritdoc />
 		public override bool CanBearOffChecker(IBoardModel model, int from, int roll, bool isWhite)
 		{
+            // a color with a pinned checker cannot bear off
             if (model is IPinModel pinModel)
             {
-                if (isWhite)
+                foreach (var pinned in pinModel.PinnedFields)
                 {
-                    var pinnedWhiteCheckers = pinModel.PinnedFields.FirstOrDefault(pf => pf < 0);
-                    if (pinnedWhiteCheckers != default(int))
+                    if (BoardView.CheckerCount(pinned, isWhite) > 0)
                     {
                         return false;
                     }
                 }
-                else
-                {
-					var pinnedBlackCheckers = pinModel.PinnedFields.FirstOrDefault(pf => pf > 0);
-					if (pinnedBlackCheckers != default(int))
-					{
-						return false;
-					}
-				}
             }
 
             return base.CanBearOffChecker(model, from, roll, isWhite);
 		}
 
         // <inheritdoc />
-        protected override void PerformMoveCheckerTo(IBoardModel model, int from, int to, bool isWhite)
+        protected override void PerformMoveCheckerTo(IBoardModel model, int from, int to, bool isWhite, bool recordHistory)
         {
-            base.PerformMoveCheckerTo(model, from, to, isWhite);
+            base.PerformMoveCheckerTo(model, from, to, isWhite, recordHistory);
 
             // we need to check for unpinned checkers here so that the undo move method calls it
-            var pinModel = model as IPinModel;
-            if (pinModel != null)
+            if (model is IPinModel)
             {
                 // we check if we would unpin an opponents checker with this move
                 EvaluateUnPinnedCheckers(model, from, isWhite);
@@ -132,7 +120,7 @@ namespace GammonX.Engine.Services
             // when a checker arrives at a field where an opponent's checker was previously
             // unpinned (during a forward move), the field value will be 0 (one white + one black
             // cancel out). In that case we must re-pin the opponent's checker.
-            if (model.Fields[to] == 0 && model is IPinModel pinModel)
+            if (model.Fields[to] == 0 && model is IPinModel)
             {
                 PinChecker(model, to, isWhite);
             }

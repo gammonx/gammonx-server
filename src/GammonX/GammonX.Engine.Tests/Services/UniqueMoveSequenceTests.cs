@@ -251,7 +251,7 @@ public class UniqueMoveSequenceTests
                         canMove = true;
                         var to = bearOff
                             ? (isWhite ? BoardPositions.BearOffWhite : BoardPositions.BearOffBlack)
-                            : position.MoveOperator(isWhite, from, die);
+                            : position.Geometry.Of(isWhite).Destination(from, die);
                         var child = position.DeepClone();
                         service.MoveCheckerTo(child, from, to, isWhite);
                         var sequence = current.DeepClone();

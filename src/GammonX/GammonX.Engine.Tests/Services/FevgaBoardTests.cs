@@ -272,22 +272,22 @@ namespace GammonX.Engine.Tests.Services
 			var service = BoardServiceFactory.Create(GameModus.Fevga);
 			var board = service.CreateBoard();
             // white checkers
-            var roll = board.RecoverRollOperator(true, 0, 5);
+            var roll = board.Geometry.Of(true).RecoverRoll(0, 5);
             Assert.Equal(5, roll);
-            roll = board.RecoverRollOperator(true, 17, 23);
+            roll = board.Geometry.Of(true).RecoverRoll(17, 23);
             Assert.Equal(6, roll);
-            roll = board.RecoverRollOperator(true, BoardPositions.HomeBarWhite, 5);
+            roll = board.Geometry.Of(true).RecoverRoll(BoardPositions.HomeBarWhite, 5);
             Assert.Equal(6, roll);
-            roll = board.RecoverRollOperator(true, 18, BoardPositions.BearOffWhite);
+            roll = board.Geometry.Of(true).RecoverRoll(18, BoardPositions.BearOffWhite);
             Assert.Equal(6, roll);
             // black checkers
-            roll = board.RecoverRollOperator(false, 18, 0);
+            roll = board.Geometry.Of(false).RecoverRoll(18, 0);
             Assert.Equal(6, roll);
-            roll = board.RecoverRollOperator(false, 5, 11);
+            roll = board.Geometry.Of(false).RecoverRoll(5, 11);
             Assert.Equal(6, roll);
-            roll = board.RecoverRollOperator(false, BoardPositions.HomeBarBlack, 17);
+            roll = board.Geometry.Of(false).RecoverRoll(BoardPositions.HomeBarBlack, 17);
             Assert.Equal(6, roll);
-            roll = board.RecoverRollOperator(false, 6, BoardPositions.BearOffBlack);
+            roll = board.Geometry.Of(false).RecoverRoll(6, BoardPositions.BearOffBlack);
             Assert.Equal(6, roll);
 		}
     }

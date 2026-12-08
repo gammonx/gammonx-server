@@ -3,6 +3,7 @@ using GammonX.Mars.NN.Models;
 using GammonX.Engine.Models;
 
 using GammonX.Engine.Services;
+using GammonX.Engine.Board;
 
 namespace GammonX.Mars.NN.Services
 {
@@ -13,20 +14,22 @@ namespace GammonX.Mars.NN.Services
         private readonly IBoardService _boardService;
         private readonly Func<IBoardModel, IBoardModel> _cloneBoard;
         private readonly int _maxBatchSize;
-        private readonly ReplyPositionIndex _positionIndex;
+        private readonly PositionIndex _positionIndex;
+        // replies are applied without history and undone from this log
+        private readonly MoveUndoLog _undoLog = new();
 
         public TwoPlySearchEvaluator(
             IBoardService boardService,
             Func<IBoardModel, IBoardModel>? cloneBoard = null,
             int maxBatchSize = 32,
-            ReplyPositionIndex? positionIndex = null)
+            PositionIndex? positionIndex = null)
         {
             _boardService = boardService ?? throw new ArgumentNullException(nameof(boardService));
             _cloneBoard = cloneBoard ?? (board => board.DeepClone());
             ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxBatchSize);
             _maxBatchSize = maxBatchSize;
             // a search shares one index across its root candidates, so the storage is reused
-            _positionIndex = positionIndex ?? new ReplyPositionIndex();
+            _positionIndex = positionIndex ?? new PositionIndex();
         }
 
         /// <summary>
@@ -101,7 +104,7 @@ namespace GammonX.Mars.NN.Services
                                 // we first execute the given move sequence
                                 foreach (var move in sequence.Moves)
                                 {
-                                    _boardService.MoveCheckerTo(working, move.From, move.To, opponentIsWhite);
+                                    _boardService.ApplyLegalMove(working, move.From, move.To, opponentIsWhite, _undoLog);
                                     applied++;
                                 }
                                 // we prepare the feature vectors of a new position
@@ -112,7 +115,7 @@ namespace GammonX.Mars.NN.Services
                                 // we undo the moves on the working board and restore it to the original state
                                 for (var index = applied - 1; index >= 0; index--)
                                 {
-                                    _boardService.UndoMove(working, sequence.Moves[index], opponentIsWhite);
+                                    _boardService.UndoLegalMove(working, _undoLog);
                                 }
                             }
 

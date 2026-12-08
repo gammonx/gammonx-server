@@ -1,4 +1,5 @@
 using GammonX.Engine.Models;
+using GammonX.Engine.Board;
 
 namespace GammonX.Mars.NN.Features
 {
@@ -13,7 +14,7 @@ namespace GammonX.Mars.NN.Features
 
         private static uint RemainingPath(IBoardModel board, bool isWhite)
         {
-            var view = new FeatureView(board, isWhite);
+            var view = new BoardView(board, isWhite);
             var rearDistance = view.RearDistance();
 
             // Every other remaining checker follows a suffix of the rearmost checkers path.

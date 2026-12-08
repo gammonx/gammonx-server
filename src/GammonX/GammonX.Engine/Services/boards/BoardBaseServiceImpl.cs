@@ -1,6 +1,8 @@
 using GammonX.Models.Contracts;
 
 using GammonX.Diagnostics.Engine;
+
+using GammonX.Engine.Board;
 using GammonX.Engine.History;
 using GammonX.Engine.Models;
 
@@ -13,7 +15,14 @@ namespace GammonX.Engine.Services
     /// </summary>
     internal abstract class BoardBaseServiceImpl : IBoardService
     {
-        private readonly MoveSequenceModelComparer _moveSequenceModelComparer = new();
+        /// <summary>
+        /// The largest number of fields a color can move from: the bar and every board point.
+        /// </summary>
+        protected const int MaxMoveableFields = 25;
+
+        // traversal storage is cached per thread, so that services stay stateless and steady-state calls reuse it
+        [ThreadStatic]
+        private static Traversal? _cachedTraversal;
 
         // <inheritdoc />
         public abstract GameModus Modus { get; }
@@ -32,22 +41,25 @@ namespace GammonX.Engine.Services
         {
             var sequences = GetLegalMoveSequences(model, isWhite, rolls);
             var moves = ConvertToFlattenedMoves(sequences, model, isWhite);
-            return moves.Select(m => new ValueTuple<int, int>(m.From, m.To)).ToArray();
+            return moves.Select(m => (m.From, m.To)).ToArray();
         }
 
         // <inheritdoc />
         public MoveSequenceModel[] GetLegalMoveSequences(IBoardModel model, bool isWhite, params int[] rolls)
         {
-            var sortedRolls = rolls.ToList();
-            sortedRolls.Sort();
-            var results = new List<MoveSequenceModel>();
+            var traversal = RentTraversal(model, isWhite, rolls, CancellationToken.None);
+            try
+            {
+                // gameplay needs every ordering, so positions are not deduplicated
+                ExploreAllOrderings(traversal);
 
-            ExploreSequencesRecursively(model, isWhite, sortedRolls, [], [], results);
-
-            // We may return moves which lead to the same end board, but do not want to return exact identical move sequences
-            var allowed = FilterSequencesByDiceRules(results, rolls);
-            var unique = allowed.ToHashSet(_moveSequenceModelComparer);
-            return unique.ToArray();
+                // We may return moves which lead to the same end board, but do not want to return exact identical move sequences
+                return SelectAllowedSequences(traversal, rolls);
+            }
+            finally
+            {
+                ReturnTraversal(traversal);
+            }
         }
 
         // <inheritdoc />
@@ -57,34 +69,45 @@ namespace GammonX.Engine.Services
 
             using var measurement = EvaluationMetrics.Measure(EvaluationMetrics.MoveGeneration);
 
-            var sequences = GetSequencesForUniqueBoards(model, isWhite, rolls, out var rawSequenceCount, cancellationToken);
-            var allowed = FilterSequencesByDiceRules(sequences, rolls);
-            var unique = allowed.ToHashSet(_moveSequenceModelComparer);
+            MoveSequenceModel[] unique;
+            var traversal = RentTraversal(model, isWhite, rolls, cancellationToken);
+            try
+            {
+                // With identical dice, remaining count and position fully identify a subtree.
+                traversal.UseRepeatedStates = model is BoardBaseImpl
+                    && traversal.RollCount > 2
+                    && traversal.Rolls[0] == traversal.Rolls[traversal.RollCount - 1];
 
-            EvaluationMetrics.RecordSequences(rawSequenceCount, unique.Count);
+                ExploreUniqueEndPositions(traversal);
+                unique = SelectAllowedSequences(traversal, rolls);
+                EvaluationMetrics.RecordSequences(traversal.RawSequenceCount, unique.Length);
+            }
+            finally
+            {
+                ReturnTraversal(traversal);
+            }
 
             cancellationToken.ThrowIfCancellationRequested();
 
-            return unique.ToArray();
+            return unique;
         }
 
         // <inheritdoc />
-        public bool ExploreLegalMoveSequences(IBoardModel model, bool isWhite, int[] rolls, Func<IReadOnlyList<MoveModel>, bool> callback)
+        public bool ExploreLegalMoveSequences<TVisitor>(IBoardModel model, bool isWhite, int[] rolls, ref TVisitor visitor)
+            where TVisitor : struct, IMoveSequenceVisitor
         {
-            var sortedRolls = rolls.ToList();
-            sortedRolls.Sort();
-            int maxDepthSeen = 0;
-            bool satisfied = false;
-            ExploreWithCallback(
-                model,
-                isWhite,
-                sortedRolls,
-                new List<MoveModel>(),
-                sortedRolls.Count,
-                callback,
-                ref maxDepthSeen,
-                ref satisfied);
-            return satisfied;
+            var traversal = RentTraversal(model, isWhite, rolls, CancellationToken.None);
+            try
+            {
+                var maxDepthSeen = 0;
+                var satisfied = false;
+                ExploreWithVisitor(traversal, ref visitor, ref maxDepthSeen, ref satisfied);
+                return satisfied;
+            }
+            finally
+            {
+                ReturnTraversal(traversal);
+            }
         }
 
         /// <inheritdoc />
@@ -94,7 +117,10 @@ namespace GammonX.Engine.Services
             {
                 return false;
             }
-            foreach (var from in GetMoveableCheckerFields(model, isWhite))
+
+            Span<int> moveable = stackalloc int[MaxMoveableFields];
+            var moveableCount = GetMoveableCheckerFields(model, isWhite, moveable);
+            foreach (var from in moveable[..moveableCount])
             {
                 foreach (var roll in rolls)
                 {
@@ -110,7 +136,7 @@ namespace GammonX.Engine.Services
         /// <inheritdoc />
         public MoveSequenceModel? ResolveMoveSequence(IBoardModel model, bool isWhite, int from, int to, params int[] rolls)
         {
-            if (rolls.Length == 0 || !GetMoveableCheckerFields(model, isWhite).Contains(from))
+            if (rolls.Length == 0 || !IsMoveableCheckerField(model, isWhite, from))
             {
                 return null;
             }
@@ -118,6 +144,7 @@ namespace GammonX.Engine.Services
             var remaining = rolls.Order().ToList();
             var highest = remaining[^1];
             var board = model.CloneForMoveGeneration();
+            var undoLog = new MoveUndoLog();
             var path = new MoveSequenceModel();
             DiceUse? requiredUse = null;
 
@@ -139,17 +166,16 @@ namespace GammonX.Engine.Services
                     {
                         continue;
                     }
-                    
+
                     // we se next as the step in between before reaching to
                     if (!TryGetDestination(board, isWhite, position, die, out var next) || (singleStep && next != to))
                     {
                         continue;
                     }
 
-                    var move = new MoveModel(position, next);
-                    MoveCheckerTo(board, position, next, isWhite);
+                    ApplyStep(board, position, next, isWhite, undoLog);
                     remaining.RemoveAt(i);
-                    path.Moves.Add(move);
+                    path.Moves.Add(new MoveModel(position, next));
                     path.UsedDices.Add(die);
 
                     if (next == to)
@@ -159,7 +185,7 @@ namespace GammonX.Engine.Services
                             return true;
                         }
                     }
-                    else if (remaining.Count > 0 && GetMoveableCheckerFields(board, isWhite).Contains(next) && FindPath(next, singleStep: false))
+                    else if (remaining.Count > 0 && IsMoveableCheckerField(board, isWhite, next) && FindPath(next, singleStep: false))
                     {
                         return true;
                     }
@@ -167,7 +193,7 @@ namespace GammonX.Engine.Services
                     path.Moves.RemoveAt(path.Moves.Count - 1);
                     path.UsedDices.RemoveAt(path.UsedDices.Count - 1);
                     remaining.Insert(i, die);
-                    UndoMove(board, move, isWhite);
+                    UndoStep(board, undoLog);
                 }
 
                 return false;
@@ -175,14 +201,14 @@ namespace GammonX.Engine.Services
 
             bool TurnAllowsPrefix()
             {
-                var use = BestDiceUse(board, isWhite, remaining, highest, path.UsedDices.Contains(highest));
+                var use = BestDiceUse(board, isWhite, remaining, highest, path.UsedDices.Contains(highest), undoLog);
                 if (use == DiceUse.All)
                 {
                     return true;
                 }
 
                 // Only a partial continuation needs comparison with alternatives from the root.
-                requiredUse ??= BestDiceUse(model.CloneForMoveGeneration(), isWhite, rolls.Order().ToList(), highest, false);
+                requiredUse ??= BestDiceUse(model.CloneForMoveGeneration(), isWhite, rolls.Order().ToList(), highest, false, undoLog);
                 return use == requiredUse;
             }
         }
@@ -190,12 +216,23 @@ namespace GammonX.Engine.Services
         // <inheritdoc />
         public virtual bool CanMoveChecker(IBoardModel model, int from, int roll, bool isWhite)
         {
+            // in variants that require it, checkers on the bar have to enter before any other checker moves
+            var mustEnterFirst = model is IHomeBarModel { MustEnterFromHomebar: true }
+                && model.MustEnterFromHomeBar(isWhite)
+                && !model.EntersFromHomeBar(from, isWhite);
+            
+            if (mustEnterFirst)
+            {
+                return false;
+            }
+
             if (CanBearOffChecker(model, from, roll, isWhite))
             {
                 return true;
             }
 
-            var newPosition = model.MoveOperator(isWhite, from, roll);
+            var geometry = model.Geometry.Of(isWhite);
+            var newPosition = geometry.Destination(from, roll);
             return model.CanMove(from, newPosition, isWhite);
         }
 
@@ -208,30 +245,33 @@ namespace GammonX.Engine.Services
         // <inheritdoc />
         public virtual void MoveCheckerTo(IBoardModel model, int from, int to, bool isWhite)
         {
-            var roll = model.RecoverRollOperator(isWhite, from, to);
+            var roll = model.Geometry.Of(isWhite).RecoverRoll(from, to);
             if (!CanMoveChecker(model, from, roll, isWhite))
             {
                 throw new InvalidOperationException($"The given move from '{from}' to '{to}' is illegal for the current board state");
             }
 
-            var moveEvent = HistoryEventFactory.CreateMoveEvent(isWhite, new MoveModel(from, to));
+            var moveEvent = HistoryEventFactory.CreateMoveEvent(isWhite, from, to);
             var editableHistory = (IEditableBoardHistory)model.History;
             editableHistory.Add(moveEvent);
 
-            PerformMoveCheckerTo(model, from, to, isWhite);
+            ApplyMove(model, from, to, isWhite, recordHistory: true);
         }
 
         // <inheritdoc />
         public void UndoMove(IBoardModel model, MoveModel moveToUndo, bool isWhite)
         {
             // we simply invert to move
-            PerformMoveCheckerTo(model, moveToUndo.To, moveToUndo.From, isWhite);
+            PerformMoveCheckerTo(model, moveToUndo.To, moveToUndo.From, isWhite, recordHistory: true);
 
             var editableHistory = (IEditableBoardHistory)model.History;
             if (model.History.TryPeekLast(out var lastEvent) && lastEvent?.Type == HistoryEventType.Hit)
             {
-                var hitEvent = lastEvent.Value.GetValue() as Tuple<int, int>;
-                var hitFieldIndex = hitEvent?.Item1;
+                // the engine's own hit values expose the field without allocating the value tuple
+                var hitFieldIndex = lastEvent.Value is HitEventValueImpl hit
+                    ? hit.Field
+                    : (lastEvent.Value.GetValue() as Tuple<int, int>)?.Item1;
+                
                 // we undo the hit by moving the checker back to the field and removing it from the home bar
                 if (model is IHomeBarModel homeBarModel && hitFieldIndex != null)
                 {
@@ -245,6 +285,7 @@ namespace GammonX.Engine.Services
                         model.Fields[hitFieldIndex.Value] += 1;
                     }
                 }
+                
                 editableHistory.TryRemoveLast();
             }
 
@@ -260,7 +301,7 @@ namespace GammonX.Engine.Services
 
             try
             {
-                var newPosition = model.MoveOperator(isWhite, from, roll);
+                var newPosition = model.Geometry.Of(isWhite).Destination(from, roll);
                 MoveCheckerTo(model, from, newPosition, isWhite);
                 return true;
             }
@@ -287,108 +328,61 @@ namespace GammonX.Engine.Services
             editableHistory.Add(cubeEvent);
         }
 
+        // <inheritdoc />
+        void IBoardService.ApplyLegalMove(IBoardModel model, int from, int to, bool isWhite, MoveUndoLog undoLog)
+        {
+            ApplyStep(model, from, to, isWhite, undoLog);
+        }
+
+        // <inheritdoc />
+        void IBoardService.UndoLegalMove(IBoardModel model, MoveUndoLog undoLog)
+        {
+            UndoStep(model, undoLog);
+        }
+
         /// <summary>
         /// Evaluates all proper <c>from</c> checker fields for the given player and board.
         /// </summary>
         /// <param name="model">Model to operate on.</param>
         /// <param name="isWhite">Indicating if white or black is moving.</param>
-        /// <returns>A list of indexes of fields which are moveable.</returns>
-        protected virtual IEnumerable<int> GetMoveableCheckerFields(IBoardModel model, bool isWhite)
+        /// <param name="destination">Receives the moveable fields; needs room for <see cref="MaxMoveableFields"/> entries.</param>
+        /// <returns>The number of moveable fields written to <paramref name="destination"/>.</returns>
+        protected virtual int GetMoveableCheckerFields(IBoardModel model, bool isWhite, Span<int> destination)
         {
-            var moveableCheckers = new List<int>();
+            var count = 0;
             var homebarCount = GetHomeBarCount(model, isWhite);
             if (homebarCount > 0 && model is IHomeBarModel homeBarModel)
             {
                 // if the player has checkers on the home bar, they can only move those checkers
-                int startPoint = isWhite ? homeBarModel.StartIndexWhite : homeBarModel.StartIndexBlack;
-                moveableCheckers.Add(startPoint);
+                destination[count++] = isWhite ? homeBarModel.StartIndexWhite : homeBarModel.StartIndexBlack;
 
                 if (!homeBarModel.MustEnterFromHomebar)
                 {
-                    AddMoveableCheckersFromFields(model, isWhite, moveableCheckers);
+                    count = AddMoveableCheckersFromFields(model, isWhite, destination, count);
                 }
             }
             else
             {
-                AddMoveableCheckersFromFields(model, isWhite, moveableCheckers);
+                count = AddMoveableCheckersFromFields(model, isWhite, destination, count);
             }
 
-            return moveableCheckers;
+            return count;
         }
 
         /// <summary>
-        /// Evaluates if a checker on the target field is hit by the current move.
+        /// Applies the board changes of a validated move.
         /// </summary>
         /// <remarks>
-        /// Can be overridden in derived classes to implement specific logic for determining a hit.
+        /// Variants that change the board before the move itself, such as pinning in Plakoto, override this method.
         /// </remarks>
         /// <param name="model">Model to operate on.</param>
-        /// <param name="from">From move position.</param>
-        /// <param name="to">To move position. Can contain an opponents checker.</param>
-        /// <param name="isWhite">Indicates if white or black checker.</param>
-        protected virtual void EvaluateHittedCheckers(IBoardModel model, int from, int to, bool isWhite)
+        /// <param name="from">The start position of the move.</param>
+        /// <param name="to">The target position of the move.</param>
+        /// <param name="isWhite">Indicates if a white or black checker is moved.</param>
+        /// <param name="recordHistory">Indicates whether a hit is recorded in the board history.</param>
+        protected virtual void ApplyMove(IBoardModel model, int from, int to, bool isWhite, bool recordHistory)
         {
-            // ignore undo last moves here
-            if (to == BoardPositions.HomeBarWhite || to == BoardPositions.HomeBarBlack)
-                return;
-
-            // we know that the opponents checker can be hit, otherwise the move could not have been made
-            if (isWhite)
-            {
-                // we detect a black checker on the target field
-                if (model.Fields[to] > 0)
-                {
-                    HitChecker(model, to, isWhite);
-                }
-            }
-            else
-            {
-                // we detect a white checker on the target field
-                if (model.Fields[to] < 0)
-                {
-                    HitChecker(model, to, isWhite);
-                }
-            }
-        }
-
-        /// <summary>
-        /// Is executed when a checker is hit by the current move.
-        /// </summary>
-        /// <remarks>
-        /// Can be overridden in derived classes to implement specific logic for hitting a checker.
-        /// </remarks>
-        /// <param name="model">Model to operate on.</param>
-        /// <param name="fieldIndex">Field index where the hit occurs.</param>
-        /// <param name="isWhite">Indicates if white or black checker.</param>
-        /// <exception cref="InvalidOperationException">Throws if given model does not support hitting.</exception>
-        protected virtual void HitChecker(IBoardModel model, int fieldIndex, bool isWhite)
-        {
-            if (model is IHomeBarModel homeBarModel)
-            {
-                if (isWhite)
-                {
-                    // we remove the black checker from the moveable fields array
-                    model.Fields[fieldIndex] -= 1;
-                    // and move it to the black home bar
-                    homeBarModel.AddToHomeBar(!isWhite, 1);
-                }
-                else
-                {
-                    // we remove the white checker from the moveable fields array
-                    model.Fields[fieldIndex] += 1;
-                    // and move it to the white home bar
-                    homeBarModel.AddToHomeBar(!isWhite, 1);
-                }
-
-                // we add a hit event to the game history in order to be able to undo the hit if necessary
-                var hitEvent = HistoryEventFactory.CreateHitEvent(!isWhite, fieldIndex);
-                var editableHistory = (IEditableBoardHistory)model.History;
-                editableHistory.Add(hitEvent);
-            }
-            else
-            {
-                throw new InvalidOperationException("Model does not support hitting checkers.");
-            }
+            PerformMoveCheckerTo(model, from, to, isWhite, recordHistory);
         }
 
         /// <summary>
@@ -407,10 +401,18 @@ namespace GammonX.Engine.Services
             return false;
         }
 
-        protected virtual void PerformMoveCheckerTo(IBoardModel model, int from, int to, bool isWhite)
+        /// <summary>
+        /// Changes the board for a move: bears off, hits, enters from the bar or moves between points.
+        /// </summary>
+        /// <param name="model">Model to operate on.</param>
+        /// <param name="from">The start position of the move.</param>
+        /// <param name="to">The target position of the move.</param>
+        /// <param name="isWhite">Indicates if a white or black checker is moved.</param>
+        /// <param name="recordHistory">Indicates whether a hit is recorded in the board history.</param>
+        protected virtual void PerformMoveCheckerTo(IBoardModel model, int from, int to, bool isWhite, bool recordHistory)
         {
             // we check first if the given from to move bears the checker off
-            if (CheckerBearedOff(model, from, to, isWhite))
+            if (CheckerBorneOff(model, from, to, isWhite))
             {
                 return;
             }
@@ -419,7 +421,7 @@ namespace GammonX.Engine.Services
             if (model is IHomeBarModel)
             {
                 // we check if we would hit an opponents checker with this move
-                EvaluateHittedCheckers(model, from, to, isWhite);
+                EvaluateHitCheckers(model, to, isWhite, recordHistory);
             }
 
             if (isWhite)
@@ -480,8 +482,9 @@ namespace GammonX.Engine.Services
         /// <param name="remaining">Sorted dice available after the candidate prefix.</param>
         /// <param name="highest">Highest die available at the start of the command.</param>
         /// <param name="usedHighest">Whether the prefix has already spent that die value.</param>
+        /// <param name="undoLog">Records the simulated moves.</param>
         /// <returns>The strongest attainable dice-use priority.</returns>
-        private DiceUse BestDiceUse(IBoardModel board, bool isWhite, List<int> remaining, int highest, bool usedHighest)
+        private DiceUse BestDiceUse(IBoardModel board, bool isWhite, List<int> remaining, int highest, bool usedHighest, MoveUndoLog undoLog)
         {
             if (remaining.Count == 0)
             {
@@ -494,6 +497,7 @@ namespace GammonX.Engine.Services
                 return CanUseAnyRoll(board, isWhite, remaining[0]) ? DiceUse.All : best;
             }
 
+            Span<CheckerMove> moves = stackalloc CheckerMove[MaxMoveableFields];
             for (var i = 0; i < remaining.Count; i++)
             {
                 var die = remaining[i];
@@ -502,13 +506,15 @@ namespace GammonX.Engine.Services
                     continue;
                 }
 
-                foreach (var move in GetMovesForDiceRoll(board, isWhite, die))
+                var moveCount = GetMovesForDiceRoll(board, isWhite, die, moves);
+                for (var moveIndex = 0; moveIndex < moveCount; moveIndex++)
                 {
-                    MoveCheckerTo(board, move.From, move.To, isWhite);
+                    var move = moves[moveIndex];
+                    ApplyStep(board, move.From, move.To, isWhite, undoLog);
                     remaining.RemoveAt(i);
-                    var use = BestDiceUse(board, isWhite, remaining, highest, usedHighest || die == highest);
+                    var use = BestDiceUse(board, isWhite, remaining, highest, usedHighest || die == highest, undoLog);
                     remaining.Insert(i, die);
-                    UndoMove(board, move, isWhite);
+                    UndoStep(board, undoLog);
 
                     if (use == DiceUse.All)
                     {
@@ -541,14 +547,50 @@ namespace GammonX.Engine.Services
             }
             if (CanMoveChecker(model, from, roll, isWhite))
             {
-                to = model.MoveOperator(isWhite, from, roll);
+                to = model.Geometry.Of(isWhite).Destination(from, roll);
                 return true;
             }
             to = default;
             return false;
         }
 
-        private static bool CheckerBearedOff(IBoardModel model, int from, int to, bool isWhite)
+        private static void EvaluateHitCheckers(IBoardModel model, int to, bool isWhite, bool recordHistory)
+        {
+            // ignore undo last moves here
+            if (to == BoardPositions.HomeBarWhite || to == BoardPositions.HomeBarBlack)
+            {
+                return;
+            }
+
+            // we know that the opponents checker can be hit, otherwise the move could not have been made
+            var opponentOnTarget = isWhite ? model.Fields[to] > 0 : model.Fields[to] < 0;
+            if (opponentOnTarget)
+            {
+                HitChecker(model, to, isWhite, recordHistory);
+            }
+        }
+
+        private static void HitChecker(IBoardModel model, int fieldIndex, bool isWhite, bool recordHistory)
+        {
+            if (model is not IHomeBarModel homeBarModel)
+            {
+                throw new InvalidOperationException("Model does not support hitting checkers.");
+            }
+
+            // we remove the opponent checker from the fields and move it to its home bar
+            model.Fields[fieldIndex] += isWhite ? -1 : 1;
+            homeBarModel.AddToHomeBar(!isWhite, 1);
+
+            // we add a hit event to the game history in order to be able to undo the hit if necessary
+            if (recordHistory)
+            {
+                var hitEvent = HistoryEventFactory.CreateHitEvent(!isWhite, fieldIndex);
+                var editableHistory = (IEditableBoardHistory)model.History;
+                editableHistory.Add(hitEvent);
+            }
+        }
+
+        private static bool CheckerBorneOff(IBoardModel model, int from, int to, bool isWhite)
         {
             if (isWhite)
             {
@@ -561,7 +603,8 @@ namespace GammonX.Engine.Services
                     return true;
                 }
                 // we need to handle undone bear offs
-                else if (from == BoardPositions.BearOffWhite)
+
+                if (from == BoardPositions.BearOffWhite)
                 {
                     // we add a negative checker to the old position
                     model.Fields[to] -= 1;
@@ -581,7 +624,8 @@ namespace GammonX.Engine.Services
                     return true;
                 }
                 // we need to handle undone bear offs
-                else if (from == BoardPositions.BearOffBlack)
+
+                if (from == BoardPositions.BearOffBlack)
                 {
                     // we add a positive checker from the old position
                     model.Fields[to] += 1;
@@ -602,265 +646,256 @@ namespace GammonX.Engine.Services
             return 0;
         }
 
-        private static void AddMoveableCheckersFromFields(IBoardModel model, bool isWhite, List<int> moveableCheckers)
+        private static int AddMoveableCheckersFromFields(IBoardModel model, bool isWhite, Span<int> destination, int count)
         {
-            for (int i = 0; i < model.Fields.Length; i++)
+            var fields = model.Fields;
+            for (var index = 0; index < fields.Length; index++)
             {
-                int pointValue = model.Fields[i];
-                if ((isWhite && pointValue < 0) || (!isWhite && pointValue > 0))
+                if (BoardView.CheckerCount(fields[index], isWhite) > 0)
                 {
-                    moveableCheckers.Add(i);
+                    destination[count++] = index;
                 }
             }
+
+            return count;
         }
 
-        private void ExploreSequencesRecursively(
-            IBoardModel board,
-            bool isWhite,
-            List<int> remainingRolls,
-            List<MoveModel> currentMoves,
-            List<int> usedDices,
-            List<MoveSequenceModel> results)
+        private bool IsMoveableCheckerField(IBoardModel model, bool isWhite, int field)
         {
-            var anyMovePossible = false;
+            Span<int> moveable = stackalloc int[MaxMoveableFields];
+            var count = GetMoveableCheckerFields(model, isWhite, moveable);
+            return moveable[..count].Contains(field);
+        }
 
-            for (int i = 0; i < remainingRolls.Count; i++)
+        private static Traversal RentTraversal(IBoardModel model, bool isWhite, int[] rolls, CancellationToken cancellationToken)
+        {
+            var traversal = _cachedTraversal ?? new Traversal();
+            // a nested call on the same thread gets its own storage
+            _cachedTraversal = null;
+            traversal.Begin(model, isWhite, rolls, cancellationToken);
+            return traversal;
+        }
+
+        private static void ReturnTraversal(Traversal traversal)
+        {
+            traversal.End();
+            _cachedTraversal = traversal;
+        }
+
+        private void ApplyStep(IBoardModel board, int from, int to, bool isWhite, MoveUndoLog undoLog)
+        {
+            undoLog.Push(MoveUndo.Capture(board, from, to));
+            ApplyMove(board, from, to, isWhite, recordHistory: false);
+        }
+
+        private static void UndoStep(IBoardModel board, MoveUndoLog undoLog)
+        {
+            undoLog.Pop().Restore(board);
+        }
+
+        private void ExploreAllOrderings(Traversal traversal)
+        {
+            Span<CheckerMove> moves = stackalloc CheckerMove[MaxMoveableFields];
+            var anyMovePossible = false;
+            var hasPrevious = false;
+            var previousDie = 0;
+
+            for (var i = 0; i < traversal.RollCount; i++)
             {
-                var die = remainingRolls[i];
-                // Equal dice produce identical subtrees, but different move orderings must be retained.
-                if (i > 0 && die == remainingRolls[i - 1])
+                if (traversal.IsUsed(i))
                 {
                     continue;
                 }
 
-                var possibleMoves = GetMovesForDiceRoll(board, isWhite, die);
-                if (possibleMoves.Count == 0)
+                var die = traversal.Rolls[i];
+                // Equal dice produce identical subtrees, but different move orderings must be retained.
+                var sameAsPrevious = hasPrevious && die == previousDie;
+                hasPrevious = true;
+                previousDie = die;
+                if (sameAsPrevious)
+                {
+                    continue;
+                }
+
+                var moveCount = GetMovesForDiceRoll(traversal.Board, traversal.IsWhite, die, moves);
+                if (moveCount == 0)
                 {
                     continue;
                 }
 
                 anyMovePossible = true;
 
-                foreach (var move in possibleMoves)
+                for (var moveIndex = 0; moveIndex < moveCount; moveIndex++)
                 {
-                    MoveCheckerTo(board, move.From, move.To, isWhite);
-
-                    remainingRolls.RemoveAt(i);
-                    currentMoves.Add(move);
-                    usedDices.Add(die);
+                    var move = moves[moveIndex];
+                    ApplyStep(traversal.Board, move.From, move.To, traversal.IsWhite, traversal.Undo);
+                    traversal.Push(i, move, die);
 
                     try
                     {
-                        ExploreSequencesRecursively(board, isWhite, remainingRolls, currentMoves, usedDices, results);
+                        ExploreAllOrderings(traversal);
                     }
                     finally
                     {
-                        usedDices.RemoveAt(usedDices.Count - 1);
-                        currentMoves.RemoveAt(currentMoves.Count - 1);
-                        remainingRolls.Insert(i, die);
-                        UndoMove(board, move, isWhite);
+                        traversal.Pop(i);
+                        UndoStep(traversal.Board, traversal.Undo);
                     }
                 }
             }
 
-            if (!anyMovePossible && currentMoves.Count > 0)
+            if (!anyMovePossible && traversal.Depth > 0)
             {
-                // Gameplay needs every ordering, so neither board snapshots nor position pruning are needed.
-                results.Add(CreateMoveSequence(currentMoves, usedDices));
+                traversal.Results.Add(traversal.CreateSequence());
             }
         }
 
-        private List<MoveSequenceModel> GetSequencesForUniqueBoards(
-            IBoardModel model,
-            bool isWhite,
-            int[] rolls,
-            out int rawSequenceCount,
-            CancellationToken cancellationToken)
+        private void ExploreUniqueEndPositions(Traversal traversal)
         {
-            var sortedRolls = rolls.ToList();
-            sortedRolls.Sort();
-            var results = new List<MoveSequenceModel>();
+            traversal.CancellationToken.ThrowIfCancellationRequested();
 
-            // We track seen board positions to avoid redundant exploration of identical board states.
-            var seen = new HashSet<(IBoardModel Position, DiceUse Use)>();
-            // We track repeated states separately for identical dice sequences to optimize traversal.
-            var repeatedStates = model is BoardBaseImpl && sortedRolls.Count > 2 && sortedRolls[0] == sortedRolls[^1]
-                ? new Dictionary<int, HashSet<IBoardModel>>()
-                : null;
-            // We track the total number of raw sequences explored, including duplicates.
-            rawSequenceCount = 0;
-
-            ExploreUniqueBoardsRecursively(model, isWhite, sortedRolls.LastOrDefault(), sortedRolls, [], [], results, seen, repeatedStates, ref rawSequenceCount, cancellationToken);
-
-            return results;
-        }
-
-        private void ExploreUniqueBoardsRecursively(
-            IBoardModel board,
-            bool isWhite,
-            int highest,
-            List<int> remainingRolls,
-            List<MoveModel> currentMoves,
-            List<int> usedDices,
-            List<MoveSequenceModel> results,
-            HashSet<(IBoardModel Position, DiceUse Use)> seen,
-            Dictionary<int, HashSet<IBoardModel>>? repeatedStates,
-            ref int rawSequenceCount,
-            CancellationToken cancellationToken)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-
-            if (repeatedStates != null && currentMoves.Count > 0 && remainingRolls.Count > 0 && board is BoardBaseImpl position)
+            var board = traversal.Board;
+            var remaining = traversal.RollCount - traversal.Depth;
+            if (traversal.UseRepeatedStates && traversal.Depth > 0 && remaining > 0 && board is BoardBaseImpl)
             {
-                // We check if this board position has already been encountered for the given remaining dice count.
-                // With identical dice, remaining count and position fully identify the subtree.
-                if (!repeatedStates.TryGetValue(remainingRolls.Count, out var positions))
-                {
-                    positions = new HashSet<IBoardModel>();
-                    repeatedStates.Add(remainingRolls.Count, positions);
-                }
-                // We can skip exploring this subtree
-                if (positions.Contains(board))
+                // We skip a subtree whose position was already explored with the same number of remaining dice.
+                traversal.RepeatedStates.GetOrAdd(board, remaining, out var newState);
+                if (!newState)
                 {
                     EvaluationMetrics.RecordReusedState();
                     return;
                 }
-                using (EvaluationMetrics.Measure(EvaluationMetrics.TraversalSnapshot))
-                {
-                    positions.Add(position.CreatePositionSnapshot());
-                }
             }
 
+            Span<CheckerMove> moves = stackalloc CheckerMove[MaxMoveableFields];
             var anyMovePossible = false;
+            var hasPrevious = false;
+            var previousDie = 0;
 
-            for (int i = 0; i < remainingRolls.Count; i++)
+            for (var i = 0; i < traversal.RollCount; i++)
             {
-                var die = remainingRolls[i];
-                // skip duplicate dice values — identical values at adjacent indices
-                // produce identical sub-trees since the remaining rolls stay sorted
-                if (i > 0 && die == remainingRolls[i - 1])
+                if (traversal.IsUsed(i))
                 {
                     continue;
                 }
 
-                var possibleMoves = GetMovesForDiceRoll(board, isWhite, die);
+                var die = traversal.Rolls[i];
+                // skip duplicate dice values — identical values at adjacent indices
+                // produce identical sub-trees since the remaining rolls stay sorted
+                var sameAsPrevious = hasPrevious && die == previousDie;
+                hasPrevious = true;
+                previousDie = die;
+                if (sameAsPrevious)
+                {
+                    continue;
+                }
 
-                if (possibleMoves.Count == 0)
+                var moveCount = GetMovesForDiceRoll(board, traversal.IsWhite, die, moves);
+                if (moveCount == 0)
                 {
                     continue;
                 }
 
                 anyMovePossible = true;
 
-                foreach (var move in possibleMoves)
+                for (var moveIndex = 0; moveIndex < moveCount; moveIndex++)
                 {
-                    cancellationToken.ThrowIfCancellationRequested();
+                    traversal.CancellationToken.ThrowIfCancellationRequested();
 
-                    MoveCheckerTo(board, move.From, move.To, isWhite);
-
-                    remainingRolls.RemoveAt(i);
-                    currentMoves.Add(move);
-                    usedDices.Add(die);
+                    var move = moves[moveIndex];
+                    ApplyStep(board, move.From, move.To, traversal.IsWhite, traversal.Undo);
+                    traversal.Push(i, move, die);
 
                     try
                     {
-                        ExploreUniqueBoardsRecursively(board, isWhite, highest, remainingRolls, currentMoves, usedDices, results, seen, repeatedStates, ref rawSequenceCount, cancellationToken);
+                        ExploreUniqueEndPositions(traversal);
                     }
                     finally
                     {
-                        usedDices.RemoveAt(usedDices.Count - 1);
-                        currentMoves.RemoveAt(currentMoves.Count - 1);
-                        remainingRolls.Insert(i, die);
-                        UndoMove(board, move, isWhite);
+                        traversal.Pop(i);
+                        UndoStep(board, traversal.Undo);
                     }
                 }
             }
 
-            if (!anyMovePossible && currentMoves.Count > 0)
+            if (!anyMovePossible && traversal.Depth > 0)
             {
-                rawSequenceCount++;
-                // we query with the live board, but retain only immutable snapshots as hash-set entries.
-                // Keep one representative per dice priority until whole-roll filtering.
+                traversal.RawSequenceCount++;
+                // Keep one representative per end position and dice priority until whole-roll filtering.
                 // Different dice can bear the same checker off into the same terminal position.
-                var use = remainingRolls.Count == 0 ? DiceUse.All : usedDices.Contains(highest) ? DiceUse.Highest : DiceUse.Partial;
-                if (seen.Contains((board, use)))
+                var use = remaining == 0 ? DiceUse.All : traversal.UsedDie(traversal.Highest) ? DiceUse.Highest : DiceUse.Partial;
+                traversal.Seen.GetOrAdd(board, (int)use, out var newEndPosition);
+                if (!newEndPosition)
                 {
                     return;
                 }
 
-                IBoardModel boardSnapshot;
-
-                using (EvaluationMetrics.Measure(EvaluationMetrics.GenerationClone))
-                {
-                    boardSnapshot = board is BoardBaseImpl terminalPosition
-                        ? terminalPosition.CreatePositionSnapshot()
-                        : (IBoardModel)((ICloneable)board).Clone();
-                }
-
-                seen.Add((boardSnapshot, use));
-
-                results.Add(CreateMoveSequence(currentMoves, usedDices));
+                traversal.Results.Add(traversal.CreateSequence());
             }
         }
 
-        private static MoveSequenceModel CreateMoveSequence(List<MoveModel> currentMoves, List<int> usedDices)
-        {
-            var sequence = new MoveSequenceModel();
-            sequence.Moves.AddRange(currentMoves);
-            sequence.UsedDices.AddRange(usedDices);
-            return sequence;
-        }
-
-        private void ExploreWithCallback(
-            IBoardModel board,
-            bool isWhite,
-            List<int> remainingRolls,
-            List<MoveModel> currentMoves,
-            int totalDices,
-            Func<IReadOnlyList<MoveModel>, bool> callback,
+        private void ExploreWithVisitor<TVisitor>(
+            Traversal traversal,
+            ref TVisitor visitor,
             ref int maxDepthSeen,
             ref bool satisfied)
+            where TVisitor : struct, IMoveSequenceVisitor
         {
             // we already found a satisfying move sequence at full depth, stop immediately
-            if (satisfied && maxDepthSeen == totalDices)
-                return;
-
-            bool anyMovePossible = false;
-
-            for (int i = 0; i < remainingRolls.Count; i++)
+            if (satisfied && maxDepthSeen == traversal.RollCount)
             {
-                int die = remainingRolls[i];
-                if (i > 0 && die == remainingRolls[i - 1])
-                    continue;
+                return;
+            }
 
-                var possibleMoves = GetMovesForDiceRoll(board, isWhite, die);
-                if (possibleMoves.Count == 0)
+            Span<CheckerMove> moves = stackalloc CheckerMove[MaxMoveableFields];
+            var anyMovePossible = false;
+            var hasPrevious = false;
+            var previousDie = 0;
+
+            for (var i = 0; i < traversal.RollCount; i++)
+            {
+                if (traversal.IsUsed(i))
+                {
                     continue;
+                }
+
+                var die = traversal.Rolls[i];
+                var sameAsPrevious = hasPrevious && die == previousDie;
+                hasPrevious = true;
+                previousDie = die;
+                if (sameAsPrevious)
+                {
+                    continue;
+                }
+
+                var moveCount = GetMovesForDiceRoll(traversal.Board, traversal.IsWhite, die, moves);
+                if (moveCount == 0)
+                {
+                    continue;
+                }
 
                 anyMovePossible = true;
 
-                foreach (var move in possibleMoves)
+                for (var moveIndex = 0; moveIndex < moveCount; moveIndex++)
                 {
-                    if (satisfied && maxDepthSeen == totalDices)
+                    if (satisfied && maxDepthSeen == traversal.RollCount)
+                    {
                         return;
+                    }
 
-                    MoveCheckerTo(board, move.From, move.To, isWhite);
+                    var move = moves[moveIndex];
+                    ApplyStep(traversal.Board, move.From, move.To, traversal.IsWhite, traversal.Undo);
+                    traversal.PushVisited(i, move, die);
 
-                    remainingRolls.RemoveAt(i);
-                    currentMoves.Add(move);
+                    ExploreWithVisitor(traversal, ref visitor, ref maxDepthSeen, ref satisfied);
 
-                    ExploreWithCallback(board, isWhite, remainingRolls, currentMoves, totalDices, callback, ref maxDepthSeen, ref satisfied);
-
-                    currentMoves.RemoveAt(currentMoves.Count - 1);
-                    remainingRolls.Insert(i, die);
-
-                    UndoMove(board, move, isWhite);
+                    traversal.PopVisited(i);
+                    UndoStep(traversal.Board, traversal.Undo);
                 }
             }
 
-            if (!anyMovePossible && currentMoves.Count > 0)
+            if (!anyMovePossible && traversal.Depth > 0)
             {
-                int usedDice = currentMoves.Count;
+                var usedDice = traversal.Depth;
                 if (usedDice > maxDepthSeen)
                 {
                     // deeper sequences found. previous shallower results are invalid per dice rules
@@ -868,57 +903,81 @@ namespace GammonX.Engine.Services
                     satisfied = false;
                 }
 
-                if (usedDice == maxDepthSeen && callback(currentMoves))
+                if (usedDice == maxDepthSeen && visitor.Visit(traversal.VisitedMoves))
                 {
                     satisfied = true;
                 }
             }
         }
 
-        private List<MoveModel> GetMovesForDiceRoll(IBoardModel board, bool isWhite, int diceRoll)
+        private int GetMovesForDiceRoll(IBoardModel board, bool isWhite, int diceRoll, Span<CheckerMove> destination)
         {
-            var moves = new List<MoveModel>();
-            var moveable = GetMoveableCheckerFields(board, isWhite);
+            Span<int> moveable = stackalloc int[MaxMoveableFields];
+            var moveableCount = GetMoveableCheckerFields(board, isWhite, moveable);
+            var count = 0;
 
-            foreach (var from in moveable)
+            foreach (var from in moveable[..moveableCount])
             {
                 if (TryGetDestination(board, isWhite, from, diceRoll, out var to))
                 {
-                    moves.Add(new MoveModel(from, to));
+                    destination[count++] = new CheckerMove(from, to);
                 }
             }
 
-            return moves;
+            return count;
         }
 
-        private static List<MoveSequenceModel> FilterSequencesByDiceRules(List<MoveSequenceModel>? sequences, int[] rolls)
+        /// <summary>
+        /// Applies the dice rules to the found sequences and removes identical move sequences, keeping their order.
+        /// </summary>
+        /// <remarks>
+        /// If possible, only sequences that use all dice are allowed; otherwise only sequences that use the highest
+        /// die; if the highest die cannot be used at all, every sequence.
+        /// </remarks>
+        /// <param name="traversal">The traversal holding the found sequences.</param>
+        /// <param name="rolls">The dice of the roll.</param>
+        /// <returns>The allowed, distinct sequences in the order they were found.</returns>
+        private static MoveSequenceModel[] SelectAllowedSequences(Traversal traversal, int[] rolls)
         {
-            // if possible: only sequences that use all dice
-            // if not possible: only sequences that use the highest dice
-            if (sequences == null || sequences.Count == 0)
+            var sequences = traversal.Results;
+            if (sequences.Count == 0)
             {
-                return new List<MoveSequenceModel>();
+                return [];
             }
 
-            int totalDice = rolls.Length;
-            int maxRoll = rolls.Max();
-
-            var usingAll = sequences.Where(s => s.UsedDices.Count == totalDice).ToList();
-            if (usingAll.Count != 0)
+            var totalDice = rolls.Length;
+            var maxRoll = rolls.Max();
+            var level = AllowedLevel.Any;
+            foreach (var sequence in sequences)
             {
-                return usingAll;
+                if (sequence.UsedDices.Count == totalDice)
+                {
+                    level = AllowedLevel.AllDice;
+                    break;
+                }
+
+                if (sequence.UsedDices.Contains(maxRoll))
+                {
+                    level = AllowedLevel.HighestDie;
+                }
             }
 
-            // no sequence has used all the dice -> only sequences are allowed that
-            // who have used at least the highest die
-            var usingMax = sequences.Where(s => s.UsedDices.Contains(maxRoll)).ToList();
-            if (usingMax.Count != 0)
+            foreach (var sequence in sequences)
             {
-                return usingMax;
+                var allowed = level switch
+                {
+                    AllowedLevel.AllDice => sequence.UsedDices.Count == totalDice,
+                    AllowedLevel.HighestDie => sequence.UsedDices.Contains(maxRoll),
+                    _ => true,
+                };
+
+                if (allowed && traversal.DistinctSequences.Add(sequence))
+                {
+                    traversal.Allowed.Add(sequence);
+                }
             }
 
-            // we return all found moves if the max roll can not be used at all
-            return sequences;
+            return traversal.Allowed.ToArray();
         }
 
         private IEnumerable<MoveModel> ConvertToFlattenedMoves(IEnumerable<MoveSequenceModel> sequences, IBoardModel model, bool isWhite)
@@ -928,10 +987,12 @@ namespace GammonX.Engine.Services
             // additionally add collapsed chains (e.g. (0->1,1->3) -> collapsed (0->3))
             // only if all moves in the sequence form a continuous chain.
             var flattenedMoves = new HashSet<(int from, int to)>();
-            var sequenceCopies = sequences.Select(s => s.DeepClone());
-            var initialMovableFields = new HashSet<int>(GetMoveableCheckerFields(model, isWhite));
-            foreach (var seq in sequenceCopies)
+            Span<int> moveable = stackalloc int[MaxMoveableFields];
+            var moveableCount = GetMoveableCheckerFields(model, isWhite, moveable);
+            var initialMovableFields = new HashSet<int>(moveable[..moveableCount].ToArray());
+            foreach (var sequence in sequences)
             {
+                var seq = sequence.DeepClone();
                 var combinedMoves = GetCombinedMoves(seq, initialMovableFields, true);
                 foreach (var move in combinedMoves)
                 {
@@ -958,7 +1019,7 @@ namespace GammonX.Engine.Services
                         if (partialCombinedMoves)
                         {
                             // the sequence may contain a partial continuous chain move
-                            // substract it from the sequence and handle the remaining moves
+                            // subtract it from the sequence and handle the remaining moves
                             var partialCollapsed = (seq.Moves[0].From, seq.Moves[i - 1].To);
                             // only add if it is not a no-op such as (5->5)
                             if (partialCollapsed.From != partialCollapsed.To)
@@ -999,6 +1060,195 @@ namespace GammonX.Engine.Services
             }
 
             return set;
+        }
+
+        /// <summary>
+        /// The dice rule that selects the allowed sequences of a roll.
+        /// </summary>
+        private enum AllowedLevel
+        {
+            Any,
+            HighestDie,
+            AllDice,
+        }
+
+        /// <summary>
+        /// A move of one checker found by the move generation.
+        /// </summary>
+        /// <param name="From">The start position.</param>
+        /// <param name="To">The target position.</param>
+        private readonly record struct CheckerMove(int From, int To);
+
+        /// <summary>
+        /// Holds the state of one move-generation call: the sorted dice and which of them are used, the current path,
+        /// the undo log and the reusable position indices and result lists.
+        /// </summary>
+        /// <remarks>
+        /// The sorted dice with a used-dice mask visit the dice in the same order as removing a die from a sorted list
+        /// and inserting it back.
+        /// </remarks>
+        private sealed class Traversal
+        {
+            private const int InitialDice = 4;
+            private const int MaxDice = 31;
+
+            private int _usedMask;
+            private int[] _pathFrom = new int[InitialDice];
+            private int[] _pathTo = new int[InitialDice];
+            private int[] _pathDice = new int[InitialDice];
+            private MoveModel[] _visitedPool = CreateVisitedPool(InitialDice);
+
+            public IBoardModel Board { get; private set; } = null!;
+
+            public bool IsWhite { get; private set; }
+
+            public CancellationToken CancellationToken { get; private set; }
+
+            public int[] Rolls { get; private set; } = new int[InitialDice];
+
+            public int RollCount { get; private set; }
+
+            public int Highest { get; private set; }
+
+            public int Depth { get; private set; }
+
+            public bool UseRepeatedStates { get; set; }
+
+            public int RawSequenceCount { get; set; }
+
+            public PositionIndex Seen { get; } = new();
+
+            public PositionIndex RepeatedStates { get; } = new();
+
+            public MoveUndoLog Undo { get; } = new();
+
+            public List<MoveSequenceModel> Results { get; } = [];
+
+            public HashSet<MoveSequenceModel> DistinctSequences { get; } = new(new MoveSequenceModelComparer());
+
+            public List<MoveSequenceModel> Allowed { get; } = [];
+
+            public List<MoveModel> VisitedMoves { get; } = [];
+
+            public void Begin(IBoardModel board, bool isWhite, int[] rolls, CancellationToken cancellationToken)
+            {
+                if (rolls.Length > MaxDice)
+                {
+                    throw new ArgumentException("Too many dice.", nameof(rolls));
+                }
+
+                EnsureDice(rolls.Length);
+                rolls.CopyTo(Rolls, 0);
+                Array.Sort(Rolls, 0, rolls.Length);
+                Board = board;
+                IsWhite = isWhite;
+                CancellationToken = cancellationToken;
+                RollCount = rolls.Length;
+                Highest = RollCount > 0 ? Rolls[RollCount - 1] : 0;
+                Depth = 0;
+                _usedMask = 0;
+                UseRepeatedStates = false;
+                RawSequenceCount = 0;
+            }
+
+            public void End()
+            {
+                // the cached traversal must not keep the board or results alive
+                Board = null!;
+                Seen.Clear();
+                RepeatedStates.Clear();
+                Undo.Clear();
+                Results.Clear();
+                DistinctSequences.Clear();
+                Allowed.Clear();
+                VisitedMoves.Clear();
+            }
+
+            public bool IsUsed(int dieIndex)
+            {
+                return (_usedMask & (1 << dieIndex)) != 0;
+            }
+
+            public bool UsedDie(int die)
+            {
+                for (var index = 0; index < Depth; index++)
+                {
+                    if (_pathDice[index] == die)
+                    {
+                        return true;
+                    }
+                }
+
+                return false;
+            }
+
+            public void Push(int dieIndex, CheckerMove move, int die)
+            {
+                _usedMask |= 1 << dieIndex;
+                _pathFrom[Depth] = move.From;
+                _pathTo[Depth] = move.To;
+                _pathDice[Depth] = die;
+                Depth++;
+            }
+
+            public void Pop(int dieIndex)
+            {
+                Depth--;
+                _usedMask &= ~(1 << dieIndex);
+            }
+
+            public void PushVisited(int dieIndex, CheckerMove move, int die)
+            {
+                // visitors only read the moves during the call, so the move objects are reused
+                var visited = _visitedPool[Depth];
+                visited.From = move.From;
+                visited.To = move.To;
+                VisitedMoves.Add(visited);
+                Push(dieIndex, move, die);
+            }
+
+            public void PopVisited(int dieIndex)
+            {
+                Pop(dieIndex);
+                VisitedMoves.RemoveAt(VisitedMoves.Count - 1);
+            }
+
+            public MoveSequenceModel CreateSequence()
+            {
+                var sequence = new MoveSequenceModel { Moves = new List<MoveModel>(Depth) };
+                for (var index = 0; index < Depth; index++)
+                {
+                    sequence.Moves.Add(new MoveModel(_pathFrom[index], _pathTo[index]));
+                    sequence.UsedDices.Add(_pathDice[index]);
+                }
+
+                return sequence;
+            }
+
+            private void EnsureDice(int count)
+            {
+                if (Rolls.Length >= count)
+                {
+                    return;
+                }
+
+                Rolls = new int[count];
+                _pathFrom = new int[count];
+                _pathTo = new int[count];
+                _pathDice = new int[count];
+                _visitedPool = CreateVisitedPool(count);
+            }
+
+            private static MoveModel[] CreateVisitedPool(int count)
+            {
+                var pool = new MoveModel[count];
+                for (var index = 0; index < count; index++)
+                {
+                    pool[index] = new MoveModel(0, 0);
+                }
+
+                return pool;
+            }
         }
     }
 }

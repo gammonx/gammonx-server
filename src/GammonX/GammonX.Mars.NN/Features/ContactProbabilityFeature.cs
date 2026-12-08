@@ -1,5 +1,6 @@
 ﻿using GammonX.Engine.Models;
 using GammonX.Engine.Services;
+using GammonX.Engine.Board;
 
 namespace GammonX.Mars.NN.Features
 {
@@ -46,55 +47,25 @@ namespace GammonX.Mars.NN.Features
                     // we explore opponents moves, used for players hit exposure and opponents escape
                     if (exposedPlayer.Count != 0 || oppInPlayerHome)
                     {
-                        bool canHitP1 = false, canHitP2 = false;
-                        bool canEscO1 = false, canEscO2 = false;
+                        var opponentMoves = new ContactVisitor(exposedPlayer, board.Geometry.Of(isWhite));
+                        _boardService.ExploreLegalMoveSequences(board, !isWhite, rolls, ref opponentMoves);
 
-                        _boardService.ExploreLegalMoveSequences(board, !isWhite, rolls, moves =>
-                        {
-                            int hits = 0, escs = 0;
-                            foreach (var move in moves)
-                            {
-                                if (exposedPlayer.Contains(move.To)) hits++;
-                                if (board.IsInHomeOperator(isWhite, move.From) && !board.IsInHomeOperator(isWhite, move.To)) escs++;
-                            }
-                            if (hits >= 1) canHitP1 = true;
-                            if (hits >= 2) canHitP2 = true;
-                            if (escs >= 1) canEscO1 = true;
-                            if (escs >= 2) canEscO2 = true;
-                            return canHitP1 && canHitP2 && canEscO1 && canEscO2;
-                        });
-
-                        if (canHitP1) hitRolls1P += weight;
-                        if (canHitP2) hitRolls2P += weight;
-                        if (canEscO1) escRolls1O += weight;
-                        if (canEscO2) escRolls2O += weight;
+                        if (opponentMoves.CanHit1) hitRolls1P += weight;
+                        if (opponentMoves.CanHit2) hitRolls2P += weight;
+                        if (opponentMoves.CanEscape1) escRolls1O += weight;
+                        if (opponentMoves.CanEscape2) escRolls2O += weight;
                     }
 
                     // we explore players moves, used for opponents hit exposure and players escape
                     if (exposedOpp.Count != 0 || playerInOppHome)
                     {
-                        bool canHitO1 = false, canHitO2 = false;
-                        bool canEscP1 = false, canEscP2 = false;
+                        var playerMoves = new ContactVisitor(exposedOpp, board.Geometry.Of(!isWhite));
+                        _boardService.ExploreLegalMoveSequences(board, isWhite, rolls, ref playerMoves);
 
-                        _boardService.ExploreLegalMoveSequences(board, isWhite, rolls, moves =>
-                        {
-                            int hits = 0, escs = 0;
-                            foreach (var move in moves)
-                            {
-                                if (exposedOpp.Contains(move.To)) hits++;
-                                if (board.IsInHomeOperator(!isWhite, move.From) && !board.IsInHomeOperator(!isWhite, move.To)) escs++;
-                            }
-                            if (hits >= 1) canHitO1 = true;
-                            if (hits >= 2) canHitO2 = true;
-                            if (escs >= 1) canEscP1 = true;
-                            if (escs >= 2) canEscP2 = true;
-                            return canHitO1 && canHitO2 && canEscP1 && canEscP2;
-                        });
-
-                        if (canHitO1) hitRolls1O += weight;
-                        if (canHitO2) hitRolls2O += weight;
-                        if (canEscP1) escRolls1P += weight;
-                        if (canEscP2) escRolls2P += weight;
+                        if (playerMoves.CanHit1) hitRolls1O += weight;
+                        if (playerMoves.CanHit2) hitRolls2O += weight;
+                        if (playerMoves.CanEscape1) escRolls1P += weight;
+                        if (playerMoves.CanEscape2) escRolls2P += weight;
                     }
                 }
             }
@@ -106,10 +77,11 @@ namespace GammonX.Mars.NN.Features
 
         private static bool HasCheckersInOpponentHome(IBoardModel board, bool isWhite)
         {
+            var opponentGeometry = board.Geometry.Of(!isWhite);
             for (var index = 0; index < board.Fields.Length; index++)
             {
-                if (FeatureBoardGeometry.OwnCount(board.Fields[index], isWhite) > 0
-                    && board.IsInHomeOperator(!isWhite, index))
+                if (BoardView.CheckerCount(board.Fields[index], isWhite) > 0
+                    && opponentGeometry.IsInHome(index))
                 {
                     return true;
                 }
@@ -123,12 +95,53 @@ namespace GammonX.Mars.NN.Features
             for (var index = 0; index < board.Fields.Length; index++)
             {
                 // Preserve visible-singleton targets; this calculation does not filter pin state.
-                if (FeatureBoardGeometry.OwnCount(board.Fields[index], isWhite) == 1)
+                if (BoardView.CheckerCount(board.Fields[index], isWhite) == 1)
                 {
                     exposed.Add(index);
                 }
             }
             return exposed;
+        }
+
+        /// <summary>
+        /// Records whether one roll's legal sequences can hit one or two exposed checkers and escape one or two
+        /// checkers from a home range.
+        /// </summary>
+        private struct ContactVisitor : IMoveSequenceVisitor
+        {
+            private readonly HashSet<int> _exposed;
+            private readonly PlayerGeometry _home;
+
+            public ContactVisitor(HashSet<int> exposed, PlayerGeometry home)
+            {
+                _exposed = exposed;
+                _home = home;
+            }
+
+            public bool CanHit1 { get; private set; }
+
+            public bool CanHit2 { get; private set; }
+
+            public bool CanEscape1 { get; private set; }
+
+            public bool CanEscape2 { get; private set; }
+
+            public bool Visit(IReadOnlyList<MoveModel> moves)
+            {
+                int hits = 0, escapes = 0;
+                for (var index = 0; index < moves.Count; index++)
+                {
+                    var move = moves[index];
+                    if (_exposed.Contains(move.To)) hits++;
+                    if (_home.IsInHome(move.From) && !_home.IsInHome(move.To)) escapes++;
+                }
+
+                if (hits >= 1) CanHit1 = true;
+                if (hits >= 2) CanHit2 = true;
+                if (escapes >= 1) CanEscape1 = true;
+                if (escapes >= 2) CanEscape2 = true;
+                return CanHit1 && CanHit2 && CanEscape1 && CanEscape2;
+            }
         }
     }
 }

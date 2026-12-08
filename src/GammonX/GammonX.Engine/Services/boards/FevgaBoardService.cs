@@ -1,4 +1,5 @@
 ﻿using GammonX.Engine.Models;
+using GammonX.Engine.Board;
 
 using GammonX.Models.Contracts;
 using GammonX.Models.Enums;
@@ -77,169 +78,125 @@ namespace GammonX.Engine.Services
 		}
 
 		// <inheritdoc />
-		protected override IEnumerable<int> GetMoveableCheckerFields(IBoardModel model, bool isWhite)
+		protected override int GetMoveableCheckerFields(IBoardModel model, bool isWhite, Span<int> destination)
 		{
 			if (model is IHomeBarModel homeBarModel)
-            {
+			{
 				if (HasPassedOpponentsStart(model, isWhite))
 				{
-					return base.GetMoveableCheckerFields(model, isWhite);
+					return base.GetMoveableCheckerFields(model, isWhite, destination);
 				}
-				else
-				{
-					var furthest = GetFurthestCheckerIndex(model, isWhite);
-					var startIndex = isWhite ? homeBarModel.StartIndexWhite : homeBarModel.StartIndexBlack;
-					if (furthest == -1)
-					{
-						return [startIndex];
-					}
-                    return [furthest];
-				}
+
+				// until the first checker passed the opponent's start, only that checker moves
+				var furthest = GetFurthestCheckerIndex(model, isWhite);
+				var startIndex = isWhite ? homeBarModel.StartIndexWhite : homeBarModel.StartIndexBlack;
+				destination[0] = furthest == -1 ? startIndex : furthest;
+				return 1;
 			}
 
-            throw new InvalidOperationException("FevgaBoardService requires a board model that implements IHomeBarModel.");
+			throw new InvalidOperationException("FevgaBoardService requires a board model that implements IHomeBarModel.");
 		}
 
 		// <inheritdoc />
 		public bool HasPassedOpponentsStart(IBoardModel model, bool isWhite)
-        {
-            var fieldList = model.Fields.ToList();
-            if (isWhite)
-            {
-				// white already passed if a checker got borne off
-				if (model.BearOffCountWhite > 0)
-					return true;
-
-				// white already passed if 3 checkers are on the board
-				var alreadyPassed = fieldList.Where(f => f < 0).Sum(f => f);
-				if (alreadyPassed <= -3)
-					return true;
-
-				// only applicable for start
-				var furthestIndex = fieldList.FindIndex(_blackStartCheckerIndex, (i) => i == -1);
-				if (furthestIndex != -1)
-				{
-					return true;
-				}                
-            }
-            else if (!isWhite)
-            {
-				// black already passed if a checker got borne off
-				if (model.BearOffCountBlack > 0)
-					return true;
-
-				// black already passed if 3 checkers are on the board
-				var alreadyPassed = fieldList.Where(f => f > 0).Sum(f => f);
-				if (alreadyPassed >= 3)
-					return true;
-
-				// only applicable for start
-				var furthestIndex = fieldList.FindIndex(_whiteStartCheckerIndex, (i) => i == 1);
-				if (furthestIndex != -1 && furthestIndex < _blackStartCheckerIndex)
-				{
-					return true;
-				}
-
+		{
+			var fields = model.Fields;
+			var bearOffCount = isWhite ? model.BearOffCountWhite : model.BearOffCountBlack;
+			// a color has passed if a checker got borne off
+			if (bearOffCount > 0)
+			{
+				return true;
 			}
-            return false;
-        }
 
-        private int GetFurthestCheckerIndex(IBoardModel model, bool isWhite)
-        {
-            // returns -1 if none checkers have been moved
-
-            var fieldList = model.Fields.ToList();
-            if (isWhite)
-            {
-                // if white rolled an one at start
-                var furthestWhiteIndex = fieldList.FindIndex(_whiteStartCheckerIndex, (i) => i == -2);
-				if (furthestWhiteIndex == -1)
-                {
-					furthestWhiteIndex = fieldList.FindIndex(_whiteStartCheckerIndex + 1, (i) => i == -1);
-				}
-                return furthestWhiteIndex;				
+			// a color has passed if 3 checkers are on the board
+			var checkersOnBoard = 0;
+			for (var index = 0; index < fields.Length; index++)
+			{
+				checkersOnBoard += BoardView.CheckerCount(fields[index], isWhite);
 			}
-            else
-            {
-                // if black rolled an one at start
-                var furthestBlackIndex = fieldList.FindIndex(_blackStartCheckerIndex, (i) => i == 2);
-                if (furthestBlackIndex == -1)
-                {
-					furthestBlackIndex = fieldList.FindIndex(_blackStartCheckerIndex + 1, (i) => i == 1);
+
+			if (checkersOnBoard >= 3)
+			{
+				return true;
+			}
+
+			// only applicable for start: the first checker stands beyond the opponent's start point
+			var first = isWhite ? _blackStartCheckerIndex : _whiteStartCheckerIndex;
+			var end = isWhite ? fields.Length : _blackStartCheckerIndex;
+			var single = isWhite ? -1 : 1;
+			return IndexOf(fields, single, first, end) != -1;
+		}
+
+		private int GetFurthestCheckerIndex(IBoardModel model, bool isWhite)
+		{
+			// returns -1 if none checkers have been moved
+			var fields = model.Fields;
+			var start = isWhite ? _whiteStartCheckerIndex : _blackStartCheckerIndex;
+			var sign = isWhite ? -1 : 1;
+
+			// if the color rolled a one at start, both checkers share the furthest point
+			var furthest = IndexOf(fields, 2 * sign, start, fields.Length);
+			if (furthest == -1)
+			{
+				furthest = IndexOf(fields, sign, start + 1, fields.Length);
+			}
+
+			return furthest;
+		}
+
+		private static int IndexOf(int[] fields, int value, int start, int end)
+		{
+			for (var index = start; index < end; index++)
+			{
+				if (fields[index] == value)
+				{
+					return index;
 				}
-                return furthestBlackIndex;
-            }
-        }
+			}
+
+			return -1;
+		}
 
 		private static bool CreatesAnInvalidStartFieldPrime(IBoardModel model, int from, int roll, bool isWhite)
 		{
-			var to = model.MoveOperator(isWhite, from, roll);
+			var to = model.Geometry.Of(isWhite).Destination(from, roll);
 			// check if this move would create a 6er prime on the opponents starting field
-			if (isWhite)
+			var fieldCount = model.Fields.Length;
+			var opponentStart = isWhite ? model.StartRangeBlack : model.StartRangeWhite;
+			if (!IsIndexInRange(to, opponentStart, fieldCount))
 			{
-				if (IsIndexInRange(to, model.StartRangeBlack, model.Fields.Length))
-				{
-					var clone = CreateShadowMove(model, from, to, isWhite);
-					var (offset, length) = clone.StartRangeBlack.GetOffsetAndLength(model.Fields.Length);
-					var primeCounter = 0;
-					for (int i = offset; i <= offset + length; i++)
-					{
-						if (clone.Fields[i] < 0)
-							primeCounter++;
-						else
-							break;
-					}
-					if (primeCounter == 6)
-						return true;
-				}
+				return false;
 			}
-			else
-			{
-				if (IsIndexInRange(to, model.StartRangeWhite, model.Fields.Length))
-				{
-					var clone = CreateShadowMove(model, from, to, isWhite);
-					var (offset, length) = clone.StartRangeWhite.GetOffsetAndLength(model.Fields.Length);
-					var primeCounter = 0;
-					for (int i = offset; i <= offset + length; i++)
-					{
-						if (clone.Fields[i] > 0)
-							primeCounter++;
-						else
-							break;
-					}
-					if (primeCounter == 6)
-						return true;
-				}
-			}
-			return false;
-		}
 
-		private static IBoardModel CreateShadowMove(IBoardModel board, int from, int to, bool isWhite)
-		{
-			var clone = board.DeepClone();
-			if (isWhite)
+			// the move is applied as a delta while counting instead of on a cloned board
+			var sign = isWhite ? -1 : 1;
+			var bar = isWhite ? BoardPositions.HomeBarWhite : BoardPositions.HomeBarBlack;
+			var bearOff = isWhite ? BoardPositions.BearOffWhite : BoardPositions.BearOffBlack;
+			var (offset, length) = opponentStart.GetOffsetAndLength(fieldCount);
+			var primeCounter = 0;
+			for (var index = offset; index <= offset + length; index++)
 			{
-				if (from != BoardPositions.HomeBarWhite)
+				var value = model.Fields[index];
+				if (index == from && from != bar)
 				{
-					clone.Fields[from] = clone.Fields[from] + 1;
+					value -= sign;
 				}
-				if (to != BoardPositions.BearOffWhite)
+
+				if (index == to && to != bearOff)
 				{
-					clone.Fields[to] = clone.Fields[to] - 1;
+					value += sign;
 				}
+
+				var own = isWhite ? value < 0 : value > 0;
+				if (!own)
+				{
+					break;
+				}
+
+				primeCounter++;
 			}
-			else
-			{
-				if (from != BoardPositions.HomeBarBlack)
-				{
-					clone.Fields[from] = clone.Fields[from] - 1;
-				}
-				if (to != BoardPositions.BearOffBlack)
-				{
-					clone.Fields[to] = clone.Fields[to] + 1;
-				}
-			}
-			return clone;
+
+			return primeCounter == 6;
 		}
 
 		private static bool IsIndexInRange(int index, Range range, int arrayLength)

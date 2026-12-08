@@ -170,14 +170,41 @@ namespace GammonX.Engine.Services
         MoveSequenceModel[] GetUniqueLegalMoveSequences(IBoardModel model, bool isWhite, int[] rolls, CancellationToken cancellationToken);
         
 		/// <summary>
-		/// Explores legal move sequences and invokes the <paramref name="callback"/> for each one.
-		/// Stops exploration early when the callback returns <c>true</c>, indicating satisfaction.
+		/// Explores legal move sequences and passes each one to the <paramref name="visitor"/>.
+		/// Stops exploration early when the visitor returns <c>true</c> for a sequence that uses the most dice so far.
 		/// </summary>
+		/// <remarks>
+		/// The visitor is a struct passed by reference, so the exploration calls it directly and the caller reads the
+		/// visitor's state afterwards; no delegate or closure is allocated.
+		/// </remarks>
+		/// <typeparam name="TVisitor">The visitor type.</typeparam>
 		/// <param name="model">Board model to operate on.</param>
 		/// <param name="isWhite">Indicates if the white or black pieces should be moved.</param>
 		/// <param name="rolls">1:n Dice roll values.</param>
-		/// <param name="callback">Invoked for each legal leaf sequence. Return <c>true</c> to signal early termination.</param>
-		/// <returns><c>true</c> if the callback returned <c>true</c> for any legal sequence.</returns>
-		bool ExploreLegalMoveSequences(IBoardModel model, bool isWhite, int[] rolls, Func<IReadOnlyList<MoveModel>, bool> callback);
+		/// <param name="visitor">Receives each legal leaf sequence.</param>
+		/// <returns><c>true</c> if the visitor returned <c>true</c> for a sequence that uses the most dice.</returns>
+		bool ExploreLegalMoveSequences<TVisitor>(IBoardModel model, bool isWhite, int[] rolls, ref TVisitor visitor)
+			where TVisitor : struct, IMoveSequenceVisitor;
+
+		/// <summary>
+		/// Applies a legal move without validating it and without writing history, and records how to undo it.
+		/// </summary>
+		/// <remarks>
+		/// For searches on working boards whose history nobody reads; the move must come from the move generation of
+		/// the same position.
+		/// </remarks>
+		/// <param name="model">Board model to operate on.</param>
+		/// <param name="from">The start position of the move.</param>
+		/// <param name="to">The target position of the move.</param>
+		/// <param name="isWhite">Indicates if a white or black checker is moved.</param>
+		/// <param name="undoLog">Receives the state to restore with <see cref="UndoLegalMove"/>.</param>
+		internal void ApplyLegalMove(IBoardModel model, int from, int to, bool isWhite, MoveUndoLog undoLog);
+
+		/// <summary>
+		/// Undoes the last move applied with <see cref="ApplyLegalMove"/>.
+		/// </summary>
+		/// <param name="model">Board model to operate on.</param>
+		/// <param name="undoLog">The log the move was recorded in.</param>
+		internal void UndoLegalMove(IBoardModel model, MoveUndoLog undoLog);
 	    }
 }

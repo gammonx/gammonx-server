@@ -1,22 +1,18 @@
-using System.Runtime.InteropServices;
-
 using GammonX.Engine.Models;
 
-namespace GammonX.Mars.NN.Services
+namespace GammonX.Engine.Board
 {
     /// <summary>
-    /// Assigns an id to every distinct reply position of one root candidate, so that each position is evaluated once.
+    /// Assigns an id to every distinct board position, optionally qualified by a tag, so that each position is
+    /// handled once.
     /// </summary>
     /// <remarks>
-    /// The key holds exactly the board state the evaluation reads and that replies change: the fields, the pinned fields,
-    /// the bar and the bear-off counts. Everything else the evaluation reads (board geometry, perspective, turn number,
-    /// cube value) is the same for all replies of one root candidate. The keys are stored in a reusable arena,
-    /// so that steady-state lookups do not allocate.
+    /// The key is the <see cref="PositionKey"/> of the board plus the tag. Keys are stored in a reusable arena and
+    /// looked up by hash, so that steady-state lookups do not allocate. All positions between two calls of
+    /// <see cref="Clear"/> must have the same key length, which holds for boards of one variant.
     /// </remarks>
-    internal sealed class ReplyPositionIndex
+    internal sealed class PositionIndex
     {
-        // TODO: maybe make use of gnubg based position id coming up with next PR
-
         private const int NoPosition = -1;
         private const int InitialCapacity = 256;
 
@@ -31,7 +27,7 @@ namespace GammonX.Mars.NN.Services
         public int Count { get; private set; }
 
         /// <summary>
-        /// Forgets all positions, keeping the allocated storage for the next root candidate.
+        /// Forgets all positions, keeping the allocated storage for the next use.
         /// </summary>
         public void Clear()
         {
@@ -42,17 +38,29 @@ namespace GammonX.Mars.NN.Services
         /// <summary>
         /// Gets the id of the position of <paramref name="board"/>, adding it when it is new.
         /// </summary>
-        /// <param name="board">The reply position.</param>
+        /// <param name="board">The board position.</param>
         /// <param name="added">Set to <c>true</c> when the position was not known before.</param>
         /// <returns>The position id; ids are assigned consecutively from 0 in the order positions are added.</returns>
         public int GetOrAdd(IBoardModel board, out bool added)
         {
-            var pins = board as IPinModel;
-            var width = board.Fields.Length * (pins == null ? 1 : 2) + 4;
-            Span<int> key = stackalloc int[width];
-            WriteKey(board, pins, key);
+            return GetOrAdd(board, 0, out added);
+        }
 
-            var hash = Hash(key);
+        /// <summary>
+        /// Gets the id of the position of <paramref name="board"/> with a tag, adding it when it is new.
+        /// </summary>
+        /// <param name="board">The board position.</param>
+        /// <param name="tag">Distinguishes equal positions in different contexts, for example the remaining dice.</param>
+        /// <param name="added">Set to <c>true</c> when the position and tag were not known before.</param>
+        /// <returns>The position id; ids are assigned consecutively from 0 in the order positions are added.</returns>
+        public int GetOrAdd(IBoardModel board, int tag, out bool added)
+        {
+            var positionLength = PositionKey.Length(board);
+            Span<int> key = stackalloc int[positionLength + 1];
+            PositionKey.Write(board, key);
+            key[positionLength] = tag;
+
+            var hash = PositionKey.Hash(key);
             var hashKnown = _lastByHash.TryGetValue(hash, out var last);
             if (hashKnown)
             {
@@ -79,7 +87,7 @@ namespace GammonX.Mars.NN.Services
             }
             else if (key.Length != _width)
             {
-                throw new InvalidOperationException("All positions of one root candidate must use the same board layout.");
+                throw new InvalidOperationException("All positions between two clears must use the same board layout.");
             }
 
             var id = Count;
@@ -103,32 +111,6 @@ namespace GammonX.Mars.NN.Services
             {
                 Array.Resize(ref _keys, keyValues);
             }
-        }
-
-        private static void WriteKey(IBoardModel board, IPinModel? pins, Span<int> key)
-        {
-            var fields = board.Fields;
-            fields.CopyTo(key);
-            var offset = fields.Length;
-
-            if (pins != null)
-            {
-                pins.PinnedFields.CopyTo(key[offset..]);
-                offset += fields.Length;
-            }
-
-            var bar = board as IHomeBarModel;
-            key[offset++] = bar?.HomeBarCountWhite ?? 0;
-            key[offset++] = bar?.HomeBarCountBlack ?? 0;
-            key[offset++] = board.BearOffCountWhite;
-            key[offset] = board.BearOffCountBlack;
-        }
-
-        private static int Hash(ReadOnlySpan<int> key)
-        {
-            var hash = new HashCode();
-            hash.AddBytes(MemoryMarshal.AsBytes(key));
-            return hash.ToHashCode();
         }
     }
 }

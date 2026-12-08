@@ -57,7 +57,7 @@ namespace GammonX.Engine.Models
 		/// Boolean indicating if the players checkers can be sent back to the home bar.
 		/// </summary>
 		/// <remarks>
-		/// A hitted checker is normally sent to the home bar. Some variants such as Fevga have a home bar but
+		/// A hit checker is normally sent to the home bar. Some variants such as Fevga have a home bar but
         /// do not support hitting the opponents checkers.
 		/// </remarks>
 		bool CanSendToHomeBar { get; }

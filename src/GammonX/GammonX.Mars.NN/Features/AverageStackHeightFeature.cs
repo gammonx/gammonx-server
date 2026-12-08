@@ -1,4 +1,5 @@
 ﻿using GammonX.Engine.Models;
+using GammonX.Engine.Board;
 
 namespace GammonX.Mars.NN.Features
 {
@@ -18,7 +19,7 @@ namespace GammonX.Mars.NN.Features
             var occupiedPointCount = 0;
             foreach (var field in board.Fields)
             {
-                var count = FeatureBoardGeometry.OwnCount(field, isWhite);
+                var count = BoardView.CheckerCount(field, isWhite);
                 if (count > 0)
                 {
                     totalStackHeight += count;

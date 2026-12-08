@@ -1,4 +1,5 @@
 using GammonX.Engine.Models;
+using GammonX.Engine.Board;
 
 namespace GammonX.Mars.NN.Features
 {
@@ -20,8 +21,8 @@ namespace GammonX.Mars.NN.Features
             for (var i = 0; i < pinModel.PinnedFields.Length; i++)
             {
                 var field = pinModel.PinnedFields[i];
-                pinnedOppCount += FeatureBoardGeometry.OwnCount(field, !isWhite);
-                pinnedPlayerCount += FeatureBoardGeometry.OwnCount(field, isWhite);
+                pinnedOppCount += BoardView.CheckerCount(field, !isWhite);
+                pinnedPlayerCount += BoardView.CheckerCount(field, isWhite);
             }
 
             int oppMotherIdx;
@@ -37,9 +38,9 @@ namespace GammonX.Mars.NN.Features
                 playerMotherIdx = board.StartRangeBlack.Start.Value;
             }
 
-            var oppMotherPinned = FeatureBoardGeometry.OwnCount(pinModel.PinnedFields[oppMotherIdx], !isWhite) > 0 ? 1 : 0;
+            var oppMotherPinned = BoardView.CheckerCount(pinModel.PinnedFields[oppMotherIdx], !isWhite) > 0 ? 1 : 0;
 
-            var playerMotherPinned = FeatureBoardGeometry.OwnCount(pinModel.PinnedFields[playerMotherIdx], isWhite) > 0 ? 1 : 0;
+            var playerMotherPinned = BoardView.CheckerCount(pinModel.PinnedFields[playerMotherIdx], isWhite) > 0 ? 1 : 0;
 
             return new PinEvalResult(pinnedOppCount, pinnedPlayerCount, oppMotherPinned, playerMotherPinned);
         }

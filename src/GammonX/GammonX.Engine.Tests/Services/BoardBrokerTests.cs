@@ -54,7 +54,7 @@ namespace GammonX.Engine.Tests.Services
 			mock.SetupGet(b => b.Fields).Returns(BoardMocks.StandardCanBearOffBoard);
 			mock.SetupGet(b => b.HomeRangeBlack).Returns(board.HomeRangeBlack);
 			mock.SetupGet(b => b.HomeRangeWhite).Returns(board.HomeRangeWhite);
-			mock.SetupGet(b => b.IsInHomeOperator).Returns(board.IsInHomeOperator);
+			mock.SetupGet(b => b.Geometry).Returns(board.Geometry);
 
 			var mockBoard = mock.Object;
 			Assert.True(mockBoard.AllPiecesInHomeRange(true));
@@ -67,7 +67,7 @@ namespace GammonX.Engine.Tests.Services
 			mock.SetupGet(b => b.Fields).Returns(BoardMocks.StandardCanBearOffBoard);
 			mock.SetupGet(b => b.HomeRangeBlack).Returns(board.HomeRangeBlack);
 			mock.SetupGet(b => b.HomeRangeWhite).Returns(board.HomeRangeWhite);
-			mock.SetupGet(b => b.IsInHomeOperator).Returns(board.IsInHomeOperator);
+			mock.SetupGet(b => b.Geometry).Returns(board.Geometry);
 
 			mockBoard = mock.Object;
 			Assert.True(mockBoard.AllPiecesInHomeRange(true));
@@ -80,7 +80,7 @@ namespace GammonX.Engine.Tests.Services
 			mock.SetupGet(b => b.Fields).Returns(BoardMocks.StandardCanBearOffBoard);
 			mock.SetupGet(b => b.HomeRangeBlack).Returns(board.HomeRangeBlack);
 			mock.SetupGet(b => b.HomeRangeWhite).Returns(board.HomeRangeWhite);
-			mock.SetupGet(b => b.IsInHomeOperator).Returns(board.IsInHomeOperator);
+			mock.SetupGet(b => b.Geometry).Returns(board.Geometry);
 
 			mockBoard = mock.Object;
 			Assert.True(mockBoard.AllPiecesInHomeRange(true));
@@ -93,7 +93,7 @@ namespace GammonX.Engine.Tests.Services
 			mock.SetupGet(b => b.Fields).Returns(BoardMocks.StandardCanBearOffBoard);
 			mock.SetupGet(b => b.HomeRangeBlack).Returns(board.HomeRangeBlack);
 			mock.SetupGet(b => b.HomeRangeWhite).Returns(board.HomeRangeWhite);
-			mock.SetupGet(b => b.IsInHomeOperator).Returns(board.IsInHomeOperator);
+			mock.SetupGet(b => b.Geometry).Returns(board.Geometry);
 
 			mockBoard = mock.Object;
 			Assert.True(mockBoard.AllPiecesInHomeRange(true));
@@ -110,7 +110,7 @@ namespace GammonX.Engine.Tests.Services
 			mock.SetupGet(b => b.Fields).Returns(BoardMocks.FevgaCanBearOffBoard);
 			mock.SetupGet(b => b.HomeRangeBlack).Returns(board.HomeRangeBlack);
 			mock.SetupGet(b => b.HomeRangeWhite).Returns(board.HomeRangeWhite);
-			mock.SetupGet(b => b.IsInHomeOperator).Returns(board.IsInHomeOperator);
+			mock.SetupGet(b => b.Geometry).Returns(board.Geometry);
 			var mockBoard = mock.Object;
 			Assert.True(mockBoard.AllPiecesInHomeRange(true));
 			Assert.True(mockBoard.AllPiecesInHomeRange(false));
@@ -127,7 +127,7 @@ namespace GammonX.Engine.Tests.Services
 			mock.SetupGet(b => b.Fields).Returns(BoardMocks.StandardCanNotBearOffBoard);
 			mock.SetupGet(b => b.HomeRangeBlack).Returns(board.HomeRangeBlack);
 			mock.SetupGet(b => b.HomeRangeWhite).Returns(board.HomeRangeWhite);
-			mock.SetupGet(b => b.IsInHomeOperator).Returns(board.IsInHomeOperator);
+			mock.SetupGet(b => b.Geometry).Returns(board.Geometry);
 
 			var mockBoard = mock.Object;
 			Assert.False(mockBoard.AllPiecesInHomeRange(true));
@@ -140,7 +140,7 @@ namespace GammonX.Engine.Tests.Services
 			mock.SetupGet(b => b.Fields).Returns(BoardMocks.StandardCanNotBearOffBoard);
 			mock.SetupGet(b => b.HomeRangeBlack).Returns(board.HomeRangeBlack);
 			mock.SetupGet(b => b.HomeRangeWhite).Returns(board.HomeRangeWhite);
-			mock.SetupGet(b => b.IsInHomeOperator).Returns(board.IsInHomeOperator);
+			mock.SetupGet(b => b.Geometry).Returns(board.Geometry);
 
 			mockBoard = mock.Object;
 			Assert.False(mockBoard.AllPiecesInHomeRange(true));
@@ -153,7 +153,7 @@ namespace GammonX.Engine.Tests.Services
 			mock.SetupGet(b => b.Fields).Returns(BoardMocks.StandardCanNotBearOffBoard);
 			mock.SetupGet(b => b.HomeRangeBlack).Returns(board.HomeRangeBlack);
 			mock.SetupGet(b => b.HomeRangeWhite).Returns(board.HomeRangeWhite);
-			mock.SetupGet(b => b.IsInHomeOperator).Returns(board.IsInHomeOperator);
+			mock.SetupGet(b => b.Geometry).Returns(board.Geometry);
 
 			mockBoard = mock.Object;
 			Assert.False(mockBoard.AllPiecesInHomeRange(true));
@@ -166,7 +166,7 @@ namespace GammonX.Engine.Tests.Services
 			mock.SetupGet(b => b.Fields).Returns(BoardMocks.StandardCanNotBearOffBoard);
 			mock.SetupGet(b => b.HomeRangeBlack).Returns(board.HomeRangeBlack);
 			mock.SetupGet(b => b.HomeRangeWhite).Returns(board.HomeRangeWhite);
-			mock.SetupGet(b => b.IsInHomeOperator).Returns(board.IsInHomeOperator);
+			mock.SetupGet(b => b.Geometry).Returns(board.Geometry);
 
 			mockBoard = mock.Object;
 			Assert.False(mockBoard.AllPiecesInHomeRange(true));
@@ -183,7 +183,7 @@ namespace GammonX.Engine.Tests.Services
 			mock.SetupGet(b => b.Fields).Returns(BoardMocks.FevgaCanNotBearOffBoard);
 			mock.SetupGet(b => b.HomeRangeBlack).Returns(board.HomeRangeBlack);
 			mock.SetupGet(b => b.HomeRangeWhite).Returns(board.HomeRangeWhite);
-			mock.SetupGet(b => b.IsInHomeOperator).Returns(board.IsInHomeOperator);
+			mock.SetupGet(b => b.Geometry).Returns(board.Geometry);
 			var mockBoard = mock.Object;
 			Assert.False(mockBoard.AllPiecesInHomeRange(true));
 			Assert.False(mockBoard.AllPiecesInHomeRange(false));
@@ -226,9 +226,7 @@ namespace GammonX.Engine.Tests.Services
 			mock.SetupGet(b => b.Fields).Returns(BoardMocks.StandardCanBearOffBoard);
 			mock.SetupGet(b => b.HomeRangeBlack).Returns(board.HomeRangeBlack);
 			mock.SetupGet(b => b.HomeRangeWhite).Returns(board.HomeRangeWhite);
-			mock.SetupGet(b => b.MoveOperator).Returns(board.MoveOperator);
-			mock.SetupGet(b => b.CanBearOffOperator).Returns(board.CanBearOffOperator);
-			mock.SetupGet(b => b.IsInHomeOperator).Returns(board.IsInHomeOperator);
+			mock.SetupGet(b => b.Geometry).Returns(board.Geometry);
 			var mockBoard = mock.Object;
 
 			// can bear off black
@@ -273,9 +271,7 @@ namespace GammonX.Engine.Tests.Services
 			mock.SetupGet(b => b.Fields).Returns(BoardMocks.FevgaCanBearOffBoard);
 			mock.SetupGet(b => b.HomeRangeBlack).Returns(board.HomeRangeBlack);
 			mock.SetupGet(b => b.HomeRangeWhite).Returns(board.HomeRangeWhite);
-			mock.SetupGet(b => b.MoveOperator).Returns(board.MoveOperator);
-			mock.SetupGet(b => b.CanBearOffOperator).Returns(board.CanBearOffOperator);
-			mock.SetupGet(b => b.IsInHomeOperator).Returns(board.IsInHomeOperator);
+			mock.SetupGet(b => b.Geometry).Returns(board.Geometry);
 			var mockBoard = mock.Object;
 
 			// can bear off black

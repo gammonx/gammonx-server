@@ -1,4 +1,5 @@
 ﻿using GammonX.Engine.Models;
+using GammonX.Engine.Board;
 
 using GammonX.Models.Enums;
 
@@ -80,20 +81,40 @@ namespace GammonX.Engine.Services
         }
 
         /// <summary>
-        /// Checks if the given checker can be beared of based on the given roll.
+        /// Checks if the given checker can be borne off based on the given roll.
         /// </summary>
         /// <param name="model">Board model to operate on.</param>
         /// <param name="from">The from position.</param>
         /// <param name="roll">The roll value.</param>
         /// <param name="isWhite">Indicates if white or black pieces are relevant.</param>
-        /// <returns>Boolean indicating if the checker can be beared off.</returns>
+        /// <returns>Boolean indicating if the checker can be borne off.</returns>
         public static bool CanBearOff(this IBoardModel model, int from, int roll, bool isWhite)
         {
             if (!AllPiecesInHomeRange(model, isWhite))
+            {
                 return false;
+            }
 
-            // can be beared off if the roll moves the exactly on or beyond the home range
-            return model.CanBearOffOperator(isWhite, from, roll);
+            var geometry = model.Geometry.Of(isWhite);
+            var to = geometry.Destination(from, roll);
+
+            // a roll that moves the checker exactly one point beyond the home range always bears off;
+            // checkers entering from the bar never reach it with one die
+            var exactTarget = geometry.MovesUp ? geometry.HomeEnd + 1 : geometry.HomeEnd - 1;
+            var exact = to == exactTarget && from != geometry.BarPosition;
+            if (exact)
+            {
+                return true;
+            }
+
+            var beyondHome = geometry.MovesUp ? to > geometry.HomeEnd : to < geometry.HomeEnd;
+            if (!beyondHome)
+            {
+                return false;
+            }
+
+            // a higher roll bears off only if no own checker is farther away from bearing off
+            return !HasCheckerFartherFromBearOff(model.Fields, geometry, from);
         }
 
         /// <summary>
@@ -111,17 +132,17 @@ namespace GammonX.Engine.Services
                     return false;
             }
 
-            for (int i = 0; i < model.Fields.Length; i++)
+            var geometry = model.Geometry.Of(isWhite);
+            var fields = model.Fields;
+            for (var index = 0; index < fields.Length; index++)
             {
-                int point = model.Fields[i];
-                if (!model.IsInHomeOperator(isWhite, i))
+                var outsideHome = !geometry.IsInHome(index) && BoardView.CheckerCount(fields[index], isWhite) > 0;
+                if (outsideHome)
                 {
-                    if ((isWhite && point < 0) || (!isWhite && point > 0))
-                    {
-                        return false;
-                    }
+                    return false;
                 }
             }
+
             return true;
         }
 
@@ -317,6 +338,23 @@ namespace GammonX.Engine.Services
         public static IBoardModel CloneForMoveGeneration(this IBoardModel model)
         {
             return model is BoardBaseImpl board ? board.CreatePositionSnapshot() : model.DeepClone();
+        }
+
+        private static bool HasCheckerFartherFromBearOff(int[] fields, PlayerGeometry geometry, int from)
+        {
+            // keeps the index ranges of the former operators: upward paths check the home range up to the checker,
+            // downward paths every index behind it
+            var first = geometry.MovesUp ? geometry.HomeStart : from + 1;
+            var end = geometry.MovesUp ? Math.Min(from, fields.Length) : fields.Length;
+            for (var index = Math.Max(first, 0); index < end; index++)
+            {
+                if (BoardView.CheckerCount(fields[index], geometry.IsWhite) > 0)
+                {
+                    return true;
+                }
+            }
+
+            return false;
         }
 	}
 }

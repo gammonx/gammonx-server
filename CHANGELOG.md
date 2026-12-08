@@ -1,5 +1,16 @@
 # Changelog
 
+## 08.12.2026 (2)
+- engine move generation no longer allocates per search step: identical results, a 2-ply evaluation allocates 57 MB instead of 353 MB and is 16–33 % faster on a fast core
+	- unique move generation deduplicates positions with flat integer keys in a reusable `PositionIndex` instead of board copies
+	- searches apply and undo moves without history events; Mars 2-ply replies use the same history-free step
+	- precomputed `BoardGeometry` and a read-once `BoardView` in the engine replace the `IBoardModel` operator delegates (`MoveOperator`, `RecoverRollOperator`, `CanBearOffOperator`, `IsInHomeOperator`, `IsInStartOperator`) and the Mars `FeatureView`/`FeatureGeometry`
+	- `ExploreLegalMoveSequences` takes a struct visitor (`IMoveSequenceVisitor`) instead of a callback delegate
+	- board equality and hash codes use one flat position key
+	- the public `MoveCheckerTo` writes two history objects per move instead of eight
+	- removed the `GenerationClone` and `TraversalSnapshot` evaluation metric stages
+	- performance harness: `nn movegen-parity` checks move generation results against a recorded reference; `nn profile` samples allocations by type
+
 ## 08.12.2026
 - mars 2-ply search keeps a single evaluation path: sequential candidates, batches filled across rolls, one reused working board and per-search feature buffers (unchanged default behavior)
 	- removed the opt-in switches `ParallelCandidateCount`, `BatchAcrossRolls`, `ReuseReplyBoard` and `ReuseFeatureBuffers` and the clone-per-reply search

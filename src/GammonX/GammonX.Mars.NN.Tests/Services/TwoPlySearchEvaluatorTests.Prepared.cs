@@ -1,4 +1,5 @@
 using GammonX.Engine.Models;
+using GammonX.Engine.Services;
 using GammonX.Mars.NN.Services;
 using Moq;
 
@@ -103,7 +104,7 @@ public partial class TwoPlySearchEvaluatorTests
             return [CreateSequence(1, 2)];
         });
         if (failure == "move")
-            harness.BoardService.Setup(service => service.MoveCheckerTo(It.IsAny<IBoardModel>(), 1, 2, false))
+            harness.BoardService.Setup(service => service.ApplyLegalMove(It.IsAny<IBoardModel>(), 1, 2, false, It.IsAny<MoveUndoLog>()))
                 .Throws(new InvalidDataException("move before mutation"));
         IBoardModel? working = null;
         var evaluator = new TwoPlySearchEvaluator(harness.BoardService.Object,

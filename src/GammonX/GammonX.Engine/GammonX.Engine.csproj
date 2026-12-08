@@ -8,6 +8,8 @@
 
 	<ItemGroup>
 		<InternalsVisibleTo Include="GammonX.Engine.Tests" />
+		<InternalsVisibleTo Include="GammonX.Mars.NN" />
+		<InternalsVisibleTo Include="GammonX.Mars.NN.Tests" />
 	</ItemGroup>
 	<ItemGroup>
 		<InternalsVisibleTo Include="GammonX.Server.Tests" />

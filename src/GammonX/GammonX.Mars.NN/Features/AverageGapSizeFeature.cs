@@ -1,4 +1,5 @@
 ﻿using GammonX.Engine.Models;
+using GammonX.Engine.Board;
 
 namespace GammonX.Mars.NN.Features
 {
@@ -12,7 +13,7 @@ namespace GammonX.Mars.NN.Features
         // <inheritdoc />
         public double Eval(IBoardModel board, bool isWhite)
         {
-            var view = new FeatureView(board, isWhite);
+            var view = new BoardView(board, isWhite);
             Span<int> positions = stackalloc int[view.Fields.Length];
             var positionCount = 0;
 

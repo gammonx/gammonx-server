@@ -1,4 +1,5 @@
 ﻿using GammonX.Engine.Models;
+using GammonX.Engine.Board;
 
 namespace GammonX.Mars.NN.Features
 {
@@ -16,14 +17,13 @@ namespace GammonX.Mars.NN.Features
                 ? board.HomeRangeWhite.Start.Value
                 : board.HomeRangeBlack.Start.Value;
 
-            var view = new FeatureView(board, isWhite);
-            var recoverRoll = board.RecoverRollOperator;
+            var view = new BoardView(board, isWhite);
             var distance = 0;
             for (var index = 0; index < view.Fields.Length; index++)
             {
                 if (view.RemainingCountAt(index) > 0)
                 {
-                    distance = Math.Max(distance, recoverRoll(isWhite, index, homeEntry));
+                    distance = Math.Max(distance, view.Geometry.RecoverRoll(index, homeEntry));
                 }
             }
             return distance;

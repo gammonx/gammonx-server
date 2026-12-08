@@ -10,7 +10,7 @@ namespace GammonX.Server.Performance.NN;
 public class EvaluationMetricsTests
 {
     [Fact]
-    public void UniqueGenerationClonesOnlyFirstTerminalPositions()
+    public void UniqueGenerationRecordsRawAndUniqueSequences()
     {
         var service = BoardServiceFactory.Create(GameModus.Backgammon);
         var board = service.CreateBoard();
@@ -25,7 +25,6 @@ public class EvaluationMetricsTests
         var profile = collector.Snapshot();
         Assert.NotEmpty(sequences);
         Assert.Equal(sequences.Length, profile.UniqueSequences);
-        Assert.Equal(profile.UniqueSequences, profile.GetStage(EvaluationMetrics.GenerationClone).Calls);
         Assert.True(profile.RawSequences > profile.UniqueSequences);
         Assert.True(board.Equals(original));
         Assert.Equal(history, board.History.Events.ToArray());
@@ -42,13 +41,11 @@ public class EvaluationMetricsTests
             Assert.NotEmpty(service.GetUniqueLegalMoveSequences(board, false, [2, 2, 2, 2], TestContext.Current.CancellationToken));
             var profile = collector.Snapshot();
             Assert.True(profile.ReusedStates > 0);
-            Assert.True(profile.GetStage(EvaluationMetrics.TraversalSnapshot).Calls > 0);
         }
         using (var collector = new EvaluationMetricsCollector())
         {
             Assert.NotEmpty(service.GetUniqueLegalMoveSequences(board, false, [3, 2], TestContext.Current.CancellationToken));
             Assert.Equal(0, collector.Snapshot().ReusedStates);
-            Assert.DoesNotContain(collector.Snapshot().Stages, stage => stage.Stage == EvaluationMetrics.TraversalSnapshot);
         }
         using (var collector = new EvaluationMetricsCollector())
         {
@@ -56,8 +53,6 @@ public class EvaluationMetricsTests
             Assert.NotEmpty(service.GetLegalMovesAsFlattenedList(board, false, 2, 2, 2, 2));
             var profile = collector.Snapshot();
             Assert.Equal(0, profile.ReusedStates);
-            Assert.DoesNotContain(profile.Stages, stage => stage.Stage == EvaluationMetrics.TraversalSnapshot);
-            Assert.DoesNotContain(profile.Stages, stage => stage.Stage == EvaluationMetrics.GenerationClone);
         }
     }
 

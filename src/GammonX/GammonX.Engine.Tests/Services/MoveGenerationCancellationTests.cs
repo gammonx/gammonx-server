@@ -1,7 +1,9 @@
 using System.Diagnostics.Metrics;
 
 using GammonX.Diagnostics.Engine;
+using GammonX.Engine.Models;
 using GammonX.Engine.Services;
+using GammonX.Models.Contracts;
 using GammonX.Models.Enums;
 
 namespace GammonX.Engine.Tests.Services;
@@ -17,7 +19,7 @@ public class MoveGenerationCancellationTests
     public void CancellationDuringDoublesTraversalRestoresBoardAndHistory(GameModus modus)
     {
         var service = BoardServiceFactory.Create(modus);
-        var board = service.CreateBoard();
+        var board = CreateBoardWithTranspositions(service, modus);
         int[] rolls = [2, 2, 2, 2];
         service.AddRollEventToHistory(board, true, rolls);
         var original = board.DeepClone();
@@ -28,20 +30,17 @@ public class MoveGenerationCancellationTests
         using var listener = new MeterListener();
         listener.InstrumentPublished = (instrument, meterListener) =>
         {
-            if (instrument.Meter.Name == EvaluationMetrics.MeterName && instrument.Name == EvaluationMetrics.DurationName)
+            if (instrument.Meter.Name == EvaluationMetrics.MeterName && instrument.Name == EvaluationMetrics.ReusedStateCountName)
                 meterListener.EnableMeasurementEvents(instrument);
         };
-        listener.SetMeasurementEventCallback<double>((_, _, tags, _) =>
+        // a reused doubles state is reported while moves are applied, so the board differs from the original
+        listener.SetMeasurementEventCallback<long>((_, _, _, _) =>
         {
-            if (Environment.CurrentManagedThreadId != traversalThread || board.History.Events.Count() <= history.Length)
-                return;
-            foreach (var tag in tags)
+            var midTraversal = Environment.CurrentManagedThreadId == traversalThread && !board.Equals(original);
+            if (midTraversal)
             {
-                if (tag.Key == "stage" && Equals(tag.Value, EvaluationMetrics.TraversalSnapshot))
-                {
-                    cancelledDuringTraversal = true;
-                    cancellation.Cancel();
-                }
+                cancelledDuringTraversal = true;
+                cancellation.Cancel();
             }
         });
         listener.Start();
@@ -54,5 +53,20 @@ public class MoveGenerationCancellationTests
         Assert.Equal(new[] { 2, 2, 2, 2 }, rolls);
         listener.Dispose();
         Assert.NotEmpty(service.GetUniqueLegalMoveSequences(board, true, rolls, TestContext.Current.CancellationToken));
+    }
+
+    private static IBoardModel CreateBoardWithTranspositions(IBoardService service, GameModus modus)
+    {
+        if (modus != GameModus.Fevga)
+        {
+            return service.CreateBoard();
+        }
+
+        // until the first Fevga checker passed the opponent's start, only that checker moves and no position repeats
+        var fields = new int[24];
+        fields[0] = -3;
+        fields[12] = 1;
+        var contract = new BoardModelContract { Fields = fields, HomeBarCountWhite = 12, HomeBarCountBlack = 14 };
+        return service.CreateBoard(contract);
     }
 }

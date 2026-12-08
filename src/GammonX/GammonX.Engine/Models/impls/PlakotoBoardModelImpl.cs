@@ -1,5 +1,6 @@
 ﻿using GammonX.Engine.History;
 using GammonX.Engine.Services;
+using GammonX.Engine.Board;
 
 using GammonX.Models.Contracts;
 using GammonX.Models.Enums;
@@ -87,6 +88,9 @@ namespace GammonX.Engine.Models
 		public override int[] Fields { get; protected set; }
 
 		// <inheritdoc />
+		public override BoardGeometry Geometry => BoardGeometry.Plakoto;
+
+		// <inheritdoc />
 		public int[] PinnedFields { get; private init; }
 
 		// <inheritdoc />
@@ -135,31 +139,8 @@ namespace GammonX.Engine.Models
 		// <inheritdoc />
 		protected override int GetPipCount(bool isWhite)
 		{
-			var pipCount = base.GetPipCount(isWhite);
-			var fieldsCopy = PinnedFields.ToArray();
-			if (isWhite)
-			{
-				pipCount += GetPipeCountForBoard(isWhite, fieldsCopy, HomeRangeWhite.End.Value, (i) => i < 0);
-			}
-			else
-			{
-				pipCount += GetPipeCountForBoard(isWhite, fieldsCopy, HomeRangeBlack.End.Value, (i) => i > 0);
-			}
-
-			return pipCount;
-		}
-
-		// <inheritdoc />
-		protected override bool EqualsVariantState(BoardBaseImpl other)
-		{
-			return other is PlakotoBoardModelImpl otherBoard
-			       && PinnedFields.SequenceEqual(otherBoard.PinnedFields);
-		}
-
-		// <inheritdoc />
-		protected override void AddVariantStateHash(ref HashCode hash)
-		{
-			AddArrayHash(ref hash, PinnedFields);
+			// pinned checkers still have to travel their full distance
+			return base.GetPipCount(isWhite) + GetPipCount(PinnedFields, Geometry.Of(isWhite), isWhite);
 		}
 	}
 }

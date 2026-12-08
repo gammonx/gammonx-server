@@ -1,4 +1,5 @@
 ﻿using GammonX.Engine.Models;
+using GammonX.Engine.Board;
 
 namespace GammonX.Mars.NN.Features
 {
@@ -11,7 +12,7 @@ namespace GammonX.Mars.NN.Features
         // <inheritdoc />
         public double Eval(IBoardModel board, bool isWhite)
         {
-            var view = new FeatureView(board, isWhite);
+            var view = new BoardView(board, isWhite);
             var totalCheckers = view.Bar;
             var totalDistance = totalCheckers * (view.Fields.Length + 1);
             for (var index = 0; index < view.Fields.Length; index++)

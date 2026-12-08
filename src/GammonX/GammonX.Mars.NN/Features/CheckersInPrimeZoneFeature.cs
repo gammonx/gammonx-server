@@ -1,4 +1,5 @@
 ﻿using GammonX.Engine.Models;
+using GammonX.Engine.Board;
 
 using GammonX.Models.Enums;
 
@@ -37,7 +38,7 @@ namespace GammonX.Mars.NN.Features
             var checkers = 0;
             for (var index = start; index <= end; index++)
             {
-                checkers += FeatureBoardGeometry.OwnCount(fields[index], isWhite);
+                checkers += BoardView.CheckerCount(fields[index], isWhite);
             }
 
             return checkers;

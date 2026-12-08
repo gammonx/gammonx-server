@@ -1,4 +1,5 @@
 ﻿using GammonX.Engine.Models;
+using GammonX.Engine.Board;
 
 namespace GammonX.Mars.NN.Features
 {
@@ -8,6 +9,6 @@ namespace GammonX.Mars.NN.Features
     public class HomebarCountFeature : IFeature<int>
     {
         // <inheritdoc />
-        public int Eval(IBoardModel board, bool isWhite) => FeatureBoardGeometry.BarCount(board, isWhite);
+        public int Eval(IBoardModel board, bool isWhite) => BoardView.BarCount(board, isWhite);
     }
 }

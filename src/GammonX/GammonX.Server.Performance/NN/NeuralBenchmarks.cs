@@ -313,10 +313,8 @@ internal partial class NeuralBenchmarks(TextWriter output, NeuralBackend backend
         Assert.Equal(1 + 21L * rootCandidates, generation.Calls);
         Assert.Equal(generation.Calls, profile.RawMeasurements);
         Assert.Equal(generation.Calls, profile.UniqueMeasurements);
-        Assert.Equal(profile.UniqueSequences, profile.GetStage(EvaluationMetrics.GenerationClone).Calls);
-        Assert.True(profile.GetStage(EvaluationMetrics.GenerationClone).Calls < profile.RawSequences);
+        Assert.True(profile.UniqueSequences < profile.RawSequences);
         Assert.True(profile.ReusedStates > 0);
-        Assert.True(profile.GetStage(EvaluationMetrics.TraversalSnapshot).Calls > 0);
         // one working board is cloned per root candidate and reused for all of its replies
         Assert.Equal(rootCandidates, profile.GetStage(EvaluationMetrics.ReplyClone).Calls);
         Assert.True(profile.GetStage(EvaluationMetrics.ReplyClone).Calls <= predictions);
@@ -346,7 +344,7 @@ internal partial class NeuralBenchmarks(TextWriter output, NeuralBackend backend
 
     private void WriteProfile(string boardName, string workload, int iteration, EvaluationProfile profile)
     {
-        output.WriteLine("Stage times are cumulative elapsed work, not a wall-time partition. GenerationClone and TraversalSnapshot are included in MoveGeneration; queue waits overlap. Allocation bytes are thread-local synchronous stage deltas.");
+        output.WriteLine("Stage times are cumulative elapsed work, not a wall-time partition. Queue waits overlap. Allocation bytes are thread-local synchronous stage deltas.");
         output.WriteLine("PROFILE_STAGE columns: board,workload,iteration,stage,calls,total_ms,allocated_bytes");
         foreach (var stage in profile.Stages)
         {

@@ -248,7 +248,7 @@ namespace GammonX.Mars.NN.Tests.Services
 
             var boardService = new Mock<IBoardService>();
             var requestedRolls = new List<int[]>();
-            var undoStacks = new Dictionary<IBoardModel, Stack<int>>();
+            var undoStacks = new Dictionary<IBoardModel, Stack<(int Marker, MoveModel Move)>>();
             var undoneMoves = new List<MoveModel>();
 
             boardService
@@ -263,31 +263,32 @@ namespace GammonX.Mars.NN.Tests.Services
                 });
 
             boardService
-                .Setup(service => service.MoveCheckerTo(
+                .Setup(service => service.ApplyLegalMove(
                     It.IsAny<IBoardModel>(),
                     It.IsAny<int>(),
                     It.IsAny<int>(),
-                    It.IsAny<bool>()))
-                .Callback<IBoardModel, int, int, bool>((position, _, to, _) =>
+                    It.IsAny<bool>(),
+                    It.IsAny<MoveUndoLog>()))
+                .Callback<IBoardModel, int, int, bool, MoveUndoLog>((position, from, to, _, _) =>
                 {
                     if (!undoStacks.TryGetValue(position, out var stack))
                     {
-                        stack = new Stack<int>();
+                        stack = new Stack<(int Marker, MoveModel Move)>();
                         undoStacks.Add(position, stack);
                     }
-                    stack.Push(position.Fields[0]);
+                    stack.Push((position.Fields[0], new MoveModel(from, to)));
                     position.Fields[0] = to;
                 });
 
             boardService
-                .Setup(service => service.UndoMove(
+                .Setup(service => service.UndoLegalMove(
                     It.IsAny<IBoardModel>(),
-                    It.IsAny<MoveModel>(),
-                    It.IsAny<bool>()))
-                .Callback<IBoardModel, MoveModel, bool>((position, move, _) =>
+                    It.IsAny<MoveUndoLog>()))
+                .Callback<IBoardModel, MoveUndoLog>((position, _) =>
                 {
+                    var (marker, move) = undoStacks[position].Pop();
                     undoneMoves.Add(move);
-                    position.Fields[0] = undoStacks[position].Pop();
+                    position.Fields[0] = marker;
                 });
 
 

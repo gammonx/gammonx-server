@@ -252,6 +252,24 @@ namespace GammonX.Engine.Tests.History
 		}
 
 		[Fact]
+		public void SingleMoveEventKeepsValueTextAndClone()
+		{
+			// Arrange
+			var moveEvent = HistoryEventFactory.CreateMoveEvent(false, 3, BoardPositions.BearOffBlack);
+
+			// Act
+			var value = Assert.IsType<Tuple<int, int>[]>(moveEvent.Value.GetValue());
+			var clone = (IHistoryEventValue)moveEvent.Value.Clone();
+
+			// Assert
+			Assert.False(moveEvent.IsWhite);
+			Assert.Equal(HistoryEventType.Move, moveEvent.Type);
+			Assert.Equal([Tuple.Create(3, BoardPositions.BearOffBlack)], value);
+			Assert.Equal("3/off", moveEvent.Value.ToString());
+			Assert.Equal(value, Assert.IsType<Tuple<int, int>[]>(clone.GetValue()));
+		}
+
+		[Fact]
 		public void CanCreateRollEvent()
 		{
 			var boardService = BoardServiceFactory.Create(GameModus.Backgammon);

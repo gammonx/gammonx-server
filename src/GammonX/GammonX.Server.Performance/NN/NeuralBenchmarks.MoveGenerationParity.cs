@@ -98,25 +98,14 @@ internal partial class NeuralBenchmarks
         AppendSequences(legalText, legal);
         result.Append(",legal=").Append(legal.Length).Append(':').Append(ParityHash(legalText));
 
-        var visits = 0;
-        var visitText = new StringBuilder();
-        var satisfied = boardService.ExploreLegalMoveSequences(board, isWhite, rolls, moves =>
-        {
-            visits++;
-            AppendMoves(visitText, moves);
-            visitText.Append('|');
-            return false;
-        });
-        result.Append(",explore=").Append(visits).Append(':').Append(ParityHash(visitText)).Append(':').Append(satisfied);
+        var everyVisit = new RecordingVisitor(new StringBuilder(), accept: false);
+        var satisfied = boardService.ExploreLegalMoveSequences(board, isWhite, rolls, ref everyVisit);
+        result.Append(",explore=").Append(everyVisit.Visits).Append(':').Append(ParityHash(everyVisit.Text)).Append(':').Append(satisfied);
 
         // the Mars features stop at the first accepted sequence, which exercises the early exit
-        var firstVisits = 0;
-        var firstSatisfied = boardService.ExploreLegalMoveSequences(board, isWhite, rolls, _ =>
-        {
-            firstVisits++;
-            return true;
-        });
-        result.Append(",exploreFirst=").Append(firstVisits).Append(':').Append(firstSatisfied);
+        var firstVisit = new RecordingVisitor(new StringBuilder(), accept: true);
+        var firstSatisfied = boardService.ExploreLegalMoveSequences(board, isWhite, rolls, ref firstVisit);
+        result.Append(",exploreFirst=").Append(firstVisit.Visits).Append(':').Append(firstSatisfied);
 
         return result.ToString();
     }
@@ -217,6 +206,24 @@ internal partial class NeuralBenchmarks
         var bytes = Encoding.UTF8.GetBytes(text.ToString());
         var hash = SHA256.HashData(bytes);
         return Convert.ToHexString(hash, 0, 16);
+    }
+
+    /// <summary>
+    /// Records the visited sequences in visit order and accepts either every sequence or none.
+    /// </summary>
+    private struct RecordingVisitor(StringBuilder text, bool accept) : IMoveSequenceVisitor
+    {
+        public StringBuilder Text { get; } = text;
+
+        public int Visits { get; private set; }
+
+        public bool Visit(IReadOnlyList<MoveModel> moves)
+        {
+            Visits++;
+            AppendMoves(Text, moves);
+            Text.Append('|');
+            return accept;
+        }
     }
 
     private static int[][] CreateMoveParityRolls()
