@@ -245,6 +245,7 @@ internal partial class NeuralBenchmarks(TextWriter output, NeuralBackend backend
         CpuTuningConfiguration? tuning = null)
     {
         using var process = Process.GetCurrentProcess();
+        using var allocationTypes = collectDiagnostics ? new AllocationTypeSampler() : null;
         var samples = new Measurement[MeasurementIterations];
 
         for (var iteration = 0; iteration < samples.Length; iteration++)
@@ -282,6 +283,11 @@ internal partial class NeuralBenchmarks(TextWriter output, NeuralBackend backend
         }
 
         Assert.All(samples, sample => Assert.Equal(samples[0].Predictions, sample.Predictions));
+        if (allocationTypes != null)
+        {
+            WriteAllocationTypes(boardName, workload, allocationTypes.Snapshot());
+        }
+
         var samplePrefix = tuning != null ? "TUNING_SAMPLE" : collectDiagnostics ? "PROFILE_SAMPLE" : "SAMPLE";
         var summaryPrefix = tuning != null ? "TUNING_SUMMARY" : collectDiagnostics ? "PROFILE_SUMMARY" : "BASELINE";
         var axes = tuning == null
@@ -361,6 +367,20 @@ internal partial class NeuralBenchmarks(TextWriter output, NeuralBackend backend
         output.WriteLine("PROFILE_INFERENCE columns: board,workload,iteration,queue_requests,predictions,forward_passes,average_batch_size");
         output.WriteLine(FormattableString.Invariant(
             $"PROFILE_INFERENCE,{boardName},{workload},{iteration},{profile.InferenceRequests},{predictions},{forwards},{(double)predictions / forwards:F6}"));
+    }
+
+    private void WriteAllocationTypes(string boardName, string workload, KeyValuePair<string, long>[] bytesByType)
+    {
+        const int shownTypes = 40;
+        var total = bytesByType.Sum(pair => pair.Value);
+        output.WriteLine("Allocation types are sampled over all measured iterations and all threads (one runtime sample per about 100 KB).");
+        output.WriteLine("PROFILE_ALLOCATION_TYPE columns: board,workload,type,sampled_bytes,share");
+        foreach (var (type, bytes) in bytesByType.Take(shownTypes))
+        {
+            output.WriteLine(FormattableString.Invariant(
+                $"PROFILE_ALLOCATION_TYPE,{boardName},{workload},\"{type}\",{bytes},{(double)bytes / total:F4}"));
+        }
+        output.WriteLine(FormattableString.Invariant($"PROFILE_ALLOCATION_TYPE,{boardName},{workload},<total>,{total},1.0000"));
     }
 
     private void WriteProcessMemory(string phase)
