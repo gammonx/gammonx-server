@@ -100,7 +100,19 @@ Choose the tournament size before starting and use its final report for the deci
 
 `GnuBgPositionId.Encode(board, nextIsWhite)` and `Decode(positionId, nextIsWhite)` in `GammonX.Engine.Services` convert standard backgammon checker positions to and from the 14-character GNUbg ID used in WildBG's `position_id` column. Supply the color that rolls next in Mars. The same ID can be decoded with either color on roll. GNUbg stores each side's points from its own ace through its bar, starting with the player who just moved. Bearoffs follow from fifteen checkers per side. Keep the completed turn number in the Mars snapshot. WildBG CSV probabilities describe the on-roll player. To use them as mover-perspective labels, take `[1-win, lose_g, lose_bg, win_g, win_bg]`.
 
-`PositionRollout.RunAsync` derives a separate deterministic dice stream for every zero-based trial using the pilot seed and canonical Position ID. It counts six exclusive cubeless results from the original mover's perspective and reports turn-limit exits in `Unfinished`. `GetLabels()` divides cumulative outcome counts by `Completed` and requires at least one completed trial.
+`PositionRollout.RunAsync` derives a separate deterministic dice stream for every zero-based trial using the seed and canonical Position ID. It counts six exclusive cubeless results from the original mover's perspective and reports turn-limit exits in `Unfinished`. `GetLabels()` divides cumulative outcome counts by `Completed` and requires at least one completed trial.
+
+### Capture a frozen rollout batch sample
+
+Choose console mode 12 and provide a Default Backgammon checkpoint and a JSON output path. For a new file the console asks for the seed, worker count, contact and race counts (either may be zero), and an optional benchmark sample from the same checkpoint to exclude. It plays independent greedy full 2-ply Mars games. Each game targets contact or race and uniformly samples one nonterminal afterstate in that phase, including forced passes. A new game supplies any missing or duplicate position.
+
+The file stores the requested positions in each phase. Each Position ID encodes the board relative to the next player. The record also includes game ID, mover, turn, phase, 216 features and five raw 1-ply outputs from the mover's perspective. The header records the weights and metadata hashes, seed, search policies, training assembly revision and build ID. Before publishing the sample, mode 12 reloads it and checks every feature exactly and each raw prediction within 0.00001. Select an existing file with the same checkpoint to verify it again. Generation uses CPU inference.
+
+### Run the frozen rollout batch
+
+Choose mode 13, then supply the capture checkpoint, frozen sample JSON, a new output directory and the number of positions to process concurrently and the trial count per position and validation percentage. The console verifies the sample and checkpoint, then plays the requested number of deterministic cubeless continuations per board using frozen 1-ply Mars on both sides. Worker count affects throughput. Trial seeds come from the sample seed, position ID and trial index.
+
+A positive validation percentage assigns whole source games to a deterministic, phase-stratified `training.val.csv`. The report lists validation game IDs. The output directory contains `training.csv` in verified sample order and `report.json` with the same ordering. Only positions with all requested trials completed receive training rows. For every position the report records exclusive counts, turn-limit exits, inclusion status, raw and rollout equity, and the standard error of the mean terminal score. Phase differences are the unweighted mean absolute equity differences on fully sampled positions. Timing covers simulation and outcome aggregation. The console reads the exported CSV through the trainer's CSV-to-binary reader and verifies the features, cumulative probabilities and terminal equity before publishing both files.
 
 ## Search-assisted TD
 
