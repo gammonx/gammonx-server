@@ -9,11 +9,12 @@ namespace GammonX.Server.Performance.NN;
 internal sealed class StudyProcesses
 {
     private readonly CancellationToken _token;
+    private readonly NeuralBackend _backend;
     internal string Output { get; }
     internal IReadOnlyDictionary<string, string> Fingerprints { get; }
     internal string? AssemblyVersion => Assembly.GetExecutingAssembly().GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion;
 
-    internal StudyProcesses(string output, CancellationToken token)
+    internal StudyProcesses(string output, NeuralBackend backend, CancellationToken token)
     {
         Output = Path.GetFullPath(output);
         if (Directory.Exists(Output) && Directory.EnumerateFileSystemEntries(Output).Any())
@@ -21,6 +22,7 @@ internal sealed class StudyProcesses
             throw new IOException($"Use a new or empty results directory: {Output}");
         }
         _token = token;
+        _backend = backend;
         Fingerprints = Fingerprint();
         Directory.CreateDirectory(Output);
         Console.WriteLine($"Results directory: {Output}");
@@ -48,6 +50,7 @@ internal sealed class StudyProcesses
         start.Environment["OMP_NUM_THREADS"] = threadCount;
         start.Environment["MKL_NUM_THREADS"] = threadCount;
         start.Environment["GAMMONX_PERF_THREADS"] = threadCount;
+        start.Environment["GAMMONX_PERF_BACKEND"] = _backend.OptionValue();
         foreach (var (key, value) in settings)
         {
             start.Environment["GAMMONX_PERF_" + key] = value;
@@ -99,9 +102,13 @@ internal sealed class StudyProcesses
         var model = Path.Combine(directory, "Data", "NeuralNets", "Backgammon", "training_net.dat");
         var paths = Directory.EnumerateFiles(directory, "GammonX*.dll")
             .Concat([Path.ChangeExtension(Assembly.GetExecutingAssembly().Location, ".deps.json"), model]);
-        if (File.Exists(model + ".meta.json"))
+        // the study fingerprints the Backgammon model of both runtimes
+        foreach (var companion in new[] { model + ".meta.json", Path.ChangeExtension(model, ".onnx") })
         {
-            paths = paths.Append(model + ".meta.json");
+            if (File.Exists(companion))
+            {
+                paths = paths.Append(companion);
+            }
         }
         return paths.ToDictionary(path => Path.GetRelativePath(directory, path), path =>
         {
@@ -114,12 +121,6 @@ internal sealed class StudyProcesses
     {
         var ordered = values.Order().ToArray();
         return (ordered[(ordered.Length - 1) / 2] + ordered[ordered.Length / 2]) / 2;
-    }
-
-    internal static double Percentile(IEnumerable<double> values, double quantile)
-    {
-        var ordered = values.Order().ToArray();
-        return ordered[(int)Math.Ceiling(ordered.Length * quantile) - 1];
     }
 
     internal static string SingleLine(string[] lines, string prefix) =>

@@ -12,18 +12,20 @@ namespace GammonX.Mars.NN.Features
         // <inheritdoc />
         public double Eval(IBoardModel board, bool isWhite)
         {
-            var positions = new int[board.Fields.Length];
+            var view = new FeatureView(board, isWhite);
+            Span<int> positions = stackalloc int[view.Fields.Length];
             var positionCount = 0;
 
-            for (var index = 0; index < board.Fields.Length; index++)
+            for (var index = 0; index < view.Fields.Length; index++)
             {
-                if (FeatureBoardGeometry.OwnCount(board.Fields[index], isWhite) > 0)
+                if (view.OwnCount(index) > 0)
                 {
-                    positions[positionCount++] = FeatureBoardGeometry.MovementPosition(board, isWhite, index);
+                    positions[positionCount++] = view.MovementPosition(index);
                 }
             }
 
-            Array.Sort(positions, 0, positionCount);
+            // Fevga's black path wraps around the board, so index order is not movement order
+            positions[..positionCount].Sort();
             return CalculateAverageGap(positions, positionCount);
         }
 
@@ -31,7 +33,7 @@ namespace GammonX.Mars.NN.Features
         /// Returns the average number of empty points between consecutive checker positions
         /// when ordered by movement direction. Returns 0 with fewer than two occupied points.
         /// </summary>
-        private static double CalculateAverageGap(int[] sortedMovementPositions, int positionCount)
+        private static double CalculateAverageGap(ReadOnlySpan<int> sortedMovementPositions, int positionCount)
         {
             if (positionCount <= 1)
                 return 0.0;

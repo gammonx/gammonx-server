@@ -6,13 +6,10 @@ namespace GammonX.Mars.NN.Tests.Services;
 public partial class TwoPlySearchEvaluatorTests
 {
     [Theory]
-    [InlineData(false, 1)]
-    [InlineData(false, 4)]
-    [InlineData(false, 32)]
-    [InlineData(true, 1)]
-    [InlineData(true, 4)]
-    [InlineData(true, 32)]
-    public async Task ReturnsDiceWeightedPredictionsOfTheBestEquityReply(bool prepared, int cap)
+    [InlineData(1)]
+    [InlineData(4)]
+    [InlineData(32)]
+    public async Task ReturnsDiceWeightedPredictionsOfTheBestEquityReply(int cap)
     {
         var harness = CreateHarness(rolls => rolls.Length == 4
             ? [CreateSequence(3), CreateSequence(1), CreateSequence(2)]
@@ -24,7 +21,7 @@ public partial class TwoPlySearchEvaluatorTests
             [0.4f, 0.2f, 0.05f, 0.3f, 0.1f]
         ];
         var originals = predictions.Select(row => row.ToArray()).ToArray();
-        var result = await EvaluatePredictions(harness, prepared, cap, marker =>
+        var result = await EvaluatePredictions(harness, cap, marker =>
             new EvalResult(GameEquityModel.CalculateEquity(predictions[marker - 1]), predictions[marker - 1]));
 
         Assert.NotNull(result.Prediction);
@@ -39,13 +36,11 @@ public partial class TwoPlySearchEvaluatorTests
             Assert.Equal(originals[row], predictions[row]);
     }
 
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task PreservesFirstReplyPredictionsWhenEquitiesTie(bool prepared)
+    [Fact]
+    public async Task PreservesFirstReplyPredictionsWhenEquitiesTie()
     {
         var harness = CreateHarness(_ => [CreateSequence(1), CreateSequence(2)]);
-        var result = await EvaluatePredictions(harness, prepared, 1, marker =>
+        var result = await EvaluatePredictions(harness, 1, marker =>
             new EvalResult(0.25d, marker == 1
                 ? [0.625f, 0.125f, 0f, 0.125f, 0f]
                 : [0.5f, 0.25f, 0f, 0f, 0f]));
@@ -54,13 +49,11 @@ public partial class TwoPlySearchEvaluatorTests
         Assert.Equal(new[] { 0.375f, 0.125f, 0f, 0.125f, 0f }, result.Prediction);
     }
 
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task DoesNotInventPredictionsWhenASelectedRollHasNone(bool prepared)
+    [Fact]
+    public async Task DoesNotInventPredictionsWhenASelectedRollHasNone()
     {
         var harness = CreateHarness(rolls => [CreateSequence(rolls.Length == 4 ? 1 : 2)]);
-        var result = await EvaluatePredictions(harness, prepared, 4, marker => marker == 1
+        var result = await EvaluatePredictions(harness, 4, marker => marker == 1
             ? new EvalResult(1d, null)
             : new EvalResult(0d, [0.5f, 0f, 0f, 0f, 0f]));
 
@@ -68,13 +61,11 @@ public partial class TwoPlySearchEvaluatorTests
         Assert.Null(result.Prediction);
     }
 
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task SupportsOneHeadPredictionsMixedWithExactTerminalReplies(bool prepared)
+    [Fact]
+    public async Task SupportsOneHeadPredictionsMixedWithExactTerminalReplies()
     {
         var harness = CreateHarness(rolls => [CreateSequence(rolls.Length == 4 ? 1 : 2)]);
-        var result = await EvaluatePredictions(harness, prepared, 4, marker => marker == 1
+        var result = await EvaluatePredictions(harness, 4, marker => marker == 1
             ? new EvalResult(1d, [1f, 0f, 0f, 0f, 0f])
             : new EvalResult(0.6d, [0.6f]));
 
@@ -85,13 +76,11 @@ public partial class TwoPlySearchEvaluatorTests
         Assert.All(result.Prediction.Skip(1), value => Assert.Equal(0f, value));
     }
 
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task InvertsGammonHeadsAndKeepsTerminalGammonReplies(bool prepared)
+    [Fact]
+    public async Task InvertsGammonHeadsAndKeepsTerminalGammonReplies()
     {
         var harness = CreateHarness(rolls => [CreateSequence(rolls.Length == 4 ? 1 : 2)]);
-        var result = await EvaluatePredictions(harness, prepared, 4, marker => marker == 1
+        var result = await EvaluatePredictions(harness, 4, marker => marker == 1
             ? new EvalResult(2d, [1f, 1f, 0f, 0f, 0f])
             : new EvalResult(0.125d, [0.5f, 0.25f, 0f, 0.125f, 0f]));
 
@@ -102,16 +91,43 @@ public partial class TwoPlySearchEvaluatorTests
             Assert.Equal(expected[head], result.Prediction[head], 6);
     }
 
-    private static Task<EvalResult> EvaluatePredictions(
-        Harness harness, bool prepared, int cap, Func<int, EvalResult> evaluate)
+    [Fact]
+    public async Task RepeatedPositionsKeepTheTieOrderOfEachRoll()
     {
-        var evaluator = new TwoPlySearchEvaluator(harness.BoardService.Object,
-            (boards, _) => Task.FromResult(boards.Select(board => evaluate(board.Fields[0])).ToArray()),
-            CloneBoard, cap, batchAcrossRolls: true);
-        return prepared
-            ? evaluator.EvalPreparedAsync(harness.Board.Object, true,
-                (board, _) => new PreparedPosition([board.Fields[0]]),
-                positions => Task.FromResult(positions.Select(position => evaluate((int)position.Features![0])).ToArray()), TestContext.Current.CancellationToken)
-            : evaluator.EvaluateAsync(harness.Board.Object, true, TestContext.Current.CancellationToken);
+        // doubles reach the two positions in reverse order; equal equities keep the first reply of each roll
+        var harness = CreateHarness(rolls => rolls.Length == 4
+            ? [CreateSequence(2), CreateSequence(1)]
+            : [CreateSequence(1), CreateSequence(2)]);
+        var scored = 0;
+        var evaluator = new TwoPlySearchEvaluator(harness.BoardService.Object, CloneBoard);
+
+        var result = await evaluator.EvaluateAsync(harness.Board.Object, true,
+            (board, _) => new PreparedPosition([board.Fields[0]]),
+            positions =>
+            {
+                scored += positions.Count;
+                return Task.FromResult(positions.Select(position => new EvalResult(0.25d, position.Features![0] == 1
+                    ? [0.625f, 0.125f, 0f, 0.125f, 0f]
+                    : [0.5f, 0.25f, 0f, 0f, 0f])).ToArray());
+            },
+            TestContext.Current.CancellationToken);
+
+        Assert.Equal(2, scored);
+        Assert.Equal(-0.25d, result.Equity, 12);
+        // thirty non-double rolls keep reply 1, six doubles keep reply 2 (inverted to the player's perspective)
+        float[] expected = [0.39583333f, 0.10416667f, 0f, 0.14583333f, 0f];
+        Assert.NotNull(result.Prediction);
+        for (var head = 0; head < expected.Length; head++)
+            Assert.Equal(expected[head], result.Prediction[head], 6);
+    }
+
+    private static Task<EvalResult> EvaluatePredictions(
+        Harness harness, int cap, Func<int, EvalResult> evaluate)
+    {
+        var evaluator = new TwoPlySearchEvaluator(harness.BoardService.Object, CloneBoard, cap);
+        return evaluator.EvaluateAsync(harness.Board.Object, true,
+            (board, _) => new PreparedPosition([board.Fields[0]]),
+            positions => Task.FromResult(positions.Select(position => evaluate((int)position.Features![0])).ToArray()),
+            TestContext.Current.CancellationToken);
     }
 }

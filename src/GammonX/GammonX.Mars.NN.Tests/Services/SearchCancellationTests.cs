@@ -11,14 +11,13 @@ namespace GammonX.Mars.NN.Tests.Services;
 public class SearchCancellationTests
 {
     [Theory]
-    [InlineData(GameModus.Backgammon, true, BotLevel.Expert)]
-    [InlineData(GameModus.Backgammon, false, BotLevel.Expert)]
-    [InlineData(GameModus.Tavla, true, BotLevel.Expert)]
-    [InlineData(GameModus.Portes, true, BotLevel.Expert)]
-    [InlineData(GameModus.Plakoto, true, BotLevel.Expert)]
-    [InlineData(GameModus.Fevga, true, BotLevel.Expert)]
-    [InlineData(GameModus.Backgammon, true, BotLevel.Hard)]
-    public async Task CancellingInferenceRestoresRootBoardAndHistory(GameModus modus, bool reuseReplyBoard, BotLevel level)
+    [InlineData(GameModus.Backgammon, BotLevel.Expert)]
+    [InlineData(GameModus.Tavla, BotLevel.Expert)]
+    [InlineData(GameModus.Portes, BotLevel.Expert)]
+    [InlineData(GameModus.Plakoto, BotLevel.Expert)]
+    [InlineData(GameModus.Fevga, BotLevel.Expert)]
+    [InlineData(GameModus.Backgammon, BotLevel.Hard)]
+    public async Task CancellingInferenceRestoresRootBoardAndHistory(GameModus modus, BotLevel level)
     {
         using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
         var boards = BoardServiceFactory.Create(modus);
@@ -49,7 +48,6 @@ public class SearchCancellationTests
                 return Task.FromCanceled<float[]>(token);
             });
         var service = Assert.IsAssignableFrom<BaseFeatureEvalServiceImpl>(FeatureEvalServiceFactory.Create(modus, neural.Object));
-        service.ReuseReplyBoard = reuseReplyBoard;
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => service.GetCandidatesByEvalAsync(
             new FeatureEvalOptions

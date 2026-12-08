@@ -2,62 +2,30 @@ using GammonX.Engine.Models;
 using GammonX.Engine.Services;
 
 using GammonX.Mars.NN.Models;
-using GammonX.Mars.NN.Nets;
 using GammonX.Mars.NN.Services;
+using GammonX.Mars.NN.Tests.Stubs;
 
 using GammonX.Models.Enums;
 
 using Moq;
-
-using System.Runtime.InteropServices;
-
-using static TorchSharp.torch;
 
 namespace GammonX.Mars.NN.Tests.Services;
 
 [Collection(nameof(PerformanceTestCollection))]
 public partial class BatchedNeuralEvalServiceTests
 {
-    [Fact]
-    public void CpuStorageWritesAndNarrowViewsHaveTheRequiredOwnership()
-    {
-        using var storage = empty([4, 3], dtype: ScalarType.Float32, device: CPU);
-        MemoryMarshal.Cast<byte, float>(storage.bytes).Fill(99f);
-        using (var view = storage.narrow(0, 0, 1))
-        {
-            new[] { 1f, 2f, 3f }.AsSpan().CopyTo(MemoryMarshal.Cast<byte, float>(storage.bytes));
-            Assert.Equal(new long[] { 1, 3 }, view.shape);
-            Assert.Equal(new[] { 1f, 2f, 3f }, view.data<float>().ToArray());
-            Assert.True(view.is_contiguous());
-        }
-        Assert.False(storage.IsInvalid);
-        Assert.Equal(12, storage.numel());
-    }
-
     [Theory]
-    [InlineData(216, false)]
-    [InlineData(216, true)]
-    [InlineData(266, false)]
-    [InlineData(266, true)]
-    public async Task AlternatingFullAndPartialBatchesUseOnlyCurrentRows(int featureCount, bool reuseInput)
+    [InlineData(216)]
+    [InlineData(266)]
+    public async Task AlternatingFullAndPartialBatchesUseOnlyCurrentRows(int featureCount)
     {
-        var seenInputs = new List<Tensor>();
-        var net = new Mock<INetModel>();
-        net.SetupGet(model => model.Metadata).Returns(new NetModelMetadata(2, GameModus.Backgammon,
-            GameOutcomeOutputMode.LegacyIndependentSigmoid, NetArchitecture.A));
-        net.Setup(model => model.Forward(It.IsAny<Tensor>())).Returns((Tensor input) =>
+        // Arrange
+        var backend = FakeNetInferenceBackend.WithOutputs(5, featureCount, (input, rowCount) =>
         {
-            Assert.Equal(featureCount, input.shape[1]);
-            seenInputs.Add(input);
-            using var firstFive = input.narrow(1, 0, 5);
-            return firstFive.contiguous();
+            Assert.Equal(rowCount * featureCount, input.Length);
+            return Enumerable.Range(0, rowCount).SelectMany(row => input.Skip(row * featureCount).Take(5)).ToArray();
         });
-        var extractor = new Mock<IFeatureVectorExtractor>();
-        extractor.SetupGet(value => value.FeatureCount).Returns(featureCount);
-        using var service = new BatchedNeuralEvalService(net.Object, extractor.Object, 4, CPU)
-        {
-            ReuseCPUTensor = reuseInput
-        };
+        using var service = new BatchedNeuralEvalService(backend, CreateExtractor(featureCount), 4);
         await service.StartAsync(TestContext.Current.CancellationToken);
         try
         {
@@ -70,8 +38,10 @@ public partial class BatchedNeuralEvalServiceTests
                     return Enumerable.Range(0, featureCount).Select(column => (float)(value + column)).ToArray();
                 }).ToArray();
 
+                // Act
                 var results = await service.PredictBatchAsync(rows, TestContext.Current.CancellationToken);
 
+                // Assert
                 Assert.Equal(count, results.Length);
                 for (var index = 0; index < count; index++)
                     Assert.Equal(rows[index].Take(5), results[index]);
@@ -81,51 +51,19 @@ public partial class BatchedNeuralEvalServiceTests
         {
             await service.StopAsync(CancellationToken.None);
         }
-        Assert.All(seenInputs, input => Assert.True(input.IsInvalid));
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task WorkerOwnedTensorIsReleasedOnStop(bool failForward)
-    {
-        using var initialization = empty([1], dtype: ScalarType.Float32, device: CPU);
-        // Exclude pending finalizers from earlier tests when checking the native-handle balance.
-        GC.Collect();
-        GC.WaitForPendingFinalizers();
-        var tensorsBefore = Tensor.TotalCount;
-        using var service = CreateService(input => failForward
-            ? throw new InvalidDataException("Expected failure.")
-            : input.clone());
-        await service.StartAsync(TestContext.Current.CancellationToken);
-        try
-        {
-            if (failForward)
-                await Assert.ThrowsAsync<InvalidDataException>(() => service.PredictBatchAsync([[1], [2]], TestContext.Current.CancellationToken));
-            else
-                Assert.Equal(2, (await service.PredictBatchAsync([[1], [2]], TestContext.Current.CancellationToken)).Length);
-        }
-        finally
-        {
-            await service.StopAsync(CancellationToken.None);
-        }
-        Assert.Equal(tensorsBefore, Tensor.TotalCount);
-    }
-
-    [Theory]
-    [InlineData(1, false)]
-    [InlineData(1, true)]
-    [InlineData(3, false)]
-    [InlineData(5, false)]
-    public async Task MapsMixedSinglesAndGroupsWithoutSplittingOrReorderingRows(int width, bool flatOutput)
+    [InlineData(1)]
+    [InlineData(3)]
+    [InlineData(5)]
+    public async Task MapsMixedSinglesAndGroupsWithoutSplittingOrReorderingRows(int width)
     {
         var seen = new List<int>();
-        using var service = CreateService(input =>
+        using var service = CreateService(markers =>
         {
-            var markers = input.data<float>().ToArray();
             seen.Add(markers.Length);
-            var values = markers.SelectMany(marker => Enumerable.Range(0, width).Select(column => marker + column)).ToArray();
-            return flatOutput ? tensor(values) : tensor(values, [markers.Length, width]);
+            return markers.SelectMany(marker => Enumerable.Range(0, width).Select(column => marker + column)).ToArray();
         }, width);
 
         await service.StartAsync(TestContext.Current.CancellationToken);
@@ -166,7 +104,7 @@ public partial class BatchedNeuralEvalServiceTests
     [Fact]
     public async Task RejectsInvalidGroupsBeforeQueueing()
     {
-        using var service = CreateService(input => input.clone());
+        using var service = CreateService(input => input);
         await service.StartAsync(TestContext.Current.CancellationToken);
         try
         {
@@ -185,24 +123,52 @@ public partial class BatchedNeuralEvalServiceTests
     [Fact]
     public async Task RejectsAnExtractorWidthMismatchRatherThanPaddingWithZeros()
     {
-        var net = new Mock<INetModel>();
+        // Arrange
+        var backend = FakeNetInferenceBackend.WithOutputs(1, 2, (input, _) => input);
         var extractor = new Mock<IFeatureVectorExtractor>();
         extractor.SetupGet(value => value.FeatureCount).Returns(2);
         extractor.Setup(value => value.Extract(It.IsAny<NormalizedEvalResultModel>(), It.IsAny<IBoardModel>(), It.IsAny<bool>()))
             .Returns([1f]);
-        using var service = new BatchedNeuralEvalService(net.Object, extractor.Object, 4, CPU);
+        using var service = new BatchedNeuralEvalService(backend, extractor.Object, 4);
         await service.StartAsync(TestContext.Current.CancellationToken);
         try
         {
             var board = BoardServiceFactory.Create(GameModus.Backgammon).CreateBoard();
+
+            // Act & Assert
             await Assert.ThrowsAsync<InvalidDataException>(() =>
                 service.PredictAsync(new NormalizedEvalResultModel(), board, true, TestContext.Current.CancellationToken));
-            net.Verify(model => model.Forward(It.IsAny<Tensor>()), Times.Never);
+            Assert.Equal(0, backend.Runs);
         }
         finally
         {
             await service.StopAsync(CancellationToken.None);
         }
+    }
+
+    [Fact]
+    public void RejectsABackendThatExpectsADifferentFeatureCount()
+    {
+        // Arrange
+        using var backend = FakeNetInferenceBackend.WithOutputs(1, 3, (input, _) => input);
+
+        // Act & Assert
+        Assert.Throws<ArgumentException>(() => new BatchedNeuralEvalService(backend, CreateExtractor(2), 4));
+    }
+
+    [Fact]
+    public void DisposeReleasesTheOwnedBackendOnce()
+    {
+        // Arrange
+        var backend = FakeNetInferenceBackend.WithOutputs(1, 1, (input, _) => input);
+        var service = new BatchedNeuralEvalService(backend, CreateExtractor(1), 4);
+
+        // Act
+        service.Dispose();
+        service.Dispose();
+
+        // Assert
+        Assert.True(backend.IsDisposed);
     }
 
     [Fact]
@@ -213,7 +179,7 @@ public partial class BatchedNeuralEvalServiceTests
         {
             if (Interlocked.Increment(ref calls) == 1)
                 throw new InvalidDataException("Model failed.");
-            return input.clone();
+            return input;
         });
         await service.StartAsync(TestContext.Current.CancellationToken);
         try
@@ -251,29 +217,13 @@ public partial class BatchedNeuralEvalServiceTests
     }
 
     [Fact]
-    public async Task InvalidOutputShapeFaultsAllRowsInsteadOfReturningPartialSuccess()
-    {
-        using var service = CreateService(_ => tensor(new float[6], [2, 3]));
-        await service.StartAsync(TestContext.Current.CancellationToken);
-        try
-        {
-            await Assert.ThrowsAsync<InvalidDataException>(() => service.PredictBatchAsync([[1], [2]], TestContext.Current.CancellationToken));
-        }
-        finally
-        {
-            await service.StopAsync(CancellationToken.None);
-        }
-    }
-
-    [Fact]
     public async Task AQueuedSingleIsServedBeforeTheNextChunkOfALargeCaller()
     {
         var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         using var release = new ManualResetEventSlim();
         var calls = new List<float[]>();
-        using var service = CreateService(input =>
+        using var service = CreateService(markers =>
         {
-            var markers = input.data<float>().ToArray();
             calls.Add(markers);
             if (markers.Contains(1f))
             {
@@ -281,7 +231,7 @@ public partial class BatchedNeuralEvalServiceTests
                 if (!release.Wait(TimeSpan.FromSeconds(10)))
                     throw new TimeoutException("Test did not release the first forward pass.");
             }
-            return input.clone();
+            return markers;
         });
         await service.StartAsync(TestContext.Current.CancellationToken);
         try
@@ -319,7 +269,7 @@ public partial class BatchedNeuralEvalServiceTests
             entered.TrySetResult();
             if (!release.Wait(TimeSpan.FromSeconds(10)))
                 throw new TimeoutException("Test did not release inference.");
-            return input.clone();
+            return input;
         });
         await service.StartAsync(TestContext.Current.CancellationToken);
         INeuralEvalService batch = service;
@@ -353,7 +303,7 @@ public partial class BatchedNeuralEvalServiceTests
             entered.TrySetResult();
             if (!release.Wait(TimeSpan.FromSeconds(10)))
                 throw new TimeoutException("Test did not release inference.");
-            return input.clone();
+            return input;
         });
         await service.StartAsync(cancellation.Token);
         try
@@ -380,18 +330,22 @@ public partial class BatchedNeuralEvalServiceTests
         }
     }
 
-    private static BatchedNeuralEvalService CreateService(Func<Tensor, Tensor> forward, int width = 1)
+    /// <summary>
+    /// Creates a service with one feature per row whose fake network maps the input markers to output values.
+    /// </summary>
+    private static BatchedNeuralEvalService CreateService(Func<float[], float[]> forward, int width = 1)
     {
-        var net = new Mock<INetModel>();
-        net.SetupGet(model => model.Metadata).Returns(new NetModelMetadata(2,
-            width == 5 ? GameModus.Backgammon : GameModus.Fevga,
-            GameOutcomeOutputMode.LegacyIndependentSigmoid, width == 3 ? NetArchitecture.B : NetArchitecture.A));
-        net.Setup(model => model.Forward(It.IsAny<Tensor>())).Returns(forward);
+        var backend = FakeNetInferenceBackend.WithOutputs(width, 1, (input, _) => forward(input));
+        return new BatchedNeuralEvalService(backend, CreateExtractor(1), 4);
+    }
+
+    private static IFeatureVectorExtractor CreateExtractor(int featureCount)
+    {
         var extractor = new Mock<IFeatureVectorExtractor>();
-        extractor.SetupGet(value => value.FeatureCount).Returns(1);
+        extractor.SetupGet(value => value.FeatureCount).Returns(featureCount);
         extractor.Setup(value => value.Extract(It.IsAny<NormalizedEvalResultModel>(), It.IsAny<IBoardModel>(), It.IsAny<bool>()))
             .Returns((NormalizedEvalResultModel model, IBoardModel _, bool _) => new[] { (float)model.BlotCount });
-        return new BatchedNeuralEvalService(net.Object, extractor.Object, 4, CPU);
+        return extractor.Object;
     }
 
     private static void AssertRow(float[] result, float marker, int width)

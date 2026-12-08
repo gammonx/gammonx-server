@@ -80,7 +80,11 @@ public sealed record NetModelMetadata(
         }
     }
 
-    internal void Write(string modelPath)
+    /// <summary>
+    /// Writes this metadata to the sidecar file of the specified model.
+    /// </summary>
+    /// <param name="modelPath">The model file path; the sidecar is written to <c>{modelPath}.meta.json</c>.</param>
+    public void Write(string modelPath)
     {
         File.WriteAllText(GetPath(modelPath), JsonSerializer.Serialize(this, JsonOptions));
     }
@@ -105,7 +109,13 @@ public sealed record NetModelMetadata(
         return metadata;
     }
 
-    internal void Validate(GameModus modus, string sourceName)
+    /// <summary>
+    /// Validates that this metadata describes a supported model of the requested modus.
+    /// </summary>
+    /// <param name="modus">The game modus the model must target.</param>
+    /// <param name="sourceName">The model or metadata name used in error messages.</param>
+    /// <exception cref="InvalidDataException">The metadata contains unknown values, targets another modus, or combines a single head with cumulative output.</exception>
+    public void Validate(GameModus modus, string sourceName)
     {
         if (!Enum.IsDefined(Modus))
         {

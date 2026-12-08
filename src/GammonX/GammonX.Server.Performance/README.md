@@ -81,6 +81,29 @@ dotnet run --project src/GammonX/GammonX.Server.Performance/GammonX.Server.Perfo
 
 `--bot-turns on` measures three bot paths on each fixture. `bot-turn-deferred` replays a complete preselected batch. `bot-turn-eager` replays it while also generating the list at every playable position. `bot-turn-fallback` generates one local batch after rolling. The three paths include a game clone and serialization for the human opponent at each publication. The eager stage uses the current snapshot representation. Its allocation differs from historical runs that also cloned stored sequences. `WireBytes` records the prepared observer message. Fixture preparation, Mars inference, leases and transport are outside these bot stages.
 
+## Neural benchmarks
+
+The `nn` subcommand measures Mars neural evaluation in-process. `nn --help` lists the commands and their options. Like the game-server benchmarks, it refuses Debug builds.
+
+```powershell
+$env:OMP_NUM_THREADS = "1"; $env:MKL_NUM_THREADS = "1"
+dotnet run --project src/GammonX/GammonX.Server.Performance/GammonX.Server.Performance.csproj -c Release --no-build -- nn eval --board 3 --level Expert --backend onnx
+```
+
+- `--backend torchsharp|onnx` selects the inference runtime. It defaults to `GAMMONX_PERF_BACKEND`, then `torchsharp`. TorchSharp loads the embedded `training_net.dat`; ONNX Runtime loads the converted `training_net.onnx` of the same model. All commands except `engine` (no inference) and `compare-backends` (always both) accept it. The `cpu-tuning` study passes it to its child processes through `GAMMONX_PERF_BACKEND`.
+- `--iterations N` (`engine` and `eval`) sets the number of measured iterations after the warmup; it defaults to 3. Short workloads such as `--level Hard` need more samples, for example `--iterations 50`.
+- Both runtimes take their intra-op thread count from `MKL_NUM_THREADS`, then `OMP_NUM_THREADS`. libtorch reads the variables itself and defaults to the physical core count; ONNX Runtime defaults to one thread and runs sequentially, so its inter-op count is always 1. Production uses one thread. Each run prints the effective values as `Backend=…; IntraOpThreads=…; InterOpThreads=…`.
+- `nn cpu-case` measures one configuration per process. It reads `GAMMONX_PERF_BOARD`, `GAMMONX_PERF_BATCH_SIZE` (worker limit, default `BatchedNeuralEvalService.DefaultMaxBatchSize`), `GAMMONX_PERF_PHASE` and `GAMMONX_PERF_LEVEL` (`Hard` or `Expert`, default `Expert`), and prints every candidate score as a `TUNING_CANDIDATE` line.
+- `nn forward-sweep` captures 4,096 real 2-ply feature rows of board 1 and measures the forward pass through `BatchedNeuralEvalService` for batch sizes 1 to 256 (`FORWARD_SWEEP` lines, µs per row). Every size must reproduce the single-row outputs. `GAMMONX_PERF_SWEEP_SIZES` (for example `32,128`) limits the sizes.
+- `nn input-reuse` evaluates every root candidate of a board at Expert and reports duplicate feature rows per candidate (`DUPLICATES` lines, including `cross_candidate_duplicates`, the rows that repeat a row of an earlier candidate, `pass_rows`, the opponent rolls without a legal move, and `skipped_repeats`, the replies whose position the search already scored for that candidate and therefore does not send again). The `SEARCH` line reports the unique rows of the whole search, the size of their exact keys and the cost of one exact-key lookup.
+- `nn feature-parity --write PATH` records the feature model and the feature vector of 2,000 generated positions per game modus (seeded random games, both perspectives); `nn feature-parity --check PATH` recomputes them and fails on any bit difference. Write the reference before a feature refactoring and check after it; the reference is about 66 MB.
+- `nn cold-start-requests` prints one Mars request body per game modus and route (`REQUEST,modus,route,json`: Expert and Hard move, Expert board evaluation; start position, roll 6-5), for timing the first requests against a freshly started Mars server.
+- `nn inference` runs two concurrent Expert evaluations and, meanwhile, single-row predictions and Hard evaluations on the same worker. The `MIXED` line reports their latency (median, p95, worst case) as the fairness measure. `GAMMONX_PERF_BATCH_SIZE` sets the worker limit.
+- `GAMMONX_PERF_AFFINITY` (hexadecimal processor mask, all `nn` commands) pins the process to the given processors. On hybrid CPUs, performance and efficiency cores run the forward pass at very different speeds, so unpinned samples mix both.
+- `nn compare-backends` evaluates Backgammon boards 1–3 and the opening position of every modus at Hard and Expert with both runtimes. Every TorchSharp batch is also sent to ONNX Runtime. Each `COMPARE` line reports the largest output and equity difference, the gap between the two best candidates, and whether both runtimes select the same move. `COMPARE_SUMMARY` aggregates all fixtures.
+
+Recorded results and their interpretation: [inference runtime performance baseline](../../../docs/performance-inference-runtime.md) and [evaluation batching](../../../docs/performance-eval-batching.md).
+
 ## Production telemetry
 
 The `GammonX.Server` meter is available without an exporter package. Attach a .NET metrics listener, `dotnet-counters`, or an existing exporter configured to subscribe to that meter. No metric includes player ID, match ID, connection ID, URI, or command arguments as labels. Matching IDs are used only in correlated error logs.

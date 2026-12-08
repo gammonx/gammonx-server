@@ -21,9 +21,11 @@ using static TorchSharp.torch;
 
 namespace GammonX.Server.Performance.NN;
 
-internal partial class NeuralBenchmarks(TextWriter output, CancellationToken cancellationToken)
+internal partial class NeuralBenchmarks(TextWriter output, NeuralBackend backend, CancellationToken cancellationToken, int measurementIterations = NeuralBenchmarks.DefaultMeasurementIterations)
 {
-    private const int MeasurementIterations = 3;
+    internal const int DefaultMeasurementIterations = 3;
+
+    private int MeasurementIterations { get; } = measurementIterations;
 
     internal Task MeasureBoard(int board, int roll1, BotLevel level, bool engineOnly)
     {
@@ -101,23 +103,20 @@ internal partial class NeuralBenchmarks(TextWriter output, CancellationToken can
 
         WriteEnvironment(rolls);
 
-        var modelPath = Path.Combine(AppContext.BaseDirectory, "Data", "NeuralNets", nameof(GameModus.Backgammon), "training_net.dat");
+        var modelPath = backend.ModelPath(GameModus.Backgammon);
         var startup = Stopwatch.StartNew();
-        using var neuralService = Assert.IsType<BatchedNeuralEvalService>(
-            BatchedNeuralEvalService.Load(GameModus.Backgammon, modelPath, CPU, tuning?.MaxBatchSize ?? 32));
-        ConfigureInputStaging(neuralService);
+        using var neuralService = backend.CreateService(GameModus.Backgammon, tuning?.MaxBatchSize ?? BatchedNeuralEvalService.DefaultMaxBatchSize);
 
         try
         {
             await neuralService.StartAsync(CancellationToken.None);
             startup.Stop();
             output.WriteLine(FormattableString.Invariant($"ModelStartupMs={startup.Elapsed.TotalMilliseconds:F3}"));
-            output.WriteLine($"TorchThreads={get_num_threads()}; TorchInteropThreads={get_num_interop_threads()}");
+            output.WriteLine(backend.Describe());
             output.WriteLine($"ModelSHA256={Convert.ToHexString(SHA256.HashData(await File.ReadAllBytesAsync(modelPath)))}");
 
             var countingService = new CountingNeuralEvalService(neuralService);
             var evalService = FeatureEvalServiceFactory.Create(GameModus.Backgammon, countingService);
-            ConfigureRollBatching(evalService);
             var features = evalService.EvalPositionForTraining(new FeatureEvalOptions
             {
                 BoardContract = boardContract,
@@ -157,7 +156,7 @@ internal partial class NeuralBenchmarks(TextWriter output, CancellationToken can
                     };
                     workerProbe.SetMeasurementEventCallback<long>((_, _, _, _) =>
                     {
-                        var observed = get_num_threads();
+                        var observed = backend.ObserveWorkerThreads();
                         Interlocked.Exchange(ref workerThreads, observed);
                         Interlocked.Increment(ref workerBatches);
                         if (observed != expectedThreads)
@@ -185,9 +184,9 @@ internal partial class NeuralBenchmarks(TextWriter output, CancellationToken can
                     Assert.All(candidateScores, result => Assert.True(double.IsFinite(result.Equity)));
                     warmup = candidateScores.Select(botLevel);
                     Assert.True(workerBatches > 0);
-                    Assert.True(mismatchedThreads == -1, $"Expected {tuning.Threads} Torch threads on every worker batch; observed {mismatchedThreads}.");
+                    Assert.True(mismatchedThreads == -1, $"Expected {tuning.Threads} intra-op threads on every worker batch; observed {mismatchedThreads}.");
                     Assert.Equal(tuning.Threads, workerThreads);
-                    output.WriteLine($"TuningPhase={tuning.Phase}; WorkerTorchThreads={workerThreads}; WorkerBatchesVerified={workerBatches}; MaxBatchSize={tuning.MaxBatchSize}");
+                    output.WriteLine($"TuningPhase={tuning.Phase}; WorkerIntraOpThreads={workerThreads}; WorkerBatchesVerified={workerBatches}; MaxBatchSize={tuning.MaxBatchSize}");
                 }
                 else
                 {
@@ -201,6 +200,7 @@ internal partial class NeuralBenchmarks(TextWriter output, CancellationToken can
                 output.WriteLine(FormattableString.Invariant(
                     $"FullEvaluationWarmupMs={Stopwatch.GetElapsedTime(warmupStart).TotalMilliseconds:F3}"));
                 Validate(warmup);
+                output.WriteLine($"SelectedMove={string.Join(' ', warmup.Moves.Select(move => $"{move.From}/{move.To}"))}");
             }
 
             WriteProcessMemory("AfterWarmup");
@@ -223,8 +223,7 @@ internal partial class NeuralBenchmarks(TextWriter output, CancellationToken can
                 },
                 countingService,
                 collectDiagnostics,
-                tuning,
-                Assert.IsAssignableFrom<BaseFeatureEvalServiceImpl>(evalService).ReuseReplyBoard);
+                tuning);
             WriteProcessMemory("AfterMeasurements");
             return new EvaluationMeasurement(warmup, legalMoves.Length, candidateScores, samples);
         }
@@ -243,8 +242,7 @@ internal partial class NeuralBenchmarks(TextWriter output, CancellationToken can
         Action<T> validate,
         CountingNeuralEvalService? neuralService = null,
         bool collectDiagnostics = false,
-        CpuTuningConfiguration? tuning = null,
-        bool reuseReplyBoard = true)
+        CpuTuningConfiguration? tuning = null)
     {
         using var process = Process.GetCurrentProcess();
         var samples = new Measurement[MeasurementIterations];
@@ -278,7 +276,7 @@ internal partial class NeuralBenchmarks(TextWriter output, CancellationToken can
             if (diagnostics != null)
             {
                 var profile = diagnostics.Snapshot();
-                ValidateProfile(profile, rootCandidates, samples[iteration].Predictions, reuseReplyBoard);
+                ValidateProfile(profile, rootCandidates, samples[iteration].Predictions);
                 WriteProfile(boardName, workload, iteration + 1, profile);
             }
         }
@@ -303,7 +301,7 @@ internal partial class NeuralBenchmarks(TextWriter output, CancellationToken can
         return samples;
     }
 
-    private static void ValidateProfile(EvaluationProfile profile, int rootCandidates, long predictions, bool reuseReplyBoard)
+    private static void ValidateProfile(EvaluationProfile profile, int rootCandidates, long predictions)
     {
         var generation = profile.GetStage(EvaluationMetrics.MoveGeneration);
         Assert.Equal(1 + 21L * rootCandidates, generation.Calls);
@@ -313,15 +311,15 @@ internal partial class NeuralBenchmarks(TextWriter output, CancellationToken can
         Assert.True(profile.GetStage(EvaluationMetrics.GenerationClone).Calls < profile.RawSequences);
         Assert.True(profile.ReusedStates > 0);
         Assert.True(profile.GetStage(EvaluationMetrics.TraversalSnapshot).Calls > 0);
-        Assert.Equal(reuseReplyBoard ? rootCandidates : profile.UniqueSequences - rootCandidates,
-            profile.GetStage(EvaluationMetrics.ReplyClone).Calls);
+        // one working board is cloned per root candidate and reused for all of its replies
+        Assert.Equal(rootCandidates, profile.GetStage(EvaluationMetrics.ReplyClone).Calls);
         Assert.True(profile.GetStage(EvaluationMetrics.ReplyClone).Calls <= predictions);
         Assert.Equal(rootCandidates + predictions, profile.GetStage(EvaluationMetrics.Features).Calls);
         Assert.Equal(predictions, profile.GetStage(EvaluationMetrics.FeatureVector).Calls);
         Assert.Equal(predictions, profile.GetStage(EvaluationMetrics.QueueWait).Calls);
         Assert.Equal(predictions, profile.BatchSizes.Sum(batch => batch.Key * batch.Value));
         Assert.InRange(profile.InferenceRequests, 1, predictions);
-        Assert.All(profile.BatchSizes, batch => Assert.InRange(batch.Key, 1, 32));
+        Assert.All(profile.BatchSizes, batch => Assert.InRange(batch.Key, 1, BatchedNeuralEvalService.DefaultMaxBatchSize));
         var batches = profile.BatchSizes.Sum(batch => batch.Value);
         Assert.Equal(batches, profile.GetStage(EvaluationMetrics.Forward).Calls);
         Assert.Equal(batches, profile.GetStage(EvaluationMetrics.BatchPreparation).Calls);
@@ -365,17 +363,6 @@ internal partial class NeuralBenchmarks(TextWriter output, CancellationToken can
             $"PROFILE_INFERENCE,{boardName},{workload},{iteration},{profile.InferenceRequests},{predictions},{forwards},{(double)predictions / forwards:F6}"));
     }
 
-    private void ConfigureInputStaging(BatchedNeuralEvalService service)
-    {
-        service.ReuseCPUTensor = Environment.GetEnvironmentVariable("GAMMONX_PERF_REUSE_INPUT") switch
-        {
-            null or "1" => true,
-            "0" => false,
-            _ => throw new ArgumentException("GAMMONX_PERF_REUSE_INPUT must be 0 or 1.")
-        };
-        output.WriteLine($"ReuseCpuInput={service.ReuseCPUTensor}");
-    }
-
     private void WriteProcessMemory(string phase)
     {
         using var process = Process.GetCurrentProcess();
@@ -388,7 +375,7 @@ internal partial class NeuralBenchmarks(TextWriter output, CancellationToken can
     {
         output.WriteLine($"Runtime={RuntimeInformation.FrameworkDescription}; OS={RuntimeInformation.OSDescription}; Architecture={RuntimeInformation.ProcessArchitecture}; LogicalProcessors={Environment.ProcessorCount}");
         output.WriteLine($"Device=CPU; IsWhite=false; Rolls={string.Join(',', rolls)}; WarmupIterations=1; MeasurementIterations={MeasurementIterations}");
-        output.WriteLine("CPU, allocation and GC measurements are process-wide; allocation bytes exclude native Torch memory. No forced GC.");
+        output.WriteLine("CPU, allocation and GC measurements are process-wide; allocation bytes exclude native runtime memory (libtorch or ONNX Runtime). No forced GC.");
     }
 
     private static int[] CreateRolls(int roll1, int roll2) =>
@@ -411,7 +398,7 @@ internal partial class NeuralBenchmarks(TextWriter output, CancellationToken can
         Measurement[] Samples)
     {
         // ReSharper disable once UnusedMember.Local
-        public double MedianMs => Samples.OrderBy(sample => sample.WallMs).ElementAt(MeasurementIterations / 2).WallMs;
+        public double MedianMs => Samples.OrderBy(sample => sample.WallMs).ElementAt(Samples.Length / 2).WallMs;
     }
 
     private sealed record CpuTuningConfiguration(string Phase, int Threads, int MaxBatchSize);

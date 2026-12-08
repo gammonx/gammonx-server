@@ -11,14 +11,17 @@ namespace GammonX.Mars.NN.Features
         // <inheritdoc />
         public double Eval(IBoardModel board, bool isWhite)
         {
-            var totalCheckers = FeatureBoardGeometry.BarCount(board, isWhite);
-            var totalDistance = totalCheckers * (board.Fields.Length + 1);
-            for (var index = 0; index < board.Fields.Length; index++)
+            var view = new FeatureView(board, isWhite);
+            var totalCheckers = view.Bar;
+            var totalDistance = totalCheckers * (view.Fields.Length + 1);
+            for (var index = 0; index < view.Fields.Length; index++)
             {
-                var count = FeatureBoardGeometry.RemainingCountAt(board, isWhite, index);
+                var count = view.RemainingCountAt(index);
                 totalCheckers += count;
                 if (count > 0)
-                    totalDistance += count * FeatureBoardGeometry.BearOffDistance(board, isWhite, index);
+                {
+                    totalDistance += count * view.BearOffDistance(index);
+                }
             }
             return totalCheckers > 0 ? (double)totalDistance / totalCheckers : 0.0;
         }

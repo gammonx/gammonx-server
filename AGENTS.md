@@ -1,5 +1,18 @@
 # AGENTS.md
 
+## General Directive
+
+1. Work in phases with clear “Done when” criteria. After each phase: results, open issues, next steps—so that a simple “continue” is all that’s needed.
+2. For long-running processes (tests, builds, benchmarks), report the status without being asked. Set time limits and abort stalled processes yourself.
+3. Consistently remove dead code, legacy code, and their tests. No backward compatibility for code that hasn’t been deployed yet, unless I specifically request it.
+4. If an instruction is meant to be permanent, suggest adding it to AGENTS.md.
+5. “Done” means: a build with no warnings and fast tests passing. Run the full suite (LOCAL and DISTRIBUTED) only upon request or after approval.
+6. Keep new test coverage concise and targeted, unless I request more.
+7. Before you start: State your assumptions regarding the target branch, ticket, target audience, and tool in a single sentence. If any of these are unclear, ask first.
+8. Plans, reviews, and decisions belong in a Markdown file with checkboxes. If I’m away, make the decision yourself and note every decision there.
+
+Translated with DeepL.com (free version)
+
 ## Solution overview
 
 This overview covers production assemblies only. Put code in the project that
@@ -17,10 +30,20 @@ responsibility-specific subnamespaces.
   mappings, repositories, table services, and statistics aggregation.
 - **`GammonX.Lambda`** (`GammonX.Lambda.*`): Lambda startup and function
   composition, API Gateway and SQS handlers, and event/request orchestration.
-- **`GammonX.Mars.NN`** (`GammonX.Mars.NN.*`): neural-network models, feature
-  extraction, weights, and bot evaluation services.
+- **`GammonX.Mars.NN`** (`GammonX.Mars.NN.*`): runtime-independent bot
+  evaluation: feature extraction, evaluation models and services, weights, net
+  metadata, the batching `BatchedNeuralEvalService` and the
+  `INetInferenceBackend` abstraction. No TorchSharp or ONNX Runtime dependency.
+- **`GammonX.Mars.NN.TorchSharp`** (`GammonX.Mars.NN.TorchSharp.*`): TorchSharp
+  net definitions (`INetModel`, `DefaultNet`, `FevgaNet`, `PlakotoNet`), `.dat`
+  persistence and the TorchSharp inference backend; used for training.
+- **`GammonX.Mars.NN.Onnx`** (`GammonX.Mars.NN.Onnx.*`): ONNX Runtime inference
+  backend for `.onnx` models converted by
+  [`scripts/mars-onnx-export`](scripts/mars-onnx-export/README.md); used by
+  Mars.Server.
 - **`GammonX.Mars.Server`** (`GammonX.Mars.Server.*`): HTTP hosting and API
-  contracts/controllers for Mars bot inference, including runtime setup.
+  contracts/controllers for Mars bot inference, including the embedded ONNX
+  models and runtime setup.
 - **`GammonX.Diagnostics`** (`GammonX.Diagnostics.Engine`,
   `GammonX.Diagnostics.Server`): metrics and instrumentation for the game
   engine and game server. Keep telemetry concerns here rather than in domain
@@ -54,10 +77,19 @@ boundary; a namespace name alone does not determine the assembly. For example,
   - [`performance-cache-type.md`](docs/performance-cache-type.md) records the
     LOCAL vs DISTRIBUTED cache-type performance baseline of the repository
     stages.
+  - [`performance-eval-batching.md`](docs/performance-eval-batching.md)
+    records the batched 1-ply evaluation, the forward-pass cost per batch size
+    and thread count, and why the inference batch size stays at 32 rows.
+  - [`performance-inference-runtime.md`](docs/performance-inference-runtime.md)
+    records the TorchSharp vs ONNX Runtime performance baseline and decision
+    agreement of Mars neural evaluation.
   - [`poc/*.md`] contains temporary files, todos, implementation plans and specification which will be removed or migrated in the future. Do not relate to these documents.
 - [`src/GammonX/`](src/GammonX/) also contains subsystem-specific READMEs,
   including Lambda, performance tooling, Mars training, and individual Mars
   neural-net models. Keep subsystem-only details close to their owning project.
+- [`scripts/mars-onnx-export/README.md`](scripts/mars-onnx-export/README.md)
+  documents the `.dat` to `.onnx` model conversion, the ONNX model contract and
+  the model promotion workflow.
 
 #### Keeping documentation current
 

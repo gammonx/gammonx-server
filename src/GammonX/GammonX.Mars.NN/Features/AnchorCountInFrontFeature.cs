@@ -10,12 +10,14 @@ namespace GammonX.Mars.NN.Features
     {
         public int Eval(IBoardModel board, bool isWhite)
         {
-            var opponentRearDistance = FeatureBoardGeometry.RearDistance(board, !isWhite);
+            var view = new FeatureView(board, isWhite);
+            var opponent = new FeatureView(board, !isWhite);
+            var opponentRearDistance = opponent.RearDistance();
             var count = 0;
-            for (var index = 0; index < board.Fields.Length; index++)
+            for (var index = 0; index < view.Fields.Length; index++)
             {
-                if (FeatureBoardGeometry.IsMadePoint(board, isWhite, index)
-                    && FeatureBoardGeometry.BearOffDistance(board, !isWhite, index) < opponentRearDistance)
+                if (view.IsMadePoint(index)
+                    && opponent.BearOffDistance(index) < opponentRearDistance)
                 {
                     count++;
                 }

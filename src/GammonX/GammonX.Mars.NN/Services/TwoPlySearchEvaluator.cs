@@ -6,174 +6,172 @@ using GammonX.Engine.Services;
 
 namespace GammonX.Mars.NN.Services
 {
-    internal sealed partial class TwoPlySearchEvaluator
+    internal readonly record struct PreparedPosition(float[]? Features, EvalResult? Terminal = null);
+
+    internal sealed class TwoPlySearchEvaluator
     {
         private readonly IBoardService _boardService;
         private readonly Func<IBoardModel, IBoardModel> _cloneBoard;
-        private readonly Func<IReadOnlyList<IBoardModel>, bool, Task<EvalResult[]>> _evalPositionsAsync;
         private readonly int _maxBatchSize;
-        // if set to true, each inference batch is filled and may contain replies from multiple rolls; if false, each batch is flushed after each roll.
-        private readonly bool _batchAcrossRolls;
+        private readonly ReplyPositionIndex _positionIndex;
 
         public TwoPlySearchEvaluator(
             IBoardService boardService,
-            Func<IReadOnlyList<IBoardModel>, bool, Task<EvalResult[]>> evalPositions,
             Func<IBoardModel, IBoardModel>? cloneBoard = null,
             int maxBatchSize = 32,
-            bool batchAcrossRolls = false)
+            ReplyPositionIndex? positionIndex = null)
         {
             _boardService = boardService ?? throw new ArgumentNullException(nameof(boardService));
-            _evalPositionsAsync = evalPositions ?? throw new ArgumentNullException(nameof(evalPositions));
             _cloneBoard = cloneBoard ?? (board => board.DeepClone());
             ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxBatchSize);
             _maxBatchSize = maxBatchSize;
-            _batchAcrossRolls = batchAcrossRolls;
+            // a search shares one index across its root candidates, so the storage is reused
+            _positionIndex = positionIndex ?? new ReplyPositionIndex();
         }
 
-        public async Task<EvalResult> EvaluateAsync(IBoardModel board, bool isWhite, CancellationToken cancellationToken)
+        /// <summary>
+        /// Evaluates the expected score of the given board over all opponent replies.
+        /// </summary>
+        /// <remarks>
+        /// One working board is reused for every reply: each move sequence is applied, the position is prepared
+        /// and the moves are undone before the next reply. Batches are filled across rolls up to the max batch size.
+        /// Different rolls often reach the same position; each distinct position is prepared and scored once, and every
+        /// reply takes the score of its position. The best reply per roll is chosen in generation order after scoring,
+        /// so ties between equal equities resolve exactly as if every reply were scored on its own.
+        /// </remarks>
+        /// <param name="board">The board to evaluate.</param>
+        /// <param name="isWhite">Indicates if the player is white.</param>
+        /// <param name="prepare">The function to prepare the position.</param>
+        /// <param name="scoreAsync">The function to score the positions asynchronously.</param>
+        /// <param name="cancellationToken">Cancels traversal and scoring without returning an incomplete expected score.</param>
+        /// <returns>The evaluated score.</returns>
+        /// <exception cref="InvalidDataException">Thrown when the input data is invalid.</exception>
+        internal async Task<EvalResult> EvaluateAsync(
+            IBoardModel board, bool isWhite,
+            Func<IBoardModel, bool, PreparedPosition> prepare,
+            Func<IReadOnlyList<PreparedPosition>, Task<EvalResult[]>> scoreAsync,
+            CancellationToken cancellationToken)
         {
             cancellationToken.ThrowIfCancellationRequested();
 
             var opponentIsWhite = !isWhite;
-            var bestByRoll = new EvalResult[21];
-
-            Array.Fill(bestByRoll, new EvalResult(double.NegativeInfinity, null));
-            var boards = new List<IBoardModel>(_maxBatchSize);
-            var pending = new PendingReply[_maxBatchSize];
+            var positions = new List<PreparedPosition>(_maxBatchSize);
+            // the score of each distinct position, indexed by its position id
+            var positionScores = new List<EvalResult>();
+            // every reply and pass in generation order, as its roll and position id
+            var replies = new List<(int Roll, int Position)>();
+            IBoardModel? working = null;
             var rollIndex = 0;
+            _positionIndex.Clear();
 
-            try
+            // we iterate over all 21 unique rolls
+            for (var die1 = 1; die1 <= 6; die1++)
             {
-                // we fill up the batch (pending scoring) and as soon as it is full
-                // we restore the pending queue and prepare the next batch
-                for (var die1 = 1; die1 <= 6; die1++)
+                for (var die2 = die1; die2 <= 6; die2++, rollIndex++)
                 {
-                    for (var die2 = die1; die2 <= 6; die2++, rollIndex++)
+                    int[] rolls = die1 == die2 ? [die1, die1, die1, die1] : [die1, die2];
+                    var sequences = _boardService.GetUniqueLegalMoveSequences(board, opponentIsWhite, rolls, cancellationToken);
+
+                    // we extract the features directly from the board if no legal moves are available, which is the case for a pass
+                    if (sequences.Length == 0)
                     {
-                        // we account for pasch rolls
-                        int[] rolls = die1 == die2 ? [die1, die1, die1, die1] : [die1, die2];
-
-                        // we get all legal move sequences for the current roll, and apply them to clones of the original board
-                        var sequences = _boardService.GetUniqueLegalMoveSequences(board, opponentIsWhite, rolls, cancellationToken);
-                        if (sequences.Length == 0)
+                        Add(board);
+                        if (positions.Count == _maxBatchSize)
                         {
-                            // A pass contributes one row for this roll, even when adjacent rolls also pass.
-                            // Generation restores the root before scoring, and never runs during an await.
-                            pending[boards.Count] = new PendingReply { RollIndex = rollIndex };
-                            boards.Add(board);
-
-                            if (boards.Count == _maxBatchSize)
+                            await FlushAsync();
+                        }
+                    }
+                    else
+                    {
+                        if (working == null)
+                        {
+                            using (EvaluationMetrics.Measure(EvaluationMetrics.ReplyClone))
                             {
-                                await ScorePendingAsync();
+                                working = _cloneBoard(board);
                             }
                         }
-                        else
+
+                        foreach (var sequence in sequences)
                         {
-                            foreach (var sequence in sequences)
+                            cancellationToken.ThrowIfCancellationRequested();
+
+                            var applied = 0;
+                            try
                             {
-                                cancellationToken.ThrowIfCancellationRequested();
-
-                                IBoardModel reply;
-                                using (EvaluationMetrics.Measure(EvaluationMetrics.ReplyClone))
-                                {
-                                    reply = _cloneBoard(board);
-                                }
-
-                                var index = boards.Count;
-                                pending[index] = new PendingReply { RollIndex = rollIndex, Sequence = sequence };
-                                boards.Add(reply);
-                                EvaluationMetrics.RecordReplyBoards(1);
-
+                                // we first execute the given move sequence
                                 foreach (var move in sequence.Moves)
                                 {
-                                    _boardService.MoveCheckerTo(reply, move.From, move.To, opponentIsWhite);
-                                    pending[index].AppliedMoves++;
+                                    _boardService.MoveCheckerTo(working, move.From, move.To, opponentIsWhite);
+                                    applied++;
                                 }
-
-                                // One bounded group is awaited before admitting any more replies.
-                                if (boards.Count == _maxBatchSize)
+                                // we prepare the feature vectors of a new position
+                                Add(working);
+                            }
+                            finally
+                            {
+                                // we undo the moves on the working board and restore it to the original state
+                                for (var index = applied - 1; index >= 0; index--)
                                 {
-                                    await ScorePendingAsync();
+                                    _boardService.UndoMove(working, sequence.Moves[index], opponentIsWhite);
                                 }
                             }
-                        }
 
-                        // if disabled we score the pending board now
-                        // if enable we will fill the boards array until the max batch size is reached
-                        if (!_batchAcrossRolls)
-                        {
-                            await ScorePendingAsync();
+                            // we restore before awaiting; only independent feature rows reach inference.
+                            if (positions.Count == _maxBatchSize)
+                            {
+                                await FlushAsync();
+                            }
                         }
                     }
                 }
-
-                await ScorePendingAsync();
             }
-            finally
+
+            await FlushAsync();
+
+            var bestByRoll = new EvalResult[21];
+            Array.Fill(bestByRoll, new EvalResult(double.NegativeInfinity, null));
+            foreach (var (roll, position) in replies)
             {
-                // Also restores a partial group if generation, cloning, moving or scoring fails.
-                RestorePending();
+                var score = positionScores[position];
+                if (score.Equity > bestByRoll[roll].Equity)
+                {
+                    bestByRoll[roll] = score;
+                }
             }
 
             return AverageBestReplies(bestByRoll);
 
-            async Task ScorePendingAsync()
+            void Add(IBoardModel position)
             {
-                if (boards.Count == 0)
+                var positionId = _positionIndex.GetOrAdd(position, out var added);
+                replies.Add((rollIndex, positionId));
+                if (added)
+                {
+                    // position ids are consecutive, so the scores of the prepared rows line up with the ids
+                    positions.Add(prepare(position, opponentIsWhite));
+                }
+            }
+
+            async Task FlushAsync()
+            {
+                if (positions.Count == 0)
                 {
                     return;
                 }
 
                 cancellationToken.ThrowIfCancellationRequested();
 
-                var scores = await _evalPositionsAsync(boards, opponentIsWhite);
+                var scores = await scoreAsync(positions);
 
                 cancellationToken.ThrowIfCancellationRequested();
 
-                if (scores.Length != boards.Count)
+                if (scores.Length != positions.Count)
                 {
                     throw new InvalidDataException("Batch scoring must return one score per reply or pass.");
                 }
 
-                for (var index = 0; index < scores.Length; index++)
-                {
-                    var roll = pending[index].RollIndex;
-                    if (scores[index].Equity > bestByRoll[roll].Equity)
-                    {
-                        bestByRoll[roll] = scores[index];
-                    }
-                }
-
-                RestorePending();
-            }
-
-            void RestorePending()
-            {
-                var retained = 0;
-                for (var index = 0; index < boards.Count; index++)
-                {
-                    if (pending[index].Sequence != null)
-                    {
-                        retained++;
-                    }
-                }
-
-                try
-                {
-                    for (var index = 0; index < boards.Count; index++)
-                    {
-                        for (var moveIndex = pending[index].AppliedMoves - 1; moveIndex >= 0; moveIndex--)
-                        {
-                            _boardService.UndoMove(boards[index], pending[index].Sequence!.Moves[moveIndex], opponentIsWhite);
-                        }
-                    }
-                }
-                finally
-                {
-                    Array.Clear(pending, 0, boards.Count);
-                    boards.Clear();
-                    EvaluationMetrics.RecordReplyBoards(-retained);
-                }
+                positionScores.AddRange(scores);
+                positions.Clear();
             }
         }
 
@@ -182,11 +180,11 @@ namespace GammonX.Mars.NN.Services
             // we keep equity arithmetic unchanged and average only the selected replies distribution.
             var expectedEquity = 0d;
             const int headCount = GameOutcomeConstraintValidator.FullHeadCount;
-            
+
             var expectedPrediction = bestByRoll.All(reply => reply.Prediction != null)
                 ? new double[headCount]
                 : null;
-            
+
             var rollIndex = 0;
             for (var die1 = 1; die1 <= 6; die1++)
             {
@@ -217,16 +215,9 @@ namespace GammonX.Mars.NN.Services
 
             return new EvalResult(
                 expectedEquity,
-                expectedPrediction == null 
-                    ? null 
+                expectedPrediction == null
+                    ? null
                     : Array.ConvertAll(expectedPrediction, value => (float)value));
-        }
-
-        private struct PendingReply
-        {
-            public MoveSequenceModel? Sequence;
-            public int RollIndex;
-            public int AppliedMoves;
         }
     }
 }

@@ -3,12 +3,13 @@ using GammonX.Engine.Models;
 using GammonX.Engine.Services;
 
 using GammonX.Mars.NN.Models;
-using GammonX.Mars.NN.Nets;
 using GammonX.Mars.NN.Services;
 using GammonX.Mars.NN.Tests.Data;
 
 using GammonX.Models.Contracts;
 using GammonX.Models.Enums;
+
+using GammonX.Server.Performance.NN;
 
 using Newtonsoft.Json;
 using Moq;
@@ -18,95 +19,12 @@ namespace GammonX.Mars.NN.Tests.Services;
 [Collection(nameof(PerformanceTestCollection))]
 public class BatchEvaluationTests
 {
-    [Theory]
-    [InlineData(GameModus.Fevga)]
-    [InlineData(GameModus.Plakoto)]
-    public async Task GammonModelsAgreeAcrossInferenceServicesAndBatchSizes(GameModus modus)
-    {
-        using var model = NetModelFactory.CreateNew(modus, TorchSharp.torch.CPU,
-            GameOutcomeOutputMode.MonotonicCumulative, NetArchitecture.B);
-        model.Eval();
-        var extractor = FeatureVectorExtractorFactory.Create(modus);
-        var serial = new NeuralEvalService(model, extractor, TorchSharp.torch.CPU);
-        using var batched = new BatchedNeuralEvalService(model, extractor, 4, TorchSharp.torch.CPU);
-        await batched.StartAsync(TestContext.Current.CancellationToken);
-        try
-        {
-            foreach (var count in new[] { 1, 4, 2 })
-            {
-                var rows = Enumerable.Range(0, count).Select(i => Enumerable.Repeat(i / 10f, extractor.FeatureCount).ToArray()).ToArray();
-                var expected = await serial.PredictBatchAsync(rows, TestContext.Current.CancellationToken);
-                var actual = await batched.PredictBatchAsync(rows, TestContext.Current.CancellationToken);
-                for (var row = 0; row < count; row++)
-                {
-                    Assert.Equal(5, actual[row].Length);
-                    Assert.Equal(0f, actual[row][2]);
-                    Assert.Equal(0f, actual[row][4]);
-                    Assert.True(GameOutcomeConstraintValidator.Validate(actual[row]).IsValid);
-                    for (var head = 0; head < 5; head++)
-                        Assert.Equal(expected[row][head], actual[row][head], 6);
-                }
-            }
-        }
-        finally
-        {
-            await batched.StopAsync(CancellationToken.None);
-        }
-    }
-
-    [Theory]
-    [InlineData(GameModus.Backgammon)]
-    [InlineData(GameModus.Portes)]
-    [InlineData(GameModus.Tavla)]
-    [InlineData(GameModus.Fevga)]
-    [InlineData(GameModus.Plakoto)]
-    public async Task NonHostedModelsImplementTheSameBatchContract(GameModus modus)
-    {
-        var path = Path.Combine("Data", "NeuralNets", modus.ToString(), "training_net.dat");
-        var neural = NeuralEvalService.Load(modus, path, TorchSharp.torch.CPU);
-        var eval = FeatureEvalServiceFactory.Create(modus, neural);
-        var boardService = BoardServiceFactory.Create(modus);
-        var rows = new List<float[]>();
-        var expected = new List<float[]>();
-        for (var turn = 0; turn < 3; turn++)
-        {
-            var board = boardService.CreateBoard();
-            for (var history = 0; history < turn; history++)
-                boardService.AddRollEventToHistory(board, true, [2, 3]);
-            var model = eval.EvalPositionForTraining(new FeatureEvalOptions
-            {
-                BoardContract = board.ToContract(false),
-                IsWhite = true,
-                TurnNumber = turn,
-            });
-            rows.Add(neural.ExtractFeatures(model, board, true));
-            var destination = Enumerable.Repeat(float.NaN, rows[^1].Length).ToArray();
-            Assert.Same(destination, neural.ExtractFeatures(model, board, true, destination));
-            Assert.Equal(rows[^1], destination);
-            expected.Add(await neural.PredictAsync(model, board, true, TestContext.Current.CancellationToken));
-        }
-
-        var predictions = await neural.PredictBatchAsync(rows.ToArray(), TestContext.Current.CancellationToken);
-
-        Assert.Equal(expected.Count, predictions.Length);
-        for (var row = 0; row < predictions.Length; row++)
-        {
-            Assert.Equal(5, predictions[row].Length);
-            for (var head = 0; head < 5; head++)
-                Assert.InRange(Math.Abs(predictions[row][head] - expected[row][head]), 0f, 1e-5f);
-        }
-        await Assert.ThrowsAsync<ArgumentException>(() => neural.PredictBatchAsync([], TestContext.Current.CancellationToken));
-        await Assert.ThrowsAsync<ArgumentException>(() => neural.PredictBatchAsync(new float[neural.MaxBatchSize + 1][], TestContext.Current.CancellationToken));
-        await Assert.ThrowsAsync<ArgumentException>(() => neural.PredictBatchAsync([[]], TestContext.Current.CancellationToken));
-    }
-
     [Fact]
     public async Task ReplyGroupsStayBoundedAt32WhenWorkerLimitIsLarger()
     {
         var neural = new DeterministicNeuralService(GameModus.Backgammon, 64);
         var service = Assert.IsAssignableFrom<BaseFeatureEvalServiceImpl>(
             FeatureEvalServiceFactory.Create(GameModus.Backgammon, neural));
-        service.ReuseReplyBoard = true;
         var board = JsonConvert.DeserializeObject<BoardModelContract>(MockBoards.PerformanceBoard1);
         Assert.NotNull(board);
         await service.EvalBoardStateAsync(new FeatureEvalOptions
@@ -123,83 +41,6 @@ public class BatchEvaluationTests
             TurnNumber = 0,
         }, TestContext.Current.CancellationToken);
         Assert.Equal(32, neural.LargestBatch);
-    }
-
-    [Theory]
-    [InlineData(GameModus.Backgammon, 32, true)]
-    [InlineData(GameModus.Portes, 32, true)]
-    [InlineData(GameModus.Tavla, 32, true)]
-    [InlineData(GameModus.Fevga, 32, true)]
-    [InlineData(GameModus.Plakoto, 32, true)]
-    [InlineData(GameModus.Backgammon, 64, true)]
-    [InlineData(GameModus.Portes, 64, true)]
-    [InlineData(GameModus.Tavla, 64, true)]
-    [InlineData(GameModus.Fevga, 64, true)]
-    [InlineData(GameModus.Plakoto, 64, true)]
-    [InlineData(GameModus.Backgammon, 32, false)]
-    [InlineData(GameModus.Portes, 32, false)]
-    [InlineData(GameModus.Tavla, 32, false)]
-    [InlineData(GameModus.Fevga, 32, false)]
-    [InlineData(GameModus.Plakoto, 32, false)]
-    [InlineData(GameModus.Backgammon, 64, false)]
-    [InlineData(GameModus.Portes, 64, false)]
-    [InlineData(GameModus.Tavla, 64, false)]
-    [InlineData(GameModus.Fevga, 64, false)]
-    [InlineData(GameModus.Plakoto, 64, false)]
-    public async Task RealModelsMatchSingleRowReferenceScoring(GameModus modus, int maxBatchSize, bool reuseReplyBoard)
-    {
-        var path = Path.Combine("Data", "NeuralNets", modus.ToString(), "training_net.dat");
-        using var neural = Assert.IsType<BatchedNeuralEvalService>(
-            BatchedNeuralEvalService.Load(modus, path, TorchSharp.torch.CPU, maxBatchSize));
-        await neural.StartAsync(TestContext.Current.CancellationToken);
-        try
-        {
-            var service = Assert.IsAssignableFrom<BaseFeatureEvalServiceImpl>(
-                FeatureEvalServiceFactory.Create(modus, neural));
-            service.BatchAcrossRolls = true;
-            service.ReuseReplyBoard = reuseReplyBoard;
-            service.ReuseFeatureBuffers = true;
-            var boardService = BoardServiceFactory.Create(modus);
-            var board = boardService.CreateBoard();
-            var request = new EvalBoardRequestContract
-            {
-                TurnNumber = 37,
-                Board = board.ToContract(false),
-                IsWhite = true,
-                Modus = modus,
-                BotLevel = BotLevel.Expert
-            };
-            var reference = await new TwoPlySearchEvaluator(boardService,
-                async (positions, isWhite) =>
-                {
-                    var predictions = await neural.PredictAsync(
-                        service.EvalPositionForTraining(new FeatureEvalOptions
-                        {
-                            BoardContract = positions[0].ToContract(false),
-                            IsWhite = isWhite,
-                            // The scored reply belongs to the opponent's next turn.
-                            TurnNumber = request.TurnNumber + 1,
-                        }), positions[0], isWhite, TestContext.Current.CancellationToken);
-                    return new[] { new EvalResult(new GameEquityModel(new GameOutcomeModel(predictions)).Equity, predictions) };
-                }, maxBatchSize: 1).EvaluateAsync(board, true, TestContext.Current.CancellationToken);
-            var batched = await service.EvalBoardStateAsync(new FeatureEvalOptions
-            {
-                EvalBoardRequest = request,
-                ContactWeights = EvalWeights.DefaultContactWeights,
-                TurnNumber = request.TurnNumber,
-            }, TestContext.Current.CancellationToken);
-            Assert.True(double.IsFinite(reference.Equity));
-            Assert.InRange(Math.Abs(reference.Equity - batched.Equity), 0d, 1e-5);
-            Assert.NotNull(reference.Prediction);
-            Assert.NotNull(batched.Prediction);
-            Assert.Equal(reference.Prediction.Length, batched.Prediction.Length);
-            for (var head = 0; head < reference.Prediction.Length; head++)
-                Assert.InRange(Math.Abs(reference.Prediction[head] - batched.Prediction[head]), 0f, 1e-5f);
-        }
-        finally
-        {
-            await neural.StopAsync(CancellationToken.None);
-        }
     }
 
     [Theory]
@@ -222,7 +63,6 @@ public class BatchEvaluationTests
         var originalHistory = board.History.Events.ToArray();
         var neural = new DeterministicNeuralService(modus);
         var eval = Assert.IsAssignableFrom<BaseFeatureEvalServiceImpl>(FeatureEvalServiceFactory.Create(modus, neural));
-        eval.ReuseReplyBoard = true;
         var request = new EvalBoardRequestContract
         {
             TurnNumber = 0,
@@ -232,61 +72,37 @@ public class BatchEvaluationTests
             BotLevel = BotLevel.Expert
         };
         // Contracts omit history; evaluate the search itself with history-bearing copies.
-        var legacyFeatures = new List<float[]>();
-        async Task<EvalResult> Single(IBoardModel position, bool isWhite)
+        float[] Features(IBoardModel position, bool isWhite)
         {
-            var features = FeatureVectorExtractorFactory.Create(modus).Extract(
-                eval.EvalPositionForTraining(new FeatureEvalOptions
-                {
-                    BoardContract = position.ToContract(false),
-                    IsWhite = isWhite,
-                    TurnNumber = 0,
-                }), position, isWhite);
-            legacyFeatures.Add(features);
-            await Task.Yield();
-            return new EvalResult(features.Sum(value => (double)value), null);
-        }
-        var legacy = await new TwoPlySearchEvaluator(boardService,
-            (positions, isWhite) => Task.WhenAll(positions.Select(position => Single(position, isWhite))),
-            maxBatchSize: 1, batchAcrossRolls: false).EvaluateAsync(board, rootIsWhite, TestContext.Current.CancellationToken);
-        var batchFeatures = new List<float[]>();
-        async Task<EvalResult[]> Batch(IReadOnlyList<IBoardModel> positions, bool isWhite)
-        {
-            await Task.Yield();
-            return positions.Select(position =>
+            var model = eval.EvalPositionForTraining(new FeatureEvalOptions
             {
-                var features = FeatureVectorExtractorFactory.Create(modus).Extract(
-                    eval.EvalPositionForTraining(new FeatureEvalOptions
-                    {
-                        BoardContract = position.ToContract(false),
-                        IsWhite = isWhite,
-                        TurnNumber = 0,
-                    }), position, isWhite);
-                batchFeatures.Add(features);
-                return new EvalResult(features.Sum(value => (double)value), null);
-            }).ToArray();
+                BoardContract = position.ToContract(false),
+                IsWhite = isWhite,
+                TurnNumber = 0,
+            });
+            return FeatureVectorExtractorFactory.Create(modus).Extract(model, position, isWhite);
         }
-        var batched = await new TwoPlySearchEvaluator(boardService, Batch, maxBatchSize: 4, batchAcrossRolls: true).EvaluateAsync(board, rootIsWhite, TestContext.Current.CancellationToken);
-        Assert.Equal(legacy.Equity, batched.Equity, 10);
-        Assert.Equal(legacyFeatures.Count, batchFeatures.Count);
-        for (var row = 0; row < legacyFeatures.Count; row++)
-            Assert.Equal(legacyFeatures[row], batchFeatures[row]);
+
+        // the reference scores every reply on its own cloned board
+        var referenceFeatures = new List<float[]>();
+        var bestByRoll = new double[21];
+        Array.Fill(bestByRoll, double.NegativeInfinity);
+        foreach (var (rollIndex, reply) in ReferenceReplies(boardService, board, !rootIsWhite))
+        {
+            var features = Features(reply, !rootIsWhite);
+            referenceFeatures.Add(features);
+            bestByRoll[rollIndex] = Math.Max(bestByRoll[rollIndex], features.Sum(value => (double)value));
+        }
+        var referenceEquity = WeightedReplyAverage(bestByRoll);
         Assert.Equal(originalHistory, board.History.Events.ToArray());
 
         IBoardModel? working = null;
         var preparedFeatures = new List<float[]>();
-        var preparedEvaluator = new TwoPlySearchEvaluator(boardService, Batch,
-            position => working = position.DeepClone(), maxBatchSize: 4, batchAcrossRolls: true);
-        var preparedScore = await preparedEvaluator.EvalPreparedAsync(board, rootIsWhite,
+        var preparedEvaluator = new TwoPlySearchEvaluator(boardService, position => working = position.DeepClone(), maxBatchSize: 4);
+        var preparedScore = await preparedEvaluator.EvaluateAsync(board, rootIsWhite,
             (position, white) =>
             {
-                var features = FeatureVectorExtractorFactory.Create(modus).Extract(
-                    eval.EvalPositionForTraining(new FeatureEvalOptions
-                    {
-                        BoardContract = position.ToContract(false),
-                        IsWhite = white,
-                        TurnNumber = 0,
-                    }), position, white);
+                var features = Features(position, white);
                 preparedFeatures.Add(features);
                 return new PreparedPosition(features);
             }, async positions =>
@@ -297,10 +113,14 @@ public class BatchEvaluationTests
                 Assert.Equal(JsonConvert.SerializeObject(board.History), JsonConvert.SerializeObject(working.History));
                 return positions.Select(position => new EvalResult(position.Features!.Sum(value => (double)value), null)).ToArray();
             }, TestContext.Current.CancellationToken);
-        Assert.Equal(BitConverter.DoubleToInt64Bits(legacy.Equity), BitConverter.DoubleToInt64Bits(preparedScore.Equity));
-        Assert.Equal(legacyFeatures.Count, preparedFeatures.Count);
-        for (var row = 0; row < legacyFeatures.Count; row++)
-            Assert.Equal(legacyFeatures[row], preparedFeatures[row]);
+        Assert.Equal(referenceEquity, preparedScore.Equity, 10);
+        // repeated reply positions are prepared once, at their first occurrence
+        var distinctFeatures = referenceFeatures.Distinct(NeuralInputComparer.Instance).ToList();
+        Assert.True(distinctFeatures.Count < referenceFeatures.Count);
+        Assert.Equal(distinctFeatures.Count, preparedFeatures.Count);
+        for (var row = 0; row < distinctFeatures.Count; row++)
+            Assert.Equal(distinctFeatures[row], preparedFeatures[row]);
+        Assert.Equal(originalHistory, board.History.Events.ToArray());
 
         var score = await eval.EvalBoardStateAsync(new FeatureEvalOptions
         {
@@ -313,10 +133,8 @@ public class BatchEvaluationTests
         Assert.True(neural.Batches > 0);
     }
 
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task TerminalRepliesAreNotSentToBatchInference(bool reuseReplyBoard)
+    [Fact]
+    public async Task TerminalRepliesAreNotSentToBatchInference()
     {
         var fields = new int[24];
         fields[0] = 1;
@@ -324,7 +142,6 @@ public class BatchEvaluationTests
         var neural = new DeterministicNeuralService(GameModus.Backgammon);
         var eval = Assert.IsAssignableFrom<BaseFeatureEvalServiceImpl>(
             FeatureEvalServiceFactory.Create(GameModus.Backgammon, neural));
-        eval.ReuseReplyBoard = reuseReplyBoard;
         var score = await eval.EvalBoardStateAsync(new FeatureEvalOptions
         {
             EvalBoardRequest = new EvalBoardRequestContract
@@ -348,19 +165,187 @@ public class BatchEvaluationTests
     }
 
     [Theory]
-    [InlineData(false, false, 21)]
-    [InlineData(false, true, 21)]
-    [InlineData(true, false, 6)]
-    [InlineData(true, true, 6)]
-    public async Task NoLegalOpponentReplyContributesOneRowPerRollToBoundedBatches(bool batchAcrossRolls, bool reuseReplyBoard, int expectedBatches)
+    [InlineData(GameModus.Backgammon, true)]
+    [InlineData(GameModus.Backgammon, false)]
+    [InlineData(GameModus.Portes, true)]
+    [InlineData(GameModus.Tavla, true)]
+    [InlineData(GameModus.Fevga, true)]
+    [InlineData(GameModus.Fevga, false)]
+    [InlineData(GameModus.Plakoto, true)]
+    [InlineData(GameModus.Plakoto, false)]
+    public async Task OnePlyBatchesMatchCandidateWiseScoringAcrossBatchBoundaries(GameModus modus, bool isWhite)
+    {
+        var boardService = BoardServiceFactory.Create(modus);
+        var board = boardService.CreateBoard();
+        PlayOpening(boardService, board);
+        var original = board.DeepClone();
+        var history = board.History.Events.ToArray();
+        // a batch cap of 4 needs several batches and a partial last batch
+        var moves = CandidatesForSeveralBatches(boardService, board, isWhite);
+        var neural = new DeterministicNeuralService(modus);
+        var service = Assert.IsAssignableFrom<BaseFeatureEvalServiceImpl>(FeatureEvalServiceFactory.Create(modus, neural));
+
+        var batched = (await service.GetCandidatesByEvalAsync(OnePlyOptions(moves), board, TestContext.Current.CancellationToken)).ToArray();
+
+        Assert.Equal(moves.Length, neural.Predictions);
+        Assert.Equal((moves.Length + 3) / 4, neural.Batches);
+        Assert.True(board.Equals(original));
+        Assert.Equal(history, board.History.Events.ToArray());
+        foreach (var move in moves)
+        {
+            var single = Assert.Single(await service.GetCandidatesByEvalAsync(OnePlyOptions([move]), board, TestContext.Current.CancellationToken));
+            var row = Assert.Single(batched, candidate => candidate.MoveSequence.Equals(move));
+            Assert.Equal(single.Equity, row.Equity, 12);
+            Assert.Equal(single.Prediction, row.Prediction);
+            Assert.Equal(JsonConvert.SerializeObject(single.EvalResult), JsonConvert.SerializeObject(row.EvalResult));
+        }
+        Assert.True(board.Equals(original));
+
+        FeatureEvalOptions OnePlyOptions(IReadOnlyList<MoveSequenceModel> candidates)
+        {
+            return new FeatureEvalOptions
+            {
+                Candidates = candidates,
+                IsWhite = isWhite,
+                TurnNumber = 4,
+                ContactWeights = EvalWeights.GetContactWeights(modus),
+                BotLevel = BotLevel.Hard,
+            };
+        }
+    }
+
+    [Fact]
+    public async Task OnePlyTerminalCandidateKeepsItsExactResultBetweenNeuralCandidates()
+    {
+        var boardService = BoardServiceFactory.Create(GameModus.Backgammon);
+        // white checkers are negative and bear off behind field 23
+        var fields = new int[24];
+        fields[22] = -1;
+        fields[23] = -1;
+        fields[0] = 1;
+        var board = boardService.CreateBoard(new BoardModelContract
+        {
+            Fields = fields, BearOffCountWhite = 13, BearOffCountBlack = 14
+        });
+        var original = board.DeepClone();
+        // a single die moves only one checker, the roll 2-1 can bear off both
+        var open = boardService.GetUniqueLegalMoveSequences(board, true, [1], TestContext.Current.CancellationToken);
+        var finishing = Assert.Single(
+            boardService.GetUniqueLegalMoveSequences(board, true, [2, 1], TestContext.Current.CancellationToken),
+            sequence => sequence.Moves.Count == 2 && sequence.Moves.All(move => move.From >= 22 && move.To < 0));
+        Assert.Equal(2, open.Length);
+        MoveSequenceModel[] candidates = [open[0], finishing, open[1]];
+        var neural = new DeterministicNeuralService(GameModus.Backgammon, maxBatchSize: 1);
+        var service = new DefaultFeatureEvalService(neural, GameModus.Backgammon);
+
+        var result = (await service.GetCandidatesByEvalAsync(new FeatureEvalOptions
+        {
+            Candidates = candidates,
+            IsWhite = true,
+            TurnNumber = 1,
+            ContactWeights = EvalWeights.DefaultContactWeights,
+            BotLevel = BotLevel.Hard,
+        }, board, TestContext.Current.CancellationToken)).ToArray();
+
+        Assert.Equal(2, neural.Predictions);
+        Assert.Equal(2, neural.Batches);
+        var terminal = Assert.Single(result, row => row.MoveSequence.Equals(finishing));
+        Assert.Equal(1d, terminal.Equity);
+        Assert.Equal(new[] { 1f, 0f, 0f, 0f, 0f }, terminal.Prediction);
+        Assert.Same(terminal, result[0]);
+        Assert.All(result.Skip(1), row => Assert.InRange(row.Equity, -1d, 1d));
+        Assert.True(board.Equals(original));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task OnePlyFailureInALaterBatchRestoresTheBoard(bool cancel)
+    {
+        var boardService = BoardServiceFactory.Create(GameModus.Backgammon);
+        var board = boardService.CreateBoard();
+        boardService.AddRollEventToHistory(board, true, [2, 3]);
+        var original = board.DeepClone();
+        var history = board.History.Events.ToArray();
+        var moves = boardService.GetUniqueLegalMoveSequences(board, true, [2, 3], TestContext.Current.CancellationToken);
+        var calls = 0;
+        var neural = new Mock<INeuralEvalService>(MockBehavior.Strict);
+        neural.SetupGet(service => service.MaxBatchSize).Returns(2);
+        neural.Setup(service => service.ExtractFeatures(
+                It.IsAny<NormalizedEvalResultModel>(), It.IsAny<IBoardModel>(), It.IsAny<bool>(), It.IsAny<float[]?>()))
+            .Returns((NormalizedEvalResultModel _, IBoardModel _, bool _, float[]? destination) => destination ?? [1f]);
+        neural.Setup(service => service.PredictBatchAsync(It.IsAny<float[][]>(), It.IsAny<CancellationToken>()))
+            .Returns(async (float[][] rows, CancellationToken _) =>
+            {
+                await Task.Yield();
+                if (++calls < 2)
+                {
+                    return rows.Select(_ => new[] { 0.5f, 0f, 0f, 0f, 0f }).ToArray();
+                }
+                if (cancel)
+                {
+                    throw new OperationCanceledException(new CancellationToken(true));
+                }
+                throw new InvalidDataException("Expected inference failure.");
+            });
+        var service = new DefaultFeatureEvalService(neural.Object, GameModus.Backgammon);
+
+        var error = await Record.ExceptionAsync(() => service.GetCandidatesByEvalAsync(new FeatureEvalOptions
+        {
+            Candidates = moves,
+            IsWhite = true,
+            TurnNumber = 1,
+            ContactWeights = EvalWeights.DefaultContactWeights,
+            BotLevel = BotLevel.Hard,
+        }, board, TestContext.Current.CancellationToken));
+
+        Assert.NotNull(error);
+        Assert.Equal(cancel, error is OperationCanceledException);
+        Assert.Equal(2, calls);
+        Assert.True(board.Equals(original));
+        Assert.Equal(history, board.History.Events.ToArray());
+    }
+
+    [Fact]
+    public async Task TerminalCandidatesDoNotSubmitPredictions()
+    {
+        var boards = BoardServiceFactory.Create(GameModus.Backgammon);
+        var fields = new int[24];
+        fields[23] = -1;
+        fields[0] = 15;
+        var board = boards.CreateBoard(new BoardModelContract
+        {
+            Fields = fields, BearOffCountWhite = 14
+        });
+        var moves = boards.GetUniqueLegalMoveSequences(board, true, [1], TestContext.Current.CancellationToken);
+        var neural = new DeterministicNeuralService(GameModus.Backgammon);
+        var service = new DefaultFeatureEvalService(neural, GameModus.Backgammon);
+        var options = new FeatureEvalOptions
+        {
+            Candidates = moves,
+            IsWhite = true,
+            TurnNumber = 1,
+            ContactWeights = EvalWeights.DefaultContactWeights,
+            BotLevel = BotLevel.Expert,
+        };
+
+        var result = (await service.GetCandidatesByEvalAsync(options, board, TestContext.Current.CancellationToken)).ToArray();
+
+        Assert.NotEmpty(result);
+        Assert.All(result, row => Assert.True(row.Equity > 0));
+        Assert.Equal(0, neural.Predictions);
+        Assert.Equal(-1, board.Fields[23]);
+        Assert.Equal(14, board.BearOffCountWhite);
+    }
+
+    [Fact]
+    public async Task NoLegalOpponentReplyScoresThePassPositionOnce()
     {
         var fields = new int[24];
         Array.Fill(fields, 2, 0, 6);
         var neural = new DeterministicNeuralService(GameModus.Backgammon);
         var eval = Assert.IsAssignableFrom<BaseFeatureEvalServiceImpl>(
             FeatureEvalServiceFactory.Create(GameModus.Backgammon, neural));
-        eval.BatchAcrossRolls = batchAcrossRolls;
-        eval.ReuseReplyBoard = reuseReplyBoard;
 
         var score = await eval.EvalBoardStateAsync(new FeatureEvalOptions
         {
@@ -383,16 +368,13 @@ public class BatchEvaluationTests
         }, TestContext.Current.CancellationToken);
 
         Assert.True(double.IsFinite(score.Equity));
-        Assert.Equal(21, neural.Predictions);
-        Assert.Equal(expectedBatches, neural.Batches);
+        // all 21 rolls pass and share the unchanged position
+        Assert.Equal(1, neural.Predictions);
+        Assert.Equal(1, neural.Batches);
     }
 
-    [Theory]
-    [InlineData(false, false)]
-    [InlineData(false, true)]
-    [InlineData(true, false)]
-    [InlineData(true, true)]
-    public async Task MixedTerminalAndNeuralRepliesKeepTheirRollScores(bool batchAcrossRolls, bool reuseReplyBoard)
+    [Fact]
+    public async Task MixedTerminalAndNeuralRepliesKeepTheirRollScores()
     {
         var fields = new int[24];
         fields[5] = 1;
@@ -424,8 +406,6 @@ public class BatchEvaluationTests
             });
         var eval = Assert.IsAssignableFrom<BaseFeatureEvalServiceImpl>(
             FeatureEvalServiceFactory.Create(GameModus.Backgammon, neural.Object));
-        eval.BatchAcrossRolls = batchAcrossRolls;
-        eval.ReuseReplyBoard = reuseReplyBoard;
 
         var score = await eval.EvalBoardStateAsync(new FeatureEvalOptions
         {
@@ -445,33 +425,35 @@ public class BatchEvaluationTests
         // Only 11, 12, 13, 14 and 23 fail to bear off: nine of 36 equally likely rolls.
         // Their neural equity is zero; all other rolls win a single for the opponent.
         Assert.Equal(-27d / 36d, score.Equity, 12);
-        Assert.Equal(batchAcrossRolls ? new[] { 4, 1 } : new[] { 1, 1, 1, 1, 1 }, sizes);
+        // the bear-off rolls share one terminal position; the five other rolls reach three distinct positions
+        Assert.Equal(new[] { 3 }, sizes);
         Assert.Equal(1, fields[5]);
         Assert.Equal(-1, fields[23]);
     }
 
     [Fact]
-    public async Task BatchScorerFailureRestoresRepliesAndInputAfterAwait()
+    public async Task BatchScorerFailureRestoresWorkingBoardAndInputAfterAwait()
     {
         var boardService = BoardServiceFactory.Create(GameModus.Backgammon);
         var board = boardService.CreateBoard();
         var original = board.DeepClone();
-        var replies = new List<IBoardModel>();
-        var evaluator = new TwoPlySearchEvaluator(boardService, async (positions, _) =>
+        var scoredRows = 0;
+        IBoardModel? working = null;
+        var evaluator = new TwoPlySearchEvaluator(boardService, position => working = position.DeepClone(), maxBatchSize: 4);
+
+        await Assert.ThrowsAsync<InvalidDataException>(() => evaluator.EvaluateAsync(board, true,
+            (_, _) => new PreparedPosition([0f]),
+            async positions =>
             {
-                replies.AddRange(positions);
+                scoredRows += positions.Count;
                 await Task.Yield();
                 throw new InvalidDataException("Expected scorer failure.");
-            }, maxBatchSize: 4);
+            }, TestContext.Current.CancellationToken));
 
-        await Assert.ThrowsAsync<InvalidDataException>(() => evaluator.EvaluateAsync(board, true, TestContext.Current.CancellationToken));
-
-        Assert.Equal(4, replies.Count);
-        Assert.All(replies, reply =>
-        {
-            Assert.True(reply.Equals(original));
-            Assert.Empty(reply.History.Events);
-        });
+        Assert.Equal(4, scoredRows);
+        Assert.NotNull(working);
+        Assert.True(working.Equals(original));
+        Assert.Empty(working.History.Events);
         Assert.True(board.Equals(original));
         Assert.Empty(board.History.Events);
     }
@@ -482,9 +464,11 @@ public class BatchEvaluationTests
         var boardService = BoardServiceFactory.Create(GameModus.Backgammon);
         var board = boardService.CreateBoard();
         var original = board.DeepClone();
-        var evaluator = new TwoPlySearchEvaluator(boardService,
-            (_, _) => Task.FromResult(Array.Empty<EvalResult>()));
-        await Assert.ThrowsAsync<InvalidDataException>(() => evaluator.EvaluateAsync(board, true, TestContext.Current.CancellationToken));
+        var evaluator = new TwoPlySearchEvaluator(boardService);
+        await Assert.ThrowsAsync<InvalidDataException>(() => evaluator.EvaluateAsync(board, true,
+            (_, _) => new PreparedPosition([0f]),
+            _ => Task.FromResult(Array.Empty<EvalResult>()),
+            TestContext.Current.CancellationToken));
         Assert.True(board.Equals(original));
     }
 
@@ -518,18 +502,16 @@ public class BatchEvaluationTests
         var board = boards.CreateBoard(contract);
         boards.AddRollEventToHistory(board, true, [2, 3]);
         var original = Snapshot(board);
-        var expected = new List<string>();
-        var evaluator = new TwoPlySearchEvaluator(boards, (positions, _) =>
-        {
-            expected.AddRange(positions.Select(Snapshot));
-            return Task.FromResult(new EvalResult[positions.Count]);
-        }, maxBatchSize: 4, batchAcrossRolls: true);
-        await evaluator.EvaluateAsync(board, rootIsWhite, TestContext.Current.CancellationToken);
+        // each distinct reply position is prepared once, on the board of its first occurrence
+        var seenPositions = new HashSet<string>();
+        var expected = ReferenceReplies(boards, board, !rootIsWhite)
+            .Where(entry => seenPositions.Add(JsonConvert.SerializeObject(entry.Reply.ToContract(false))))
+            .Select(entry => Snapshot(entry.Reply))
+            .ToList();
         var actual = new List<string>();
         IBoardModel? working = null;
-        evaluator = new TwoPlySearchEvaluator(boards, (_, _) => throw new Exception(),
-            position => working = position.DeepClone(), 4, true);
-        await evaluator.EvalPreparedAsync(board, rootIsWhite, (position, _) =>
+        var evaluator = new TwoPlySearchEvaluator(boards, position => working = position.DeepClone(), 4);
+        await evaluator.EvaluateAsync(board, rootIsWhite, (position, _) =>
         {
             actual.Add(Snapshot(position));
             return new PreparedPosition([0]);
@@ -547,6 +529,90 @@ public class BatchEvaluationTests
         {
             Board = position.ToContract(false), History = position.History
         });
+    }
+
+    /// <summary>
+    /// Plays a few deterministic opening turns, so that every modus offers several candidates and history features.
+    /// </summary>
+    internal static void PlayOpening(IBoardService boardService, IBoardModel board)
+    {
+        int[][] rolls = [[6, 5], [4, 2], [3, 1], [5, 3], [6, 4], [2, 1]];
+        for (var turn = 0; turn < rolls.Length; turn++)
+        {
+            var isWhite = turn % 2 == 0;
+            boardService.AddRollEventToHistory(board, isWhite, rolls[turn]);
+            var sequences = boardService.GetUniqueLegalMoveSequences(board, isWhite, rolls[turn], TestContext.Current.CancellationToken);
+            if (sequences.Length == 0)
+            {
+                continue;
+            }
+
+            foreach (var move in sequences[sequences.Length / 2].Moves)
+            {
+                boardService.MoveCheckerTo(board, move.From, move.To, isWhite);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Gets the legal candidates of the first roll that offers more than four of them.
+    /// </summary>
+    internal static MoveSequenceModel[] CandidatesForSeveralBatches(IBoardService boardService, IBoardModel board, bool isWhite)
+    {
+        int[][] rolls = [[2, 3], [6, 5], [4, 1], [3, 3], [6, 2]];
+        return rolls
+            .Select(roll => boardService.GetUniqueLegalMoveSequences(board, isWhite, roll, TestContext.Current.CancellationToken))
+            .First(sequences => sequences.Length > 4);
+    }
+
+    /// <summary>
+    /// Applies every opponent reply to its own cloned board, or yields the root board for a pass.
+    /// </summary>
+    private static List<(int RollIndex, IBoardModel Reply)> ReferenceReplies(IBoardService boardService, IBoardModel board, bool opponentIsWhite)
+    {
+        var replies = new List<(int RollIndex, IBoardModel Reply)>();
+        var rollIndex = 0;
+        for (var die1 = 1; die1 <= 6; die1++)
+        {
+            for (var die2 = die1; die2 <= 6; die2++, rollIndex++)
+            {
+                int[] rolls = die1 == die2 ? [die1, die1, die1, die1] : [die1, die2];
+                var sequences = boardService.GetUniqueLegalMoveSequences(board, opponentIsWhite, rolls, TestContext.Current.CancellationToken);
+                if (sequences.Length == 0)
+                {
+                    replies.Add((rollIndex, board));
+                    continue;
+                }
+
+                foreach (var sequence in sequences)
+                {
+                    var reply = board.DeepClone();
+                    foreach (var move in sequence.Moves)
+                    {
+                        boardService.MoveCheckerTo(reply, move.From, move.To, opponentIsWhite);
+                    }
+                    replies.Add((rollIndex, reply));
+                }
+            }
+        }
+
+        return replies;
+    }
+
+    private static double WeightedReplyAverage(double[] bestByRoll)
+    {
+        var expected = 0d;
+        var rollIndex = 0;
+        for (var die1 = 1; die1 <= 6; die1++)
+        {
+            for (var die2 = die1; die2 <= 6; die2++)
+            {
+                var weight = die1 == die2 ? 1d : 2d;
+                expected -= weight * bestByRoll[rollIndex++] / 36d;
+            }
+        }
+
+        return expected;
     }
 
     private sealed class DeterministicNeuralService(GameModus modus, int maxBatchSize = 4) : INeuralEvalService

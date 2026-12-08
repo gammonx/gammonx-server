@@ -10,10 +10,11 @@ namespace GammonX.Mars.NN.Features
         // <inheritdoc />
         public int Eval(IBoardModel board, bool isWhite)
         {
+            var view = new FeatureView(board, isWhite);
             var blotCount = 0;
-            for (var index = 0; index < board.Fields.Length; index++)
+            for (var index = 0; index < view.Fields.Length; index++)
             {
-                if (FeatureBoardGeometry.IsBlot(board, isWhite, index))
+                if (view.IsBlot(index))
                 {
                     blotCount++;
                 }

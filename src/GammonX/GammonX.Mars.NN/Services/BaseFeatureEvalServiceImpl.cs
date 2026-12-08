@@ -12,43 +12,13 @@ namespace GammonX.Mars.NN.Services
     // <inheritdoc />
     public abstract class BaseFeatureEvalServiceImpl : IFeatureEvalService
     {
+        // Bounds the rows of one inference request, so concurrent requests on the shared worker get fair turns
+        // even when the worker allows larger batches; see docs/performance-eval-batching.md.
+        internal const int MaxRequestBatchSize = 32;
+
         private readonly INeuralEvalService? _neuralEvalService;
 
-        /// <summary>
-        /// Gets or sets the number of concurrent candidates to evaluate in parallel. Default is 1.
-        /// </summary>
-        /// <remarks>
-        /// Although the throughput gains were significant, the fairness gate and the latency gains were not fully verified for parallel evaluation, so we keep the default at 1 for now.
-        /// </remarks>
-        internal int ParallelCandidateCount { get; set; } = 1;
-
-        /// <summary>
-        /// If set to true, each inference batch is filled and may contain replies from multiple rolls; if false, each batch is flushed after each roll.
-        /// </summary>
-        /// <remarks>
-        /// Although the latency gains were not fully verified, we do want to activate the option for now.
-        /// </remarks>
-        internal bool BatchAcrossRolls { get; set; } = true;
-
-        /// <summary>
-        /// If set to true, the working board used for scoring is reused for each inference reply; if false, a new board is cloned for each reply.
-        /// Reused in this specific case means that the move sequences are executed, feature vectors are extracted and the moves undone before the inference is started.
-        /// </summary>
-        /// <remarks>
-        /// Although the latency gains were not fully verified, we do want to activate the option for now.
-        /// </remarks>
-        internal bool ReuseReplyBoard { get; set; } = true;
-
-        /// <summary>
-        /// If set to true, the feature vector buffers belong to one root search and are reused only after successful inference completion.
-        /// </summary>
-        /// <remarks>
-        /// Although the latency gains were not fully verified, we do want to activate the option for now.
-        /// </remarks>
-        internal bool ReuseFeatureBuffers { get; set; } = true;
-
         protected abstract IBoardService BoardService { get; }
-
 
         protected BaseFeatureEvalServiceImpl(INeuralEvalService? neuralEvalService)
         {
@@ -182,7 +152,8 @@ namespace GammonX.Mars.NN.Services
             if (searchDepth == SearchDepth.TwoPly && _neuralEvalService != null)
             {
                 // we calculate the eval based on a two-ply evaluation of the resulting board state
-                var twoPlyEval = await CalculateTwoPlyEquityAsync(board, turnNumber, isWhite, cancellationToken);
+                var positionIndex = new ReplyPositionIndex();
+                var twoPlyEval = await CalculateTwoPlyEquityAsync(board, turnNumber, isWhite, positionIndex, cancellationToken);
                 return twoPlyEval;
             }
 
@@ -317,48 +288,20 @@ namespace GammonX.Mars.NN.Services
             var turnNumber = options.TurnNumber.Value;
             var isWhite = options.IsWhite.Value;
 
-            if (ParallelCandidateCount == 1)
+            var batchOnePly = searchDepth != SearchDepth.TwoPly && _neuralEvalService != null;
+            if (batchOnePly)
             {
-                // we want to process the candidates sequentially
-                for (var index = 0; index < evalCount; index++)
-                {
-                    await EvaluateCandidateAsync(board, index);
-                }
+                // we batch the one-ply inference of all candidates instead of predicting them one by one
+                await EvalOnePlyCandidatesAsync(options.Candidates, evals, board, turnNumber, isWhite, _neuralEvalService!, cancellationToken);
             }
             else
             {
-                // we want to process the candidates in parallel
-                var next = -1;
-                var failed = 0;
-                var workers = new Task[Math.Min(ParallelCandidateCount, evalCount)];
-                // we start workers until parallel candidate count is reached
-                for (var index = 0; index < workers.Length; index++)
+                // we process the two-ply search or the linear score sequentially on the same board instance;
+                // the root candidates of a two-ply search share one reply position index
+                var positionIndex = _neuralEvalService == null ? null : new ReplyPositionIndex();
+                for (var index = 0; index < evalCount; index++)
                 {
-                    workers[index] = RunAsync();
-                }
-
-                // we expect whenAll to observes every producer, including failures during shutdown.
-                await Task.WhenAll(workers);
-
-                async Task RunAsync()
-                {
-                    try
-                    {
-                        while (Volatile.Read(ref failed) == 0)
-                        {
-                            cancellationToken.ThrowIfCancellationRequested();
-
-                            var index = Interlocked.Increment(ref next);
-                            if (index >= evalCount)
-                                return;
-                            await EvaluateCandidateAsync(board.DeepClone(), index);
-                        }
-                    }
-                    catch
-                    {
-                        Interlocked.Exchange(ref failed, 1);
-                        throw;
-                    }
+                    await EvaluateCandidateAsync(index, positionIndex);
                 }
             }
 
@@ -367,35 +310,35 @@ namespace GammonX.Mars.NN.Services
             // Stable sorting preserves original candidate order for equal evals.
             return evals.OrderByDescending(e => e.Equity);
 
-            async Task EvaluateCandidateAsync(IBoardModel ownedBoard, int index)
+            async Task EvaluateCandidateAsync(int index, ReplyPositionIndex? positionIndex)
             {
                 cancellationToken.ThrowIfCancellationRequested();
 
                 var moveSeq = options.Candidates[index];
                 var appliedMoves = 0;
-                EvaluationMetrics.RecordActiveCandidates(1);
                 try
                 {
                     // we iterate over all possible moves for the active player
                     foreach (var move in moveSeq.Moves)
                     {
-                        BoardService.MoveCheckerTo(ownedBoard, move.From, move.To, isWhite);
+                        BoardService.MoveCheckerTo(board, move.From, move.To, isWhite);
                         appliedMoves++;
                     }
 
-                    var eval = CalculateEvalModelWithDiagnostics(ownedBoard, turnNumber, isWhite);
+                    var eval = CalculateEvalModelWithDiagnostics(board, turnNumber, isWhite);
                     var evalModel = NormalizedEvalResultModel.From(eval, BoardService.Modus);
                     EvalResult evalResult;
 
-                    if (searchDepth == SearchDepth.TwoPly && _neuralEvalService != null)
+                    // a neural service reaches this path only for the two-ply search; one-ply inference is batched above
+                    if (_neuralEvalService != null)
                     {
                         // we calculate the equity based on a two-ply evaluation of the resulting board state
-                        evalResult = await CalculateTwoPlyEquityAsync(ownedBoard, turnNumber, isWhite, cancellationToken);
+                        evalResult = await CalculateTwoPlyEquityAsync(board, turnNumber, isWhite, positionIndex!, cancellationToken);
                     }
                     else
                     {
-                        // we calculate the one-ply equity for the active player and his move
-                        evalResult = await EvalPositionAsync(ownedBoard, isWhite, eval, options.ContactWeights, cancellationToken);
+                        // without a neural network we use the linear score of the active player and his move
+                        evalResult = EvalLinearScore(board, isWhite, eval, options.ContactWeights);
                     }
 
                     cancellationToken.ThrowIfCancellationRequested();
@@ -408,20 +351,117 @@ namespace GammonX.Mars.NN.Services
                 }
                 finally
                 {
-                    try
+                    for (var moveIndex = appliedMoves - 1; moveIndex >= 0; moveIndex--)
                     {
-                        for (var moveIndex = appliedMoves - 1; moveIndex >= 0; moveIndex--)
-                            BoardService.UndoMove(ownedBoard, moveSeq.Moves[moveIndex], isWhite);
-                    }
-                    finally
-                    {
-                        EvaluationMetrics.RecordActiveCandidates(-1);
+                        BoardService.UndoMove(board, moveSeq.Moves[moveIndex], isWhite);
                     }
                 }
             }
         }
 
-        private Task<EvalResult> CalculateTwoPlyEquityAsync(IBoardModel board, int turnNumber, bool isWhite, CancellationToken cancellationToken)
+        private async Task EvalOnePlyCandidatesAsync(
+            IReadOnlyList<MoveSequenceModel> candidates,
+            FinalEvalResultModel[] evals,
+            IBoardModel board,
+            int turnNumber,
+            bool isWhite,
+            INeuralEvalService neural,
+            CancellationToken cancellationToken)
+        {
+            var maxBatchSize = GetRequestBatchSize(neural);
+            // the feature vector buffers are reused only after a completed inference batch
+            var buffers = new float[maxBatchSize][];
+            var pendingCandidates = new int[maxBatchSize];
+            var pendingModels = new NormalizedEvalResultModel[maxBatchSize];
+            var pendingCount = 0;
+
+            for (var index = 0; index < evals.Length; index++)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+
+                var moveSeq = candidates[index];
+                var appliedMoves = 0;
+                try
+                {
+                    // we iterate over all possible moves for the active player
+                    foreach (var move in moveSeq.Moves)
+                    {
+                        BoardService.MoveCheckerTo(board, move.From, move.To, isWhite);
+                        appliedMoves++;
+                    }
+
+                    var eval = CalculateEvalModelWithDiagnostics(board, turnNumber, isWhite);
+                    var evalModel = NormalizedEvalResultModel.From(eval, BoardService.Modus);
+
+                    // a finished game keeps its exact result and is not sent to inference
+                    if (TryGetTerminal(board, isWhite, out var terminal))
+                    {
+                        evals[index] = new FinalEvalResultModel(terminal.Equity, terminal.Prediction, moveSeq, evalModel);
+                    }
+                    else
+                    {
+                        buffers[pendingCount] = neural.ExtractFeatures(evalModel, board, isWhite, buffers[pendingCount]);
+                        pendingCandidates[pendingCount] = index;
+                        pendingModels[pendingCount] = evalModel;
+                        pendingCount++;
+                    }
+                }
+                finally
+                {
+                    // we restore the board before awaiting; only the extracted feature rows reach inference
+                    for (var moveIndex = appliedMoves - 1; moveIndex >= 0; moveIndex--)
+                    {
+                        BoardService.UndoMove(board, moveSeq.Moves[moveIndex], isWhite);
+                    }
+                }
+
+                if (pendingCount == maxBatchSize)
+                {
+                    await FlushAsync();
+                }
+            }
+
+            await FlushAsync();
+
+            async Task FlushAsync()
+            {
+                if (pendingCount == 0)
+                {
+                    return;
+                }
+
+                var features = pendingCount == buffers.Length ? buffers : buffers[..pendingCount];
+                var predictions = await neural.PredictBatchAsync(features, cancellationToken);
+
+                cancellationToken.ThrowIfCancellationRequested();
+
+                if (predictions.Length != pendingCount)
+                {
+                    throw new InvalidDataException("Batch inference must return one result per non-terminal candidate.");
+                }
+
+                for (var row = 0; row < pendingCount; row++)
+                {
+                    var candidateIndex = pendingCandidates[row];
+                    var evalResult = ToEvalResult(predictions[row]);
+                    evals[candidateIndex] = new FinalEvalResultModel(
+                        evalResult.Equity,
+                        evalResult.Prediction,
+                        candidates[candidateIndex],
+                        pendingModels[row]);
+                }
+
+                Array.Clear(pendingModels, 0, pendingCount);
+                pendingCount = 0;
+            }
+        }
+
+        private Task<EvalResult> CalculateTwoPlyEquityAsync(
+            IBoardModel board,
+            int turnNumber,
+            bool isWhite,
+            ReplyPositionIndex positionIndex,
+            CancellationToken cancellationToken)
         {
             cancellationToken.ThrowIfCancellationRequested();
 
@@ -436,48 +476,33 @@ namespace GammonX.Mars.NN.Services
                 return Task.FromResult(terminalEquity);
             }
 
-            var evaluator = new TwoPlySearchEvaluator(
-                BoardService,
-                // we pass the position eval calculation as a func
-                (boards, perspectiveIsWhite) =>
+            var maxBatchSize = GetRequestBatchSize(_neuralEvalService);
+            var evaluator = new TwoPlySearchEvaluator(BoardService, maxBatchSize: maxBatchSize, positionIndex: positionIndex);
+            // the feature vector buffers belong to this root search and are reused only after a completed inference batch
+            var buffers = new float[maxBatchSize][];
+            var nextBuffer = 0;
+            // we increase the turn number for the next ply, since the opponent will have played a move
+            var twoPlyTurnNumber = turnNumber + 1;
+
+            // we reuse the same board instance for each inference reply, applying and undoing the moves before inference.
+            return evaluator.EvaluateAsync(board, isWhite,
+                (position, white) =>
                 {
-                    // we increase the turn number for the next ply, since the opponent will have played a move
-                    var twoPlyTurnNumber = turnNumber + 1;
-                    return CalculatePositionBatchAsync(boards, _neuralEvalService, twoPlyTurnNumber, perspectiveIsWhite, cancellationToken);
-                },
-                // Bound each callers work item even when the shared worker allows larger batches.
-                maxBatchSize: Math.Min(_neuralEvalService.MaxBatchSize, 32),
-                batchAcrossRolls: BatchAcrossRolls);
-
-            if (ReuseReplyBoard)
-            {
-                var buffers = ReuseFeatureBuffers ? new float[Math.Min(_neuralEvalService.MaxBatchSize, 32)][] : null;
-                var nextBuffer = 0;
-                // we reuse the same board instance for each inference reply, applying and undoing the moves before inference.
-                return evaluator.EvalPreparedAsync(board, isWhite,
-                    (position, white) =>
-                    {
-                        // we increase the turn number for the next ply, since the opponent will have played a move
-                        var twoPlyTurnNumber = turnNumber + 1;
-                        var prepared = PreparePosition(position, _neuralEvalService, buffers, nextBuffer, twoPlyTurnNumber, white, cancellationToken);
-                        nextBuffer++;
-                        return prepared;
-                    }, async positions =>
-                    {
-                        var results = await EvalPreparedPositionsAsync(positions, _neuralEvalService, cancellationToken);
-                        nextBuffer = 0;
-                        return results;
-                    }, cancellationToken);
-            }
-
-            // we create board deep clones for each board inference
-            return evaluator.EvaluateAsync(board, isWhite, cancellationToken);
+                    var prepared = PreparePosition(position, _neuralEvalService, buffers, nextBuffer, twoPlyTurnNumber, white, cancellationToken);
+                    nextBuffer++;
+                    return prepared;
+                }, async positions =>
+                {
+                    var results = await EvalPreparedPositionsAsync(positions, _neuralEvalService, cancellationToken);
+                    nextBuffer = 0;
+                    return results;
+                }, cancellationToken);
         }
 
         private PreparedPosition PreparePosition(
             IBoardModel board,
             INeuralEvalService neural,
-            float[][]? buffers,
+            float[][] buffers,
             int bufferIndex,
             int turnNumber,
             bool isWhite,
@@ -493,12 +518,10 @@ namespace GammonX.Mars.NN.Services
             var eval = CalculateEvalModelWithDiagnostics(board, turnNumber, isWhite);
             var normalizedEval = NormalizedEvalResultModel.From(eval, BoardService.Modus);
 
-            // we extract the feature vectors into the buffer if available, otherwise we allocate a new array
-            var featureVectors = buffers == null
-                ? neural.ExtractFeatures(normalizedEval, board, isWhite)
-                : buffers[bufferIndex] = neural.ExtractFeatures(normalizedEval, board, isWhite, buffers[bufferIndex]);
+            // we extract the feature vectors into the reusable buffer of the given batch slot
+            buffers[bufferIndex] = neural.ExtractFeatures(normalizedEval, board, isWhite, buffers[bufferIndex]);
 
-            return new PreparedPosition(featureVectors, null);
+            return new PreparedPosition(buffers[bufferIndex], null);
         }
 
         private static async Task<EvalResult[]> EvalPreparedPositionsAsync(IReadOnlyList<PreparedPosition> positions, INeuralEvalService neural, CancellationToken cancellationToken)
@@ -550,18 +573,15 @@ namespace GammonX.Mars.NN.Services
         private async Task<EvalResult> EvalPositionAsync(IBoardModel board, bool isWhite, EvalResultModel eval, ContactWeightModel contactWeights, CancellationToken cancellationToken)
         {
             cancellationToken.ThrowIfCancellationRequested();
+            if (_neuralEvalService == null)
+            {
+                return EvalLinearScore(board, isWhite, eval, contactWeights);
+            }
+
             // we check if the game has already ended and return the terminal eval if so
             if (TryGetTerminal(board, isWhite, out var terminal))
             {
                 return terminal;
-            }
-
-            // we return score based on linear weights
-            if (_neuralEvalService == null)
-            {
-                // we use a linear score as equity for non-inference evals
-                var score = EvalScoreCalculator.CalculateScore(eval, contactWeights, board.Modus);
-                return new EvalResult(score, null);
             }
 
             var evalModel = NormalizedEvalResultModel.From(eval, BoardService.Modus);
@@ -573,63 +593,22 @@ namespace GammonX.Mars.NN.Services
             return ToEvalResult(predictions);
         }
 
-        private async Task<EvalResult[]> CalculatePositionBatchAsync(
-            IReadOnlyList<IBoardModel> boards,
-            INeuralEvalService neuralService,
-            int turnNumber,
-            bool isWhite,
-            CancellationToken cancellationToken)
+        private static EvalResult EvalLinearScore(IBoardModel board, bool isWhite, EvalResultModel eval, ContactWeightModel contactWeights)
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            var evalResults = new EvalResult[boards.Count];
-            var features = new List<float[]>(boards.Count);
-            var indices = new List<int>(boards.Count);
-            // we collect all feature vectors from all different board positions that are not terminal
-            for (var index = 0; index < boards.Count; index++)
+            // we check if the game has already ended and return the terminal eval if so
+            if (TryGetTerminal(board, isWhite, out var terminal))
             {
-                cancellationToken.ThrowIfCancellationRequested();
-
-                var board = boards[index];
-                if (TryGetTerminal(board, isWhite, out var terminal))
-                {
-                    evalResults[index] = terminal;
-                    continue;
-                }
-                var eval = CalculateEvalModelWithDiagnostics(board, turnNumber, isWhite);
-                features.Add(neuralService.ExtractFeatures(NormalizedEvalResultModel.From(eval, BoardService.Modus), board, isWhite));
-                indices.Add(index);
+                return terminal;
             }
 
-            if (features.Count == 0)
-            {
-                return evalResults;
-            }
+            // we use a linear score as equity for non-inference evals
+            var score = EvalScoreCalculator.CalculateScore(eval, contactWeights, board.Modus);
+            return new EvalResult(score, null);
+        }
 
-            float[][] predictions;
-            EvaluationMetrics.RecordFeatureRows(features.Count);
-
-            try
-            {
-                predictions = await neuralService.PredictBatchAsync(features.ToArray(), cancellationToken);
-            }
-            finally
-            {
-                EvaluationMetrics.RecordFeatureRows(-features.Count);
-            }
-
-            cancellationToken.ThrowIfCancellationRequested();
-
-            if (predictions.Length != indices.Count)
-            {
-                throw new InvalidDataException("Batch inference must return one result per non-terminal reply.");
-            }
-
-            for (var row = 0; row < indices.Count; row++)
-            {
-                evalResults[indices[row]] = ToEvalResult(predictions[row]);
-            }
-
-            return evalResults;
+        private static int GetRequestBatchSize(INeuralEvalService neural)
+        {
+            return Math.Min(neural.MaxBatchSize, MaxRequestBatchSize);
         }
 
         private static EvalResult ToEvalResult(float[] predictions)

@@ -1,7 +1,7 @@
 ﻿using System.Diagnostics;
 
-using GammonX.Mars.NN.Nets;
 using GammonX.Mars.NN.Services;
+using GammonX.Mars.NN.TorchSharp.Nets;
 
 using TorchSharp;
 

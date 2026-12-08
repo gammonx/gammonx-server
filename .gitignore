@@ -101,6 +101,7 @@ $RECYCLE.BIN/
 
 ## Python
 __pycache__/
+.venv/
 
 # Performance Artifacts
 **/GammonX.Server.Performance/Baselines/**.json

@@ -44,7 +44,7 @@ ENTRYPOINT ["dotnet", "GammonX.Server.dll"]
 ### MARS SERVER CONTAINER (.NET 10)
 #####################################################
 
-# TorchSharp requires a glibc-based image
+# ONNX Runtime ships its Linux native libraries for glibc only (no musl/alpine)
 FROM mcr.microsoft.com/dotnet/aspnet:10.0 AS mars-server-image
 ARG BUILD_CONFIGURATION=Release
 RUN echo "BUILD for ${BUILD_CONFIGURATION}..."
@@ -65,7 +65,7 @@ RUN groupadd -g ${APP_GID} appgroup \
  && useradd -u ${APP_UID} -g ${APP_GID} -c "" -s /bin/bash appuser \
  && chown -R appuser:appgroup /app
 
-# TorchSharp requires a glibc-based image
+# glibc-based build image to match the runtime image (see above)
 FROM mcr.microsoft.com/dotnet/sdk:10.0 AS mars-server-build
 ARG BUILD_CONFIGURATION=Release
 WORKDIR /src

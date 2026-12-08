@@ -14,8 +14,6 @@ using System.Net.Http.Json;
 
 using GammonX.Diagnostics.Engine;
 
-using static TorchSharp.torch;
-
 namespace GammonX.Mars.Server.Tests.Controllers
 {
     public class EvalControllerTests : IClassFixture<WebApplicationFactory<Program>>
@@ -33,7 +31,7 @@ namespace GammonX.Mars.Server.Tests.Controllers
         [Fact]
         public async Task MultipleHostsUseConfiguredInferenceThreads()
         {
-            var threadCounts = new ConcurrentQueue<(int IntraOp, int InterOp)>();
+            var batchSizes = new ConcurrentQueue<long>();
             using var listener = new MeterListener();
             listener.InstrumentPublished = (instrument, meterListener) =>
             {
@@ -42,8 +40,7 @@ namespace GammonX.Mars.Server.Tests.Controllers
                     meterListener.EnableMeasurementEvents(instrument);
                 }
             };
-            listener.SetMeasurementEventCallback<long>((_, _, _, _) =>
-                threadCounts.Enqueue((get_num_threads(), get_num_interop_threads())));
+            listener.SetMeasurementEventCallback<long>((_, batchSize, _, _) => batchSizes.Enqueue(batchSize));
             listener.Start();
 
             using var secondFactory = _factory.WithWebHostBuilder(_ => { });
@@ -66,11 +63,13 @@ namespace GammonX.Mars.Server.Tests.Controllers
                 response.EnsureSuccessStatusCode();
             }
 
-            Assert.True(threadCounts.Count >= 2);
+            // both hosts ran inference with the one set of session options read at process level
+            Assert.True(batchSizes.Count >= 2);
             var expectedIntraOp = int.Parse(Environment.GetEnvironmentVariable("MKL_NUM_THREADS")
                 ?? Environment.GetEnvironmentVariable("OMP_NUM_THREADS") ?? "1");
-            var expectedInterOp = int.Parse(Environment.GetEnvironmentVariable("TORCH_INTEROP_THREADS") ?? "1");
-            Assert.All(threadCounts, counts => Assert.Equal((expectedIntraOp, expectedInterOp), counts));
+            var options = InferenceRuntime.Initialize();
+            Assert.Same(options, InferenceRuntime.Initialize());
+            Assert.Equal(expectedIntraOp, options.IntraOpThreads);
         }
 
         #region Board Eval

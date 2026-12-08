@@ -11,16 +11,17 @@ namespace GammonX.Mars.NN.Features
         // <inheritdoc />
         public int Eval(IBoardModel board, bool isWhite)
         {
+            var view = new FeatureView(board, isWhite);
             var home = isWhite ? board.HomeRangeWhite : board.HomeRangeBlack;
             var homePointCount = Math.Abs(home.End.Value - home.Start.Value) + 1;
-            var pips = FeatureBoardGeometry.BarCount(board, isWhite) * (board.Fields.Length + 1 - homePointCount);
+            var pips = view.Bar * (view.Fields.Length + 1 - homePointCount);
 
-            for (var index = 0; index < board.Fields.Length; index++)
+            for (var index = 0; index < view.Fields.Length; index++)
             {
-                var count = FeatureBoardGeometry.RemainingCountAt(board, isWhite, index);
+                var count = view.RemainingCountAt(index);
                 if (count > 0)
                 {
-                    var pipsToBearOff = FeatureBoardGeometry.BearOffDistance(board, isWhite, index);
+                    var pipsToBearOff = view.BearOffDistance(index);
                     pips += count * Math.Max(pipsToBearOff - homePointCount, 0);
                 }
             }

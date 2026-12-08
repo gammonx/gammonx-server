@@ -1,5 +1,26 @@
 # Changelog
 
+## 08.12.2026
+- mars 2-ply search keeps a single evaluation path: sequential candidates, batches filled across rolls, one reused working board and per-search feature buffers (unchanged default behavior)
+	- removed the opt-in switches `ParallelCandidateCount`, `BatchAcrossRolls`, `ReuseReplyBoard` and `ReuseFeatureBuffers` and the clone-per-reply search
+	- 1-ply evaluations (Easy, Medium, Hard) predict their candidates in batches of up to 32 rows instead of one forward pass per candidate
+	- 2-ply evaluations score each distinct opponent reply position of a root candidate once: 7–11 % fewer rows, identical results, about 4–6 % less CPU
+	- the feature model reads each board once and uses precomputed movement geometry per game modus instead of the board operators per point: the feature stage takes about half the time and no longer allocates; 2-ply evaluations are about 14–16 % faster on a fast core with bit-identical feature values
+	- performance harness: `nn feature-parity` checks feature values bit by bit against a recorded reference
+	- performance harness: `nn cold-start-requests`, and `nn input-reuse` reports duplicates across root candidates, pass rows and skipped repeats
+	- performance harness: `nn eval --iterations N` and `GAMMONX_PERF_LEVEL` for `nn cpu-case`
+	- performance harness: `nn forward-sweep`, `GAMMONX_PERF_AFFINITY` (processor pinning) and a Hard probe in `nn inference`; recorded the evaluation batching study, the inference batch size stays at 32 rows
+	- removed the `nn candidate-windows`, `nn roll-batching` and `nn window-case` benchmarks and the `gammonx.evaluation.candidates.active`, `gammonx.evaluation.replies.retained` and `gammonx.evaluation.features.retained` metrics
+- mars server runs inference via ONNX Runtime instead of TorchSharp
+	- embeds the converted `training_net.onnx` models; the `.dat` models stay in the repository as conversion source
+	- `.dat` to `.onnx` converter in `scripts/mars-onnx-export` with parity fixtures and a model promotion workflow
+	- split `GammonX.Mars.NN` into the runtime-independent base library, `GammonX.Mars.NN.TorchSharp` (training) and `GammonX.Mars.NN.Onnx` (server)
+	- `OMP_NUM_THREADS`/`MKL_NUM_THREADS` keep setting the intra-op threads; `TORCH_INTEROP_THREADS` is no longer read (sequential execution)
+	- mars image shrinks from 1.0 GB to 0.42 GB; 2-ply evaluations are about 4–5 % faster and a process needs about 115 MB less private memory
+	- performance harness supports `nn ... --backend torchsharp|onnx` and `nn compare-backends`; recorded a TorchSharp/ONNX Runtime baseline
+- removed unused packages
+- performance harness: `nn input-reuse` reports duplicate feature rows across 2-ply root candidates and the cost of an exact-key lookup; an inference cache across root candidates is not pursued (6 of 104,291 rows repeat)
+
 ## 05.12.2026 (2)
 - fixed `force-disconnect` on hub connect: cancelling a paired queue ID is rejected again with `QUEUE_ERROR` and keeps the match lobby; only cancelling the match ID abandons an unstarted lobby
 

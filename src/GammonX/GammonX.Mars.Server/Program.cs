@@ -50,49 +50,31 @@ builder.Services.AddKeyedSingleton<IFeatureVectorExtractor, FevgaFeatureVectorEx
 builder.Services.AddKeyedSingleton<IFeatureVectorExtractor, DefaultFeatureVectorExtractor>(GameModus.Backgammon);
 builder.Services.AddKeyedSingleton<IFeatureVectorExtractor, DefaultFeatureVectorExtractor>(GameModus.Tavla);
 builder.Services.AddKeyedSingleton<IFeatureVectorExtractor, DefaultFeatureVectorExtractor>(GameModus.Portes);
-// The given max batch size for neural network inference was evaluated, test and set to 32
-// Consider "../../GammonX.Mars.NN.Tests/Performance/**" for performance evaluation of different batch sizes.
-const int maxInferenceBatchSize = 32;
+// The max batch size of a forward pass; see docs/performance-eval-batching.md for its evaluation
+const int maxInferenceBatchSize = BatchedNeuralEvalService.DefaultMaxBatchSize;
 // -------------------------------------------------------------------------------
 // NEURAL EVAL SERVICE SETUP
-// TorchSharp configuration
+// ONNX Runtime configuration
 // - maxBatchSize: the maximum number of positions to process in a single batch
 // - OMP_NUM_THREADS: intra-op threads (defaults to 1)
 // - MKL_NUM_THREADS: overrides OMP_NUM_THREADS when set
-// - TORCH_INTEROP_THREADS: inter-op threads (defaults to 1)
+// Every session runs its operators sequentially, so there are no inter-op threads.
 // Thread settings are read once before loading any models; changes require a restart.
 // -------------------------------------------------------------------------------
-var inferenceThreads = TorchSharpRuntime.Initialize();
+var inferenceOptions = InferenceRuntime.Initialize();
 
-var plakotoInference = BatchedNeuralEvalService.LoadEmbedded(typeof(Program).Assembly, GameModus.Plakoto, maxInferenceBatchSize);
-if (plakotoInference != null)
+GameModus[] neuralModi = [GameModus.Plakoto, GameModus.Fevga, GameModus.Backgammon, GameModus.Tavla, GameModus.Portes];
+foreach (var modus in neuralModi)
 {
-    builder.Services.AddKeyedSingleton<INeuralEvalService>(GameModus.Plakoto, (_, _) => plakotoInference);
-    builder.Services.AddSingleton((IHostedService)plakotoInference);
-}
-var fevgaInference = BatchedNeuralEvalService.LoadEmbedded(typeof(Program).Assembly, GameModus.Fevga, maxInferenceBatchSize);
-if (fevgaInference != null)
-{
-    builder.Services.AddKeyedSingleton<INeuralEvalService>(GameModus.Fevga, (_, _) => fevgaInference);
-    builder.Services.AddSingleton((IHostedService)fevgaInference);
-}
-var backgammonInference = BatchedNeuralEvalService.LoadEmbedded(typeof(Program).Assembly, GameModus.Backgammon, maxInferenceBatchSize);
-if (backgammonInference != null)
-{
-    builder.Services.AddKeyedSingleton<INeuralEvalService>(GameModus.Backgammon, (_, _) => backgammonInference);
-    builder.Services.AddSingleton((IHostedService)backgammonInference);
-}
-var tavlaInference = BatchedNeuralEvalService.LoadEmbedded(typeof(Program).Assembly, GameModus.Tavla, maxInferenceBatchSize);
-if (tavlaInference != null)
-{
-    builder.Services.AddKeyedSingleton<INeuralEvalService>(GameModus.Tavla, (_, _) => tavlaInference);
-    builder.Services.AddSingleton((IHostedService)tavlaInference);
-}
-var portesInference = BatchedNeuralEvalService.LoadEmbedded(typeof(Program).Assembly, GameModus.Portes, maxInferenceBatchSize);
-if (portesInference != null)
-{
-    builder.Services.AddKeyedSingleton<INeuralEvalService>(GameModus.Portes, (_, _) => portesInference);
-    builder.Services.AddSingleton((IHostedService)portesInference);
+    // a missing model keeps the linear evaluation for this modus
+    var inference = EmbeddedNeuralNets.Load(typeof(Program).Assembly, modus, inferenceOptions, maxInferenceBatchSize);
+    if (inference == null)
+    {
+        continue;
+    }
+
+    builder.Services.AddKeyedSingleton<INeuralEvalService>(modus, (_, _) => inference);
+    builder.Services.AddSingleton<IHostedService>(inference);
 }
 // -------------------------------------------------------------------------------
 // LOGGING SETUP
@@ -125,8 +107,8 @@ builder.Services.AddHealthChecks();
 var app = builder.Build();
 
 app.Logger.LogInformation(
-    "Mars inference configured with {IntraOpThreads} intra-op thread(s) and {InterOpThreads} inter-op thread(s).",
-    inferenceThreads.IntraOp, inferenceThreads.InterOp);
+    "Mars inference configured with ONNX Runtime, {IntraOpThreads} intra-op thread(s) and sequential execution.",
+    inferenceOptions.IntraOpThreads);
 
 // -------------------------------------------------------------------------------
 // ROUTING SETUP

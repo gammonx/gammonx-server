@@ -10,12 +10,13 @@ namespace GammonX.Mars.NN.Features
         // <inheritdoc />
         public int Eval(IBoardModel board, bool isWhite)
         {
+            var view = new FeatureView(board, isWhite);
             var longest = 0;
             var current = 0;
-            for (var position = 0; position < board.Fields.Length; position++)
+            for (var position = 0; position < view.Fields.Length; position++)
             {
-                var index = FeatureBoardGeometry.BoardIndex(board, isWhite, position);
-                if (FeatureBoardGeometry.IsMadePoint(board, isWhite, index))
+                var index = view.BoardIndex(position);
+                if (view.IsMadePoint(index))
                 {
                     current++;
                     longest = Math.Max(longest, current);

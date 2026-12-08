@@ -19,9 +19,9 @@ public class FeatureBufferTests
     public async Task ReusesOnlyCompletedRowsAndKeepsConcurrentSearchesIndependent(GameModus modus, bool white)
     {
         var baseline = new Probe(modus);
-        var reference = await Evaluate(CreateService(baseline, false));
+        var reference = await Evaluate(CreateService(baseline));
         var probe = new Probe(modus) { Gate = new(TaskCreationOptions.RunContinuationsAsynchronously) };
-        var sharedService = CreateService(probe, true);
+        var sharedService = CreateService(probe);
         var first = Evaluate(sharedService);
         var second = Evaluate(sharedService);
         try
@@ -41,12 +41,9 @@ public class FeatureBufferTests
         Assert.True(probe.Reuses > 0);
         Assert.Equal(baseline.Rows * 2, probe.Rows);
 
-        BaseFeatureEvalServiceImpl CreateService(Probe neural, bool reuse)
+        BaseFeatureEvalServiceImpl CreateService(Probe neural)
         {
-            var service = (BaseFeatureEvalServiceImpl)FeatureEvalServiceFactory.Create(modus, neural);
-            service.ReuseReplyBoard = service.BatchAcrossRolls = true;
-            service.ReuseFeatureBuffers = reuse;
-            return service;
+            return (BaseFeatureEvalServiceImpl)FeatureEvalServiceFactory.Create(modus, neural);
         }
         async Task<double> Evaluate(BaseFeatureEvalServiceImpl service) =>
             (await service.EvalBoardStateAsync(new FeatureEvalOptions
@@ -63,20 +60,20 @@ public class FeatureBufferTests
     }
 
     [Theory]
-    [InlineData("pass", 21)]
+    // the 21 passing rolls share one position; the mixed board reaches three distinct non-terminal positions
+    [InlineData("pass", 1)]
     [InlineData("terminal", 0)]
-    [InlineData("mixed", 5)]
+    [InlineData("mixed", 3)]
     public async Task ReusePreservesPassAndTerminalRowMapping(string scenario, int expectedRows)
     {
-        var reference = await Evaluate(false);
-        Assert.Equal(reference, await Evaluate(true));
+        var reference = await Evaluate();
+        Assert.True(double.IsFinite(reference));
+        Assert.Equal(reference, await Evaluate());
 
-        async Task<double> Evaluate(bool reuse)
+        async Task<double> Evaluate()
         {
             var probe = new Probe(GameModus.Backgammon);
             var service = (BaseFeatureEvalServiceImpl)FeatureEvalServiceFactory.Create(GameModus.Backgammon, probe);
-            service.ReuseReplyBoard = service.BatchAcrossRolls = true;
-            service.ReuseFeatureBuffers = reuse;
             var fields = new int[24];
             var board = new BoardModelContract { Fields = fields };
             if (scenario == "pass")
@@ -104,7 +101,7 @@ public class FeatureBufferTests
                 TurnNumber = 0,
             }, TestContext.Current.CancellationToken);
             Assert.Equal(expectedRows, probe.Rows);
-            if (reuse) Assert.InRange(probe.Buffers.Count, 0, 4);
+            Assert.InRange(probe.Buffers.Count, 0, 4);
             return score.Equity;
         }
     }
@@ -116,7 +113,6 @@ public class FeatureBufferTests
     {
         var probe = new Probe(GameModus.Backgammon) { Failure = cancel ? new OperationCanceledException() : new InvalidDataException() };
         var service = (BaseFeatureEvalServiceImpl)FeatureEvalServiceFactory.Create(GameModus.Backgammon, probe);
-        service.ReuseReplyBoard = service.ReuseFeatureBuffers = true;
         Task<EvalResult> Evaluate() => service.EvalBoardStateAsync(new FeatureEvalOptions
         {
             EvalBoardRequest = new EvalBoardRequestContract
@@ -134,6 +130,33 @@ public class FeatureBufferTests
         await Evaluate();
         Assert.Equal(8, probe.Buffers.Count);
         foreach (var row in failedRows) Assert.Equal(row.Copy, row.Row);
+    }
+
+    [Theory]
+    [MemberData(nameof(Variants))]
+    public async Task OnePlyReusesOnlyCompletedRows(GameModus modus, bool white)
+    {
+        var probe = new Probe(modus);
+        var service = (BaseFeatureEvalServiceImpl)FeatureEvalServiceFactory.Create(modus, probe);
+        var boardService = BoardServiceFactory.Create(modus);
+        var board = boardService.CreateBoard();
+        BatchEvaluationTests.PlayOpening(boardService, board);
+        // the probe allows four rows per batch, so every buffer is reused at least once
+        var moves = BatchEvaluationTests.CandidatesForSeveralBatches(boardService, board, white);
+
+        var result = await service.GetCandidatesByEvalAsync(new FeatureEvalOptions
+        {
+            Candidates = moves,
+            IsWhite = white,
+            TurnNumber = 0,
+            ContactWeights = EvalWeights.GetContactWeights(modus),
+            BotLevel = BotLevel.Hard,
+        }, board, TestContext.Current.CancellationToken);
+
+        Assert.Equal(moves.Length, result.Count());
+        Assert.Equal(moves.Length, probe.Rows);
+        Assert.Equal(4, probe.Buffers.Count);
+        Assert.True(probe.Reuses > 0);
     }
 
     [Theory]

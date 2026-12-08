@@ -48,21 +48,6 @@ namespace GammonX.Diagnostics.Engine
         public const string InferenceRequestCountName = "gammonx.evaluation.inference.requests";
 
         /// <summary>
-        /// Up/down counter of active evaluation candidates to track concurrent search work.
-        /// </summary>
-        public const string ActiveCandidatesName = "gammonx.evaluation.candidates.active";
-
-        /// <summary>
-        /// Up/down counter of retained reply boards to track search memory pressure.
-        /// </summary>
-        public const string ReplyBoardsName = "gammonx.evaluation.replies.retained";
-
-        /// <summary>
-        /// Up/down counter of retained feature rows to track feature storage pressure.
-        /// </summary>
-        public const string FeatureRowsName = "gammonx.evaluation.features.retained";
-
-        /// <summary>
         /// Up/down counter of feature rows awaiting batch processing, including submissions waiting
         /// for channel capacity, to expose inference backlog and back pressure.
         /// </summary>
@@ -127,15 +112,9 @@ namespace GammonX.Diagnostics.Engine
         private static readonly Histogram<long> BatchSize = Meter.CreateHistogram<long>(BatchSizeName);
         private static readonly Counter<long> ReusedStates = Meter.CreateCounter<long>(ReusedStateCountName);
         private static readonly Counter<long> InferenceRequests = Meter.CreateCounter<long>(InferenceRequestCountName);
-        private static readonly UpDownCounter<long> ActiveCandidates = Meter.CreateUpDownCounter<long>(ActiveCandidatesName);
-        private static readonly UpDownCounter<long> ReplyBoards = Meter.CreateUpDownCounter<long>(ReplyBoardsName);
-        private static readonly UpDownCounter<long> FeatureRows = Meter.CreateUpDownCounter<long>(FeatureRowsName);
         private static readonly UpDownCounter<long> QueuedRows = Meter.CreateUpDownCounter<long>(QueuedRowsName);
         private static readonly Histogram<double> WorkerIdle = Meter.CreateHistogram<double>(WorkerIdleName, "ms");
 
-        public static void RecordActiveCandidates(int delta) => ActiveCandidates.Add(delta);
-        public static void RecordReplyBoards(int delta) => ReplyBoards.Add(delta);
-        public static void RecordFeatureRows(int delta) => FeatureRows.Add(delta);
         public static void RecordQueuedRows(int delta) => QueuedRows.Add(delta);
         public static long GetWorkerWaitTimestamp() => WorkerIdle.Enabled ? Stopwatch.GetTimestamp() : 0;
         public static void RecordWorkerWait(long started)

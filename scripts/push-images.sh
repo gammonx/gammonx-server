@@ -111,9 +111,9 @@ if want lambda; then
 fi
 
 if want mars; then
-  # x86_64, not arm64: TorchSharp-cpu pulls libtorch-cpu, which ships no
-  # libtorch-cpu-linux-arm64 package. Built for arm64 the assembly refuses to
-  # load ("architecture is not compatible") and the server never binds a port.
+  # x86_64, not arm64: the Mars ECS task in gammonx-iaas runs on X86_64, and the
+  # Dockerfile publishes for linux-x64. ONNX Runtime itself also ships arm64
+  # natives; switching needs the task's cpu_architecture and the publish RID together.
   build_and_push mars marsservice "$REPO_ROOT" "src/GammonX/Dockerfile" mars-server-final linux/amd64
 fi
 

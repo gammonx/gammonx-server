@@ -33,10 +33,11 @@ namespace GammonX.Mars.NN.Features
 
         private static int SumCheckersInRange(IBoardModel board, bool isWhite, int start, int end)
         {
+            var fields = board.Fields;
             var checkers = 0;
             for (var index = start; index <= end; index++)
             {
-                checkers += FeatureBoardGeometry.OwnCount(board.Fields[index], isWhite);
+                checkers += FeatureBoardGeometry.OwnCount(fields[index], isWhite);
             }
 
             return checkers;

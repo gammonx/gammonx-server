@@ -38,7 +38,11 @@ public sealed record NetTrainingMetadata(
     float MinimumDelta = 1e-5f,
     bool ShuffleLabels = false)
 {
-    internal void Validate()
+    /// <summary>
+    /// Validates that the training run has input and output paths and positive training settings.
+    /// </summary>
+    /// <exception cref="ArgumentException">A required path is missing or a setting is out of range.</exception>
+    public void Validate()
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(TrainCsvPath);
         ArgumentException.ThrowIfNullOrWhiteSpace(ValCsvPath);
