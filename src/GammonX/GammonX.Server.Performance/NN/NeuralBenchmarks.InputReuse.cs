@@ -38,7 +38,7 @@ internal partial class NeuralBenchmarks
         {
             var observer = new DuplicateInputObserver(neural);
             var service = Assert.IsAssignableFrom<BaseFeatureEvalServiceImpl>(FeatureEvalServiceFactory.Create(GameModus.Backgammon, observer));
-            output.WriteLine("DUPLICATES columns: board,root,logical_rows,unique_rows,within_batch_duplicates,cross_batch_duplicates,groups,groups_with_new_rows,unique_payload_bytes,cross_roll_duplicates");
+            output.WriteLine("DUPLICATES columns: board,root,logical_rows,unique_rows,within_batch_duplicates,cross_batch_duplicates,groups,groups_with_new_rows,unique_payload_bytes,cross_roll_duplicates,cross_candidate_duplicates");
             for (var index = 0; index < moves.Length; index++)
             {
                 observer.Reset(ExpectedReplyGroups(boardService, board, moves[index]));
@@ -55,8 +55,14 @@ internal partial class NeuralBenchmarks
                 Assert.Equal(observer.Rows, observer.Unique + observer.WithinBatchDuplicates + observer.CrossBatchDuplicates);
                 Assert.Equal(0, observer.RemainingGroups);
                 output.WriteLine(FormattableString.Invariant(
-                    $"DUPLICATES,Board{boardNumber},{index + 1},{observer.Rows},{observer.Unique},{observer.WithinBatchDuplicates},{observer.CrossBatchDuplicates},{observer.Groups},{observer.GroupsWithNewRows},{observer.PayloadBytes},{observer.CrossRollDuplicates}"));
+                    $"DUPLICATES,Board{boardNumber},{index + 1},{observer.Rows},{observer.Unique},{observer.WithinBatchDuplicates},{observer.CrossBatchDuplicates},{observer.Groups},{observer.GroupsWithNewRows},{observer.PayloadBytes},{observer.CrossRollDuplicates},{observer.CrossCandidateDuplicates}"));
             }
+
+            // a cache shared by all root candidates needs one exact key per unique row of the search
+            var lookupMicroseconds = observer.MeasureSearchLookupMicroseconds();
+            output.WriteLine("SEARCH columns: board,root_candidates,search_unique_rows,unique_key_bytes,lookup_us_per_row");
+            output.WriteLine(FormattableString.Invariant(
+                $"SEARCH,Board{boardNumber},{moves.Length},{observer.SearchUnique},{observer.SearchUnique * (long)observer.FeatureCount * sizeof(float)},{lookupMicroseconds:F4}"));
         }
         finally
         {
@@ -95,9 +101,14 @@ internal partial class NeuralBenchmarks
     private sealed class DuplicateInputObserver(INeuralEvalService inner) : INeuralEvalService
     {
         private readonly Dictionary<float[], int> _seen = new(NeuralInputComparer.Instance);
+        // the rows of all root candidates evaluated so far; never reset between candidates
+        private readonly HashSet<float[]> _searchSeen = new(NeuralInputComparer.Instance);
         private Queue<int[]> _groups = new();
         public int Rows { get; private set; }
         public int Unique => _seen.Count;
+        public int SearchUnique => _searchSeen.Count;
+        public int CrossCandidateDuplicates { get; private set; }
+        public int FeatureCount { get; private set; }
         public int WithinBatchDuplicates { get; private set; }
         public int CrossBatchDuplicates { get; private set; }
         public int CrossRollDuplicates { get; private set; }
@@ -113,7 +124,33 @@ internal partial class NeuralBenchmarks
             _groups = new Queue<int[]>(groups);
             Rows = WithinBatchDuplicates = CrossBatchDuplicates = Groups = GroupsWithNewRows = 0;
             CrossRollDuplicates = 0;
+            CrossCandidateDuplicates = 0;
             PayloadBytes = 0;
+        }
+
+        /// <summary>
+        /// Measures one exact-key lookup per unique search row, three times, as the cost of a cache hit check.
+        /// </summary>
+        /// <returns>The mean lookup time in microseconds per row.</returns>
+        public double MeasureSearchLookupMicroseconds()
+        {
+            var keys = _searchSeen.Select(row => row.ToArray()).ToArray();
+            var hits = 0;
+            var started = System.Diagnostics.Stopwatch.GetTimestamp();
+            for (var round = 0; round < 3; round++)
+            {
+                foreach (var key in keys)
+                {
+                    if (_searchSeen.Contains(key))
+                    {
+                        hits++;
+                    }
+                }
+            }
+
+            var elapsed = System.Diagnostics.Stopwatch.GetElapsedTime(started);
+            Assert.Equal(3 * keys.Length, hits);
+            return elapsed.TotalMicroseconds / (3d * keys.Length);
         }
 
         public float[] ExtractFeatures(NormalizedEvalResultModel model, IBoardModel board, bool isWhite) =>
@@ -147,7 +184,14 @@ internal partial class NeuralBenchmarks
                 if (!_seen.TryGetValue(row, out var firstRoll))
                 {
                     // Keep stable keys after the caller reuses its feature buffers.
-                    _seen.Add(row.ToArray(), roll);
+                    var key = row.ToArray();
+                    _seen.Add(key, roll);
+                    FeatureCount = key.Length;
+                    // a row that is new for its candidate may repeat a row of an earlier candidate
+                    if (!_searchSeen.Add(key))
+                    {
+                        CrossCandidateDuplicates++;
+                    }
                     misses++;
                     PayloadBytes += row.Length * sizeof(float);
                 }

@@ -35,8 +35,10 @@ Runtime differences between ONNX Runtime and TorchSharp are recorded in
 - **Threads.** Two intra-op threads are slower per row than one, even in
   wall time. Production keeps one thread.
 - **Duplicate rows.** 7–11 % of the feature rows within one 2-ply root
-  candidate repeat an earlier row of the same candidate. A cache is not
-  pursued at this share.
+  candidate repeat an earlier row of the same candidate; across root
+  candidates almost none do (6 of 104,291 rows on board 1). A cache is not
+  pursued: across candidates it would cost more lookup time than it saves and
+  need 22–84 MB of keys per search.
 - **Larger batches across candidates: rejected.** A 128-row worker with
   96-row requests streamed across root candidates saves 6–8 % CPU of a 2-ply
   evaluation on a fast core. It fails the fairness gate under the production
@@ -163,7 +165,27 @@ repeat an earlier row of the same candidate:
 | 3 | 61,717 | 56,925 | 4,792 | 7.8 % |
 
 Almost all duplicates come from different opponent rolls that lead to the
-same position. Duplicates across root candidates were not measured.
+same position.
+
+Across root candidates, the same command counts the rows that are new for
+their candidate but repeat a row of an earlier candidate (CPU 2, recorded
+2026-12-08):
+
+| Board | Root candidates | Repeats of an earlier candidate | Unique rows of the search | Exact keys |
+|---|---:|---:|---:|---:|
+| 1 | 131 | 6 (0.006 %) | 96,942 | 84 MB |
+| 2 | 53 | 0 | 25,044 | 22 MB |
+| 3 | 96 | 0 | 56,925 | 49 MB |
+
+The Backgammon features depend only on the position, the perspective and the
+turn number, so a repeat across candidates needs a transposition: two root
+moves whose opponent replies end in the same position, which requires hits.
+An exact-key lookup (hash and bitwise compare of 216 floats) costs 0.27–0.34 µs
+per row on CPU 2. On board 1 a cache shared by all candidates would save
+6 forward rows (about 30 µs) and spend about 35 ms on lookups, 2.6 % of the
+2-ply evaluation, and it would hold 84 MB of keys per concurrent search
+against the 500 MB container limit. It is not pursued. Only the Backgammon
+model was measured.
 
 ## Rejected change
 

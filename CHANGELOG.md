@@ -1,6 +1,6 @@
 # Changelog
 
-## 06.12.2026
+## 08.12.2026
 - mars 2-ply search keeps a single evaluation path: sequential candidates, batches filled across rolls, one reused working board and per-search feature buffers (unchanged default behavior)
 	- removed the opt-in switches `ParallelCandidateCount`, `BatchAcrossRolls`, `ReuseReplyBoard` and `ReuseFeatureBuffers` and the clone-per-reply search
 	- 1-ply evaluations (Easy, Medium, Hard) predict their candidates in batches of up to 32 rows instead of one forward pass per candidate
@@ -15,6 +15,7 @@
 	- mars image shrinks from 1.0 GB to 0.42 GB; 2-ply evaluations are about 4–5 % faster and a process needs about 115 MB less private memory
 	- performance harness supports `nn ... --backend torchsharp|onnx` and `nn compare-backends`; recorded a TorchSharp/ONNX Runtime baseline
 - removed unused packages
+- performance harness: `nn input-reuse` reports duplicate feature rows across 2-ply root candidates and the cost of an exact-key lookup; an inference cache across root candidates is not pursued (6 of 104,291 rows repeat)
 
 ## 05.12.2026 (2)
 - fixed `force-disconnect` on hub connect: cancelling a paired queue ID is rejected again with `QUEUE_ERROR` and keeps the match lobby; only cancelling the match ID abandons an unstarted lobby

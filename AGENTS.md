@@ -1,5 +1,18 @@
 # AGENTS.md
 
+## General Directive
+
+1. Work in phases with clear “Done when” criteria. After each phase: results, open issues, next steps—so that a simple “continue” is all that’s needed.
+2. For long-running processes (tests, builds, benchmarks), report the status without being asked. Set time limits and abort stalled processes yourself.
+3. Consistently remove dead code, legacy code, and their tests. No backward compatibility for code that hasn’t been deployed yet, unless I specifically request it.
+4. If an instruction is meant to be permanent, suggest adding it to AGENTS.md.
+5. “Done” means: a build with no warnings and fast tests passing. Run the full suite (LOCAL and DISTRIBUTED) only upon request or after approval.
+6. Keep new test coverage concise and targeted, unless I request more.
+7. Before you start: State your assumptions regarding the target branch, ticket, target audience, and tool in a single sentence. If any of these are unclear, ask first.
+8. Plans, reviews, and decisions belong in a Markdown file with checkboxes. If I’m away, make the decision yourself and note every decision there.
+
+Translated with DeepL.com (free version)
+
 ## Solution overview
 
 This overview covers production assemblies only. Put code in the project that
