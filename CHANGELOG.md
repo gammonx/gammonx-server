@@ -5,6 +5,8 @@
 	- removed the opt-in switches `ParallelCandidateCount`, `BatchAcrossRolls`, `ReuseReplyBoard` and `ReuseFeatureBuffers` and the clone-per-reply search
 	- 1-ply evaluations (Easy, Medium, Hard) predict their candidates in batches of up to 32 rows instead of one forward pass per candidate
 	- 2-ply evaluations score each distinct opponent reply position of a root candidate once: 7–11 % fewer rows, identical results, about 4–6 % less CPU
+	- the feature model reads each board once and uses precomputed movement geometry per game modus instead of the board operators per point: the feature stage takes about half the time and no longer allocates; 2-ply evaluations are about 14–16 % faster on a fast core with bit-identical feature values
+	- performance harness: `nn feature-parity` checks feature values bit by bit against a recorded reference
 	- performance harness: `nn cold-start-requests`, and `nn input-reuse` reports duplicates across root candidates, pass rows and skipped repeats
 	- performance harness: `nn eval --iterations N` and `GAMMONX_PERF_LEVEL` for `nn cpu-case`
 	- performance harness: `nn forward-sweep`, `GAMMONX_PERF_AFFINITY` (processor pinning) and a Hard probe in `nn inference`; recorded the evaluation batching study, the inference batch size stays at 32 rows

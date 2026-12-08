@@ -16,12 +16,14 @@ namespace GammonX.Mars.NN.Features
                 ? board.HomeRangeWhite.Start.Value
                 : board.HomeRangeBlack.Start.Value;
 
+            var view = new FeatureView(board, isWhite);
+            var recoverRoll = board.RecoverRollOperator;
             var distance = 0;
-            for (var index = 0; index < board.Fields.Length; index++)
+            for (var index = 0; index < view.Fields.Length; index++)
             {
-                if (FeatureBoardGeometry.RemainingCountAt(board, isWhite, index) > 0)
+                if (view.RemainingCountAt(index) > 0)
                 {
-                    distance = Math.Max(distance, board.RecoverRollOperator(isWhite, index, homeEntry));
+                    distance = Math.Max(distance, recoverRoll(isWhite, index, homeEntry));
                 }
             }
             return distance;

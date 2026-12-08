@@ -13,21 +13,24 @@ namespace GammonX.Mars.NN.Features
             if (board is not IPinModel pins)
                 return 0;
 
+            var view = new FeatureView(board, isWhite);
+            var pinnedFields = pins.PinnedFields;
+            var isInHome = board.IsInHomeOperator;
             var lastPinPosition = -1;
-            for (var index = 0; index < pins.PinnedFields.Length; index++)
+            for (var index = 0; index < pinnedFields.Length; index++)
             {
-                if (FeatureBoardGeometry.OwnCount(pins.PinnedFields[index], !isWhite) > 0
-                    && board.IsInHomeOperator(isWhite, index))
+                if (FeatureBoardGeometry.OwnCount(pinnedFields[index], !isWhite) > 0
+                    && isInHome(isWhite, index))
                 {
-                    lastPinPosition = Math.Max(lastPinPosition, FeatureBoardGeometry.MovementPosition(board, isWhite, index));
+                    lastPinPosition = Math.Max(lastPinPosition, view.MovementPosition(index));
                 }
             }
 
             var count = 0;
-            for (var index = 0; index < board.Fields.Length; index++)
+            for (var index = 0; index < view.Fields.Length; index++)
             {
-                var own = FeatureBoardGeometry.OwnCount(board.Fields[index], isWhite);
-                if (own > 0 && FeatureBoardGeometry.MovementPosition(board, isWhite, index) < lastPinPosition)
+                var own = view.OwnCount(index);
+                if (own > 0 && view.MovementPosition(index) < lastPinPosition)
                 {
                     count += own;
                 }

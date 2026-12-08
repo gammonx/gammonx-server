@@ -18,6 +18,7 @@ internal static class NeuralCommands
                 nn inference|cpu-case|forward-sweep [--backend torchsharp|onnx]
                 nn compare-backends
                 nn cold-start-requests
+                nn feature-parity --write PATH | --check PATH
                 nn cpu-tuning --baseline-threads N [--output-dir PATH] [--backend torchsharp|onnx]
 
                 --backend defaults to GAMMONX_PERF_BACKEND, then torchsharp. Intra-op threads of both
@@ -64,6 +65,9 @@ internal static class NeuralCommands
                 "cpu-case" => benchmark.MeasureCpuThreadAndBatchTuning(),
                 "forward-sweep" => benchmark.MeasureForwardSweep(),
                 "cold-start-requests" => benchmark.WriteColdStartRequests(),
+                "feature-parity" => benchmark.CheckFeatureParity(
+                    options.GetValueOrDefault("--write") ?? options.GetValueOrDefault("--check") ?? throw new ArgumentException("feature-parity needs --write PATH or --check PATH."),
+                    options.ContainsKey("--write")),
                 "compare-backends" => benchmark.CompareBackends(),
                 "cpu-tuning" => new CpuTuningStudy(CreateStudy(command, options, backend, cancellation.Token)).RunAsync(Positive(options, "--baseline-threads")),
                 _ => throw new ArgumentException($"Unknown neural benchmark: {command}")
@@ -142,6 +146,7 @@ internal static class NeuralCommands
             "profile" or "input-reuse" => ["--board", "--backend"],
             "eval" => ["--board", "--level", "--iterations", "--backend"],
             "inference" or "cpu-case" or "forward-sweep" => ["--backend"],
+            "feature-parity" => ["--write", "--check"],
             "cpu-tuning" => ["--baseline-threads", "--output-dir", "--backend"],
             _ => []
         };

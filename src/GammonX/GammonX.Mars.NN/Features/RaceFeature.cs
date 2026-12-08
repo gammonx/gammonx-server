@@ -13,15 +13,16 @@ namespace GammonX.Mars.NN.Features
 
         private static uint RemainingPath(IBoardModel board, bool isWhite)
         {
-            var rearDistance = FeatureBoardGeometry.RearDistance(board, isWhite);
+            var view = new FeatureView(board, isWhite);
+            var rearDistance = view.RearDistance();
 
             // Every other remaining checker follows a suffix of the rearmost checkers path.
-            var firstPosition = Math.Max(board.Fields.Length - rearDistance, 0);
+            var firstPosition = Math.Max(view.Fields.Length - rearDistance, 0);
             uint path = 0;
 
-            for (var position = firstPosition; position < board.Fields.Length; position++)
+            for (var position = firstPosition; position < view.Fields.Length; position++)
             {
-                path |= 1u << FeatureBoardGeometry.BoardIndex(board, isWhite, position);
+                path |= 1u << view.BoardIndex(position);
             }
 
             return path;

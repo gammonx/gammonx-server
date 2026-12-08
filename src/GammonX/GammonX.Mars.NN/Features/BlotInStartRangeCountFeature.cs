@@ -10,11 +10,12 @@ namespace GammonX.Mars.NN.Features
         // <inheritdoc />
         public int Eval(IBoardModel board, bool isWhite)
         {
+            var view = new FeatureView(board, isWhite);
+            var isInStart = board.IsInStartOperator;
             var count = 0;
-            for (var index = 0; index < board.Fields.Length; index++)
+            for (var index = 0; index < view.Fields.Length; index++)
             {
-                if (FeatureBoardGeometry.IsBlot(board, isWhite, index)
-                    && board.IsInStartOperator(isWhite, index))
+                if (view.IsBlot(index) && isInStart(isWhite, index))
                 {
                     count++;
                 }
