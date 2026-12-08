@@ -186,7 +186,7 @@ def write_parity(path: Path, metadata: dict, layout: NetLayout, source_sha256: s
         "inputs": [[float(value) for value in row] for row in inputs],
         "expected": [[float(value) for value in row] for row in expected],
     }
-    path.write_text(json.dumps(fixture, indent=1) + "\n", encoding="utf-8", newline="\n")
+    path.write_text(json.dumps(fixture, separators=(",", ":")) + "\n", encoding="utf-8", newline="\n")
 
 
 def convert(model_path: Path) -> None:
