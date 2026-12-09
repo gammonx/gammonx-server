@@ -32,3 +32,6 @@
 ## General
 - LOG_LEVEL__DEFAULT=Warn
 - LOG_LEVEL__MICROSOFTASPNETCORE=Warn
+
+## Mars Service
+- contaimer image changed to `Linux/ARM64` (onnx supports it) > task update
