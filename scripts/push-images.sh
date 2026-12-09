@@ -5,15 +5,15 @@
 #   scripts/push-images.sh [--env dev|acc|prod] [--service game|lambda|mars|all] [--no-push]
 #
 # Examples:
-#   scripts/push-images.sh                          # build + push all 3 to dev
-#   scripts/push-images.sh --env acc                # all 3 to acc
+#   scripts/push-images.sh                          # build + push all 3
 #   scripts/push-images.sh --service game           # game only
 #   scripts/push-images.sh --service mars           # mars bot only
 #   scripts/push-images.sh --no-push                # build only (smoke test)
 #
 # Requires: docker, aws CLI with credentials, git.
-# Images are tagged :latest and :<short-sha> and pushed to:
-#   <account>.dkr.ecr.<region>.amazonaws.com/gammonx-<env>-<svc>-ecrrepo
+# ARM64 images are tagged :latest and :<short-sha> and pushed to:
+#   <account>.dkr.ecr.<region>.amazonaws.com/gammonx-<service>service-ecrrepo
+# AWS credentials and region select the registry. --env labels the run.
 
 set -euo pipefail
 
@@ -66,9 +66,8 @@ fi
 
 build_and_push() {
   local key="$1" suffix="$2" context="$3" dockerfile="$4" target="$5"
-  # Defaults to arm64 (Graviton) for cost. Must match the service's
-  # runtime_platform.cpu_architecture in gammonx-iaas.
-  local platform="${6:-linux/arm64}"
+  # Match the ARM64 task and function architectures in gammonx-iaas.
+  local platform="linux/arm64"
 
   local repo="${APP}-${suffix}-ecrrepo"
   local image="${REGISTRY}/${repo}"
@@ -111,10 +110,7 @@ if want lambda; then
 fi
 
 if want mars; then
-  # x86_64, not arm64: the Mars ECS task in gammonx-iaas runs on X86_64, and the
-  # Dockerfile publishes for linux-x64. ONNX Runtime itself also ships arm64
-  # natives; switching needs the task's cpu_architecture and the publish RID together.
-  build_and_push mars marsservice "$REPO_ROOT" "src/GammonX/Dockerfile" mars-server-final linux/amd64
+  build_and_push mars marsservice "$REPO_ROOT" "src/GammonX/Dockerfile" mars-server-final
 fi
 
 echo ""

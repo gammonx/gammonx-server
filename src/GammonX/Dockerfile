@@ -52,8 +52,7 @@ WORKDIR /app
 EXPOSE 8083
 
 # curl for the HEALTHCHECK below and the ECS container health check in
-# gammonx-iaas. The debian aspnet image ships neither curl nor wget, so without
-# this both probes fall back to a bare TCP connect (or fail outright).
+# gammonx-iaas. The base image does not include curl.
 RUN apt-get update \
  && apt-get install -y --no-install-recommends curl \
  && rm -rf /var/lib/apt/lists/*
@@ -65,20 +64,16 @@ RUN groupadd -g ${APP_GID} appgroup \
  && useradd -u ${APP_UID} -g ${APP_GID} -c "" -s /bin/bash appuser \
  && chown -R appuser:appgroup /app
 
-# glibc-based build image to match the runtime image (see above)
-FROM mcr.microsoft.com/dotnet/sdk:10.0 AS mars-server-build
+# Run the SDK on the builder architecture, even when cross-publishing.
+FROM --platform=$BUILDPLATFORM mcr.microsoft.com/dotnet/sdk:10.0 AS mars-server-publish
 ARG BUILD_CONFIGURATION=Release
+ARG TARGETARCH
 WORKDIR /src
-COPY ["src/GammonX/GammonX.Mars.Server/GammonX.Mars.Server.csproj", "GammonX.Mars.Server/"]
-COPY ["src/GammonX/Directory.Build.props", "GammonX.Mars.Server/"]
-RUN dotnet restore "./GammonX.Mars.Server/GammonX.Mars.Server.csproj"
 COPY "src/GammonX/" .
 WORKDIR "/src/GammonX.Mars.Server"
-RUN dotnet build "./GammonX.Mars.Server.csproj" -c ${BUILD_CONFIGURATION} -o /app/build
-
-FROM mars-server-build AS mars-server-publish
-ARG BUILD_CONFIGURATION=Release
-RUN dotnet publish "./GammonX.Mars.Server.csproj" -c ${BUILD_CONFIGURATION} -o /app/publish /p:UseAppHost=false -r linux-x64 --self-contained false
+# Select the ONNX Runtime native library for the target image architecture.
+RUN dotnet publish "./GammonX.Mars.Server.csproj" -c "${BUILD_CONFIGURATION}" -o /app/publish \
+    --arch "${TARGETARCH}" --no-self-contained -p:UseAppHost=false
 
 FROM mars-server-image AS mars-server-final
 ARG BUILD_CONFIGURATION=Release

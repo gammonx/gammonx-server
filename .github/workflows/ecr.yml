@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       env:
-        description: Target environment
+        description: Environment label
         required: true
         default: dev
         type: choice
@@ -23,7 +23,7 @@ env:
 
 jobs:
   push:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04-arm
     steps:
       - name: Checkout gammonx-server
         uses: actions/checkout@v4
