@@ -80,7 +80,13 @@ namespace GammonX.Mars.Training.Generator
                 throw new ArgumentException("Selective two-ply search requires a one-ply Model A bot level.", nameof(selectiveTwoPlyOptions));
         }
 
-        public async Task<SelfPlayRunResult> RunAsync(ContactWeightModel contactWeights, bool? modelAIsWhite = null)
+        /// <summary>Plays and records one self-play game.</summary>
+        /// <param name="contactWeights">The weights used for evaluating contact positions.</param>
+        /// <param name="modelAIsWhite">Model A's color, or null to choose a color randomly.</param>
+        /// <param name="cancellationToken">The token that stops the game before producing samples.</param>
+        /// <returns>The recorded game result and any enabled diagnostics.</returns>
+        public async Task<SelfPlayRunResult> RunAsync(
+            ContactWeightModel contactWeights, bool? modelAIsWhite = null, CancellationToken cancellationToken = default)
         {
             var boardService = BoardServiceFactory.Create(_modus);
             var board = boardService.CreateBoard();
@@ -99,7 +105,8 @@ namespace GammonX.Mars.Training.Generator
                 _entryA, 
                 _entryB, 
                 modelAWhite, 
-                this);
+                this,
+                cancellationToken: cancellationToken);
 
             // Ordinary self-play discards games reaching its cap, except pin draws.
             if (TurnCount >= MaxTurns && WinnerResult != GameResult.Draw)
@@ -149,7 +156,14 @@ namespace GammonX.Mars.Training.Generator
             return (moverResult, game.TurnCount);
         }
 
-        public async Task<SelfPlayRunResult> RunAgainstBotServiceGameAsync(GameModus modus, bool evalPlayerIsWhite, ContactWeightModel contactWeights)
+        /// <summary>Plays and records one game against the WildBG service.</summary>
+        /// <param name="modus">The game variant to play.</param>
+        /// <param name="evalPlayerIsWhite">Whether the training player plays white.</param>
+        /// <param name="contactWeights">The weights used for evaluating contact positions.</param>
+        /// <param name="cancellationToken">The token that stops the game before producing samples.</param>
+        /// <returns>The recorded game result and any enabled diagnostics.</returns>
+        public async Task<SelfPlayRunResult> RunAgainstBotServiceGameAsync(
+            GameModus modus, bool evalPlayerIsWhite, ContactWeightModel contactWeights, CancellationToken cancellationToken = default)
         {
             if (_entryB?.EvalService != null)
                 throw new InvalidOperationException("Model B cannot be used when playing against the WildBG bot service.");
@@ -195,6 +209,7 @@ namespace GammonX.Mars.Training.Generator
 
             do
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 turnCount++;
                 var isWhite = activePlayerId == evalPlayerId
                     ? evalPlayerIsWhite
@@ -211,7 +226,7 @@ namespace GammonX.Mars.Training.Generator
                 if (activePlayerId == wildbgPlayerId)
                 {
                     // wildbg turn
-                    nextMoves = await wildBgService.GetNextMovesAsync(matchSession, activePlayerId, CancellationToken.None);
+                    nextMoves = await wildBgService.GetNextMovesAsync(matchSession, activePlayerId, cancellationToken);
                     var boardContract = board.ToContract(false);
                     evalResultModel = await evalService.EvalMoveSequenceAsync(new FeatureEvalOptions
                     {
@@ -221,7 +236,7 @@ namespace GammonX.Mars.Training.Generator
                         BotLevel = botLevel,
                         ContactWeights = contactWeights,
                         TurnNumber = turnCount,
-                    }, CancellationToken.None);
+                    }, cancellationToken);
                 }
                 else
                 {
@@ -240,7 +255,7 @@ namespace GammonX.Mars.Training.Generator
                         EvalMoveRequest = evalRequest,
                         ContactWeights = contactWeights,
                         TurnNumber = turnCount,
-                    }, CancellationToken.None);
+                    }, cancellationToken);
 
                     if (result.Count != 0)
                     {
@@ -255,7 +270,8 @@ namespace GammonX.Mars.Training.Generator
                             contactWeights,
                             turnCount,
                             true,
-                            botLevel);
+                            botLevel,
+                            cancellationToken);
 
                         nextMoves = evalResultModel.MoveSequence;
                     }
@@ -281,7 +297,7 @@ namespace GammonX.Mars.Training.Generator
                 }
 
                 // we must record after the moves were made
-                await _recorder.RecordPositionAsync(evalResultModel, board, isWhite);
+                await _recorder.RecordPositionAsync(evalResultModel, board, isWhite, cancellationToken);
 
                 if (!hasWon)
                 {
@@ -339,13 +355,16 @@ namespace GammonX.Mars.Training.Generator
             SelfPlayEntry? entryA, 
             SelfPlayEntry? entryB, 
             bool modelAWhite,
-            SelfPlayRunner? training, Action<IBoardModel, bool, int>? observeAfterstate = null)
+            SelfPlayRunner? training,
+            Action<IBoardModel, bool, int>? observeAfterstate = null,
+            CancellationToken cancellationToken = default)
         {
             var modelAEvalService = FeatureEvalServiceFactory.Create(board.Modus, entryA?.EvalService!);
             var modelBEvalService = entryB?.EvalService == null ? null : FeatureEvalServiceFactory.Create(board.Modus, entryB.EvalService);
 
             while (board.BearOffCountBlack != board.WinConditionCount && board.BearOffCountWhite != board.WinConditionCount && turnCount < MaxTurns)
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 turnCount++;
                 var rolls = diceService.Roll(2, 6);
                 rolls = rolls[0] == rolls[1] ? [rolls[0], rolls[0], rolls[0], rolls[0]] : [rolls[0], rolls[1]];
@@ -371,7 +390,7 @@ namespace GammonX.Mars.Training.Generator
                     EvalMoveRequest = evalRequest,
                     ContactWeights = contactWeights,
                     TurnNumber = turnCount,
-                }, CancellationToken.None);
+                }, cancellationToken);
 
                 if (moveSequences.Count != 0)
                 {
@@ -387,7 +406,8 @@ namespace GammonX.Mars.Training.Generator
                             contactWeights,
                             turnCount,
                             false,
-                            botLevel)
+                            botLevel,
+                            cancellationToken)
                         : moveSequences[0];
 
                     foreach (var move in resultToPlay.MoveSequence.Moves)
@@ -397,12 +417,12 @@ namespace GammonX.Mars.Training.Generator
 
                     if (training != null && isModelATurn)
                     {
-                        await training._recorder.RecordPositionAsync(resultToPlay, board, isWhite);
+                        await training._recorder.RecordPositionAsync(resultToPlay, board, isWhite, cancellationToken);
                     }
                     else if (training != null)
                     {
                         // Model B chooses moves, but Model A remains the training teacher.
-                        await training._recorder.RecordPositionAsync(resultToPlay.EvalResult, board, isWhite);
+                        await training._recorder.RecordPositionAsync(resultToPlay.EvalResult, board, isWhite, cancellationToken: cancellationToken);
                     }
                 }
                 else if (training != null)
@@ -413,7 +433,7 @@ namespace GammonX.Mars.Training.Generator
                         IsWhite = isWhite,
                         TurnNumber = turnCount,
                     });
-                    await training._recorder.RecordPositionAsync(passEval, board, isWhite);
+                    await training._recorder.RecordPositionAsync(passEval, board, isWhite, cancellationToken: cancellationToken);
                 }
 
                 if (observeAfterstate != null && board.BearOffCountWhite < board.WinConditionCount
@@ -484,6 +504,7 @@ namespace GammonX.Mars.Training.Generator
         /// <param name="turnCount">The one-based turn number used by the exploration policy and diagnostics.</param>
         /// <param name="againstBot">Whether this decision is being made in a game against another bot service.</param>
         /// <param name="botLevel">The bot level to use for evaluation.</param>
+        /// <param name="cancellationToken">The token that cancels candidate search.</param>
         /// <returns>The evaluated move sequence selected by the exploration policy.</returns>
         /// <exception cref="InvalidOperationException">Thrown when ranked results are not ordered by descending score.</exception>
         /// <remarks>
@@ -502,7 +523,8 @@ namespace GammonX.Mars.Training.Generator
             ContactWeightModel contactWeights,
             int turnCount,
             bool againstBot,
-            BotLevel botLevel)
+            BotLevel botLevel,
+            CancellationToken cancellationToken)
         {
             if (_selectiveTwoPlyOptions.Enabled)
             {
@@ -517,7 +539,8 @@ namespace GammonX.Mars.Training.Generator
                     _recorder.GameId,
                     _modus,
                     turnCount,
-                    againstBot);
+                    againstBot,
+                    cancellationToken);
                 rankedResults = selectiveResult.Results;
 
                 if (_selectiveTwoPlyOptions.CollectDiagnostics)
@@ -566,7 +589,7 @@ namespace GammonX.Mars.Training.Generator
             else
             {
                 // Random exploration considers every currently legal move, not only evaluated candidates.
-                var legalMoves = GetAllLegalExplorationMoves(boardService, board, isWhite, rolls);
+                var legalMoves = GetAllLegalExplorationMoves(boardService, board, isWhite, rolls, cancellationToken);
                 if (legalMoves.Length == 0)
                 {
                     // Fall back to the best ranked result when the position has no legal move sequence.
@@ -585,7 +608,7 @@ namespace GammonX.Mars.Training.Generator
                         BotLevel = botLevel,
                         ContactWeights = contactWeights,
                         TurnNumber = turnCount,
-                    }, CancellationToken.None);
+                    }, cancellationToken);
                     selectedRank = null;
                 }
             }
@@ -622,7 +645,8 @@ namespace GammonX.Mars.Training.Generator
             Guid gameId,
             GameModus modus,
             int turnIndex,
-            bool againstBot)
+            bool againstBot,
+            CancellationToken cancellationToken = default)
         {
             ArgumentNullException.ThrowIfNull(evalService);
             ArgumentNullException.ThrowIfNull(boardContract);
@@ -667,7 +691,7 @@ namespace GammonX.Mars.Training.Generator
                     ContactWeights = contactWeights,
                     BotLevel = BotLevel.Expert,
                     TurnNumber = turnIndex,
-                }, CancellationToken.None);
+                }, cancellationToken);
 
                 if (evaluatedResults.Count != candidates.Length)
                     throw new InvalidOperationException("Candidate evaluation must return one result per requested move sequence.");
@@ -714,9 +738,10 @@ namespace GammonX.Mars.Training.Generator
             IBoardService boardService,
             IBoardModel board,
             bool isWhite,
-            int[] rolls)
+            int[] rolls,
+            CancellationToken cancellationToken = default)
         {
-            return boardService.GetUniqueLegalMoveSequences(board, isWhite, rolls, CancellationToken.None);
+            return boardService.GetUniqueLegalMoveSequences(board, isWhite, rolls, cancellationToken);
         }
 
         private static MatchVariant From(GameModus modus)

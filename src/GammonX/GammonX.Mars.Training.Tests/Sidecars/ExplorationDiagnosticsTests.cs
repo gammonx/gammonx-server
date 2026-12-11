@@ -44,7 +44,11 @@ public sealed class ExplorationDiagnosticsTests
 
         try
         {
-            ExplorationCsvWriter.WriteDecisions(path, decisions);
+            using (var writer = new StreamWriter(path))
+            {
+                writer.WriteLine(WellKnownCsvHeaders.ExplorationSidecarHeader);
+                ExplorationCsvWriter.WriteDecisions(writer, decisions);
+            }
             var read = ExplorationCsvReader.ReadDecisions(path).ToArray();
 
             Assert.Equal(decisions, read);

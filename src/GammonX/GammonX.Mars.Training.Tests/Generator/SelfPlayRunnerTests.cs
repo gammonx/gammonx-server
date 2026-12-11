@@ -119,7 +119,7 @@ public sealed class SelfPlayRunnerTests
                     options.Candidates != null && options.Candidates.Count == 3 &&
                     options.ContactWeights != null &&
                     options.TurnNumber == 4 &&
-                    options.BotLevel == BotLevel.Expert), CancellationToken.None))
+                    options.BotLevel == BotLevel.Expert), TestContext.Current.CancellationToken))
             .ReturnsAsync(twoPlyResults);
 
         var result = await SelfPlayRunner.ApplySelectiveTwoPlyAsync(
@@ -139,7 +139,8 @@ public sealed class SelfPlayRunnerTests
             Guid.NewGuid(),
             GameModus.Backgammon,
             4,
-            false);
+            false,
+            TestContext.Current.CancellationToken);
 
         Assert.Equal(4, result.Results.Count);
         Assert.Equal(twoPlyResults, result.Results.Take(3));
@@ -177,7 +178,8 @@ public sealed class SelfPlayRunnerTests
             Guid.NewGuid(),
             GameModus.Backgammon,
             4,
-            false);
+            false,
+            TestContext.Current.CancellationToken);
 
         Assert.Same(onePlyResults, result.Results);
         Assert.Equal(SelectiveTwoPlyReason.GapTooLarge, result.Decision.Reason);
@@ -185,7 +187,7 @@ public sealed class SelfPlayRunnerTests
         Assert.Null(result.Decision.TwoPlyBestScore);
         evalService.Verify(
             service => service.EvalMoveSequenceCandidatesAsync(
-                It.IsAny<FeatureEvalOptions>(), CancellationToken.None),
+                It.IsAny<FeatureEvalOptions>(), It.IsAny<CancellationToken>()),
             Times.Never);
     }
 
@@ -210,7 +212,7 @@ public sealed class SelfPlayRunnerTests
                     options.Candidates != null && options.Candidates.Count == 5 &&
                     options.ContactWeights != null &&
                     options.TurnNumber == 4 &&
-                    options.BotLevel == BotLevel.Expert), CancellationToken.None))
+                    options.BotLevel == BotLevel.Expert), TestContext.Current.CancellationToken))
             .ReturnsAsync(twoPlyResults);
 
         var result = await SelfPlayRunner.ApplySelectiveTwoPlyAsync(
@@ -230,7 +232,8 @@ public sealed class SelfPlayRunnerTests
             Guid.NewGuid(),
             GameModus.Backgammon,
             4,
-            false);
+            false,
+            TestContext.Current.CancellationToken);
 
         Assert.Same(twoPlyResults, result.Results);
         Assert.Equal(SelectiveTwoPlyReason.Audit, result.Decision.Reason);
@@ -252,7 +255,8 @@ public sealed class SelfPlayRunnerTests
             boardService,
             board,
             true,
-            rolls);
+            rolls,
+            TestContext.Current.CancellationToken);
         var uniqueMoves = boardService.GetUniqueLegalMoveSequences(board, true, rolls, TestContext.Current.CancellationToken);
 
         Assert.True(rawMoves.Length > uniqueMoves.Length);
@@ -333,7 +337,8 @@ public sealed class SelfPlayRunnerTests
             new SelfPlayEntry(model, BotLevel.Hard),
             explorationOptions: options);
 
-        var result = await runner.RunAsync(EvalWeights.GetContactWeights(modus), modelAIsWhite: true);
+        var result = await runner.RunAsync(EvalWeights.GetContactWeights(modus), modelAIsWhite: true,
+            TestContext.Current.CancellationToken);
 
         Assert.NotNull(result.Trajectory);
         Assert.Contains(result.ExplorationDecisions!, decision =>
@@ -366,7 +371,7 @@ public sealed class SelfPlayRunnerTests
 
         var runner = new SelfPlayRunner(recorder, modus, entryA, entryB, options);
 
-        var result = await runner.RunAsync(EvalWeights.GetContactWeights(modus), modelAIsWhite);
+        var result = await runner.RunAsync(EvalWeights.GetContactWeights(modus), modelAIsWhite, TestContext.Current.CancellationToken);
 
         Assert.NotNull(result.Trajectory);
         Assert.NotEmpty(result.Samples);
@@ -411,7 +416,7 @@ public sealed class SelfPlayRunnerTests
                 Enabled = true, MaximumCandidates = 2, MaximumOnePlyGap = 10f,
                 FullSearchAuditProbability = 0f
             });
-        var result = await runner.RunAsync(EvalWeights.GetContactWeights(modus), modelAIsWhite);
+        var result = await runner.RunAsync(EvalWeights.GetContactWeights(modus), modelAIsWhite, TestContext.Current.CancellationToken);
         Assert.NotNull(result.Trajectory);
         var positions = result.Trajectory.Positions;
         var searched = positions.Where(position => Math.Abs(position.Prediction[0] - 0.25f) > 1e-5f && !position.IsTerminal).ToArray();

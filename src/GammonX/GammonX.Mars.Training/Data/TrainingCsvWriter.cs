@@ -16,27 +16,54 @@ public static class TrainingCsvWriter
         using var writer = new StreamWriter(path);
 
         var labelCount = WellKnownCsvHeaders.LabelCount(modus);
-        var labelHeaders = WellKnownCsvHeaders.TrainingHeader(labelCount);
-
-        writer.WriteLine(string.Join(",", Enumerable.Range(0, featureCount).Select(index => $"f{index}")) + "," + labelHeaders);
+        writer.WriteLine(GetHeader(labelCount, featureCount));
 
         foreach (var sample in samples)
         {
-            writer.Write(string.Join(",", sample.Position.Features.Select(FormatFloat)));
-            writer.Write(',');
-
-            if (sample.Position.Features.Length != featureCount || sample.Label.Length != 5)
-            {
-                throw new InvalidDataException("Training rows must contain the expected features and five canonical outcome labels.");
-            }
-
-            float[] labels = labelCount == 3
-                ? [sample.Label[0], sample.Label[1], sample.Label[3]]
-                : sample.Label;
-
-            writer.WriteLine(string.Join(",", labels.Select(FormatFloat)));
+            WriteRow(writer, sample, labelCount, featureCount);
+            writer.WriteLine();
         }
     }
 
-    private static string FormatFloat(float value) => value.ToString("G6", CultureInfo.InvariantCulture);
+    internal static string GetHeader(int labelCount, int featureCount)
+    {
+        var labelHeaders = WellKnownCsvHeaders.TrainingHeader(labelCount);
+        return string.Join(",", Enumerable.Range(0, featureCount).Select(index => $"f{index}")) + "," + labelHeaders;
+    }
+
+    internal static void WriteRow(TextWriter writer, TrainingDataRow row, int labelCount, int featureCount)
+    {
+        if (row.Position.Features.Length != featureCount || row.Label.Length != 5)
+        {
+            throw new InvalidDataException("Training rows must contain the expected features and five canonical outcome labels.");
+        }
+
+        foreach (var feature in row.Position.Features)
+        {
+            writer.Write(FormatFloat(feature));
+            writer.Write(',');
+        }
+
+        writer.Write(FormatFloat(row.Label[0]));
+        writer.Write(',');
+        writer.Write(FormatFloat(row.Label[1]));
+        if (labelCount == 5)
+        {
+            writer.Write(',');
+            writer.Write(FormatFloat(row.Label[2]));
+        }
+
+        writer.Write(',');
+        writer.Write(FormatFloat(row.Label[3]));
+        if (labelCount == 5)
+        {
+            writer.Write(',');
+            writer.Write(FormatFloat(row.Label[4]));
+        }
+    }
+
+    private static string FormatFloat(float value)
+    {
+        return value.ToString("G6", CultureInfo.InvariantCulture);
+    }
 }

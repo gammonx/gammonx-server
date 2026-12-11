@@ -2,11 +2,11 @@
 
 The console application provides tools for generating data, training models, and analyzing training results. Select a mode when the application starts:
 
-1. **Generate Training Data** – Runs self-play games using the selected game variant and evaluation services. The positions encountered during the games are saved as training rows, together with labels and optional trajectory, game, exploration, and constraint-metric sidecar files.
+1. **Generate Training Data** – Runs self-play games using the selected game variant and evaluation services. It writes labeled training rows, trajectory and game sidecars, and any enabled exploration or search diagnostics.
 
 2. **Train Mode** – Trains a neural network from an existing training dataset. The prompts select the input data, model configuration, training parameters, and output location for the saved model.
 
-3. **Shuffle Mode** – Randomizes the order of training rows. Use this to remove ordering effects before training while keeping the corresponding data rows together.
+3. **Merge and Shuffle Mode** – Combines training datasets and their sidecars, shuffles whole games by the validation seed, and keeps training and trajectory rows aligned.
 
 4. **Noise Floor Mode** – Evaluates repeated or comparable positions to estimate the model's prediction noise. This helps distinguish meaningful prediction differences from variation caused by evaluation noise.
 
@@ -127,5 +127,17 @@ Trajectory sidecars store one canonical prediction vector in the nine-column for
 Training-data generation and shuffle mode assign complete games to training or validation with a stable hash of the game ID and validation seed. The default seed is `17`. Reusing the seed keeps an existing game's partition unchanged when files are reordered, merged, or extended with new games.
 
 The requested 85/15 ratio is probabilistic, so exact row counts can vary. This creates stable membership, not a frozen cross-generation benchmark: newly generated games still add new validation positions. Use a separately retained validation dataset when candidates from different generations must be compared against exactly the same games.
+
+## Large datasets
+
+Generation stages completed games and their sidecars on disk as self-play runs. Merge reads each training CSV alongside its trajectory sidecar and sorts the paired rows in bounded batches. Memory use depends on the sort buffers and, during generation, the number of active workers and queued games. Both modes can produce datasets larger than available RAM.
+
+Allow free space in the output directory for the complete new CSV set and temporary sort files while existing inputs and outputs still occupy disk space. Both modes stage files in a `.mars-dataset-*` directory and publish the set after processing succeeds. When merging in place over an existing training and validation pair, supply both CSVs as inputs. To merge only one partition, choose a fresh output basename. When a replacement fails, the console attempts to restore the previous files and reports the backup directory if restoration fails. A forced process exit can leave scratch files behind.
+
+Press **Ctrl+C** during self-play to stop early and publish the completed games under the `.partial.csv` basename. If those games produce only one partition, the partial training file contains every completed row and the partial validation file contains only its header. A completed run still requires both partitions to contain rows.
+
+Publishing a generated dataset removes earlier exploration and search sidecars for its output basename when the corresponding diagnostic is disabled. The average turns per game includes every returned game result with a turn count, even when its samples were discarded. The console omits the average when there are no such results.
+
+**Train Mode** builds row-order arrays in memory and has a separate dataset size limit.
 
 Choose a number at the `Select mode:` prompt and follow the prompts for paths, model settings, and other options. Most modes read or write CSV files in the current working directory unless another path is provided.

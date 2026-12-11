@@ -14,7 +14,11 @@ public sealed class SelectiveTwoPlyDiagnosticsTests
 
         try
         {
-            SelectiveTwoPlySearchCsvWriter.WriteDecisions(path, decisions);
+            using (var writer = new StreamWriter(path))
+            {
+                writer.WriteLine(WellKnownCsvHeaders.SelectiveTwoPlySearchSidecarHeader);
+                SelectiveTwoPlySearchCsvWriter.WriteDecisions(writer, decisions);
+            }
             var read = SelectiveTwoPlySearchCsvReader.ReadDecisions(path).ToArray();
 
             Assert.Equal(decisions, read);
