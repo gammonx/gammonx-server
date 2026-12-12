@@ -45,5 +45,21 @@ namespace GammonX.Mars.NN.Services
         /// Gets or sets the contact weights models for linear evaluation.
         /// </summary>
         public ContactWeightModel? ContactWeights { get; set; }
+
+        /// <summary>
+        /// Gets or sets the points the moving player still needs to win the match, or <c>null</c> for money play.
+        /// </summary>
+        /// <remarks>
+        /// Set together with <see cref="PointsAwayOpp"/>; candidates are then ranked by match winning chance.
+        /// </remarks>
+        public int? PointsAwayPlayer { get; set; }
+
+        /// <summary>
+        /// Gets or sets the points the opponent still needs to win the match, or <c>null</c> for money play.
+        /// </summary>
+        /// <remarks>
+        /// Set together with <see cref="PointsAwayPlayer"/>; candidates are then ranked by match winning chance.
+        /// </remarks>
+        public int? PointsAwayOpp { get; set; }
     }
 }

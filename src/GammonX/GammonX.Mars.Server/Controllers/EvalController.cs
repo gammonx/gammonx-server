@@ -56,8 +56,8 @@ namespace GammonX.Mars.Server.Controllers
                     IsWhite = request.IsWhite,
                 };
 
-                var (shouldOffer, shouldTake) = await evalService.EvalCubeAsync(options, cancellationToken);
-                var payload = new CubeEvalPayload { ShouldOffer = shouldOffer, ShouldTake = shouldTake };
+                var cubeEval = await evalService.EvalCubeAsync(options, cancellationToken);
+                var payload = new CubeEvalPayload { ShouldOffer = cubeEval.ShouldOffer, ShouldTake = cubeEval.ShouldTake };
                 var response = new ResponseContract<CubeEvalPayload>("OK", payload);
                 return Ok(response);
             }

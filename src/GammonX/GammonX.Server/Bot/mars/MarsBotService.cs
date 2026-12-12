@@ -4,6 +4,8 @@ using GammonX.Engine.Models;
 using GammonX.Models.Contracts;
 using GammonX.Models.Enums;
 
+using MatchType = GammonX.Models.Enums.MatchType;
+
 using GammonX.Server.Models;
 using GammonX.Server.Services;
 using GammonX.Diagnostics.Server;
@@ -45,6 +47,8 @@ namespace GammonX.Server.Bot
                 var boardContract = gameSession.BoardModel.ToContract(false);
                 var rolls = gameSession.DiceRolls.GetRemainingRolls();
 
+                // cash games are money play: the moves are ranked by cubeless equity instead of match winning chance
+                var isMatchPlay = matchSession.Type != MatchType.CashGame;
                 EvalMoveRequestContract parameters = new EvalMoveRequestContract
                 {
                     Modus = modus,
@@ -53,6 +57,8 @@ namespace GammonX.Server.Bot
                     IsWhite = isWhite,
                     BotLevel = matchSession.BotLevel,
                     TurnNumber = gameSession.TurnNumber,
+                    PointsAwayPlayer = isMatchPlay ? matchSession.PointsAway(playerId) : null,
+                    PointsAwayOpp = isMatchPlay ? matchSession.PointsAway(GetOtherPlayerId(matchSession, playerId)) : null,
                 };
 
                 try

@@ -126,35 +126,50 @@ and `git diff --check` is clean.
 
 ## Phase 2: Mars evaluation fixes (bot and analysis share them)
 
-- [ ] **Score-aware candidate ranking.**
-  - Add optional `pointsAwayPlayer`, `pointsAwayOpp` and `matchLength` to
-    `EvalMoveRequestContract`.
-  - With a score, `EvalMoveSequenceCandidatesAsync` ranks by MWC through
-    `MatchEquityCalculator`. Without a score (cash), it keeps cubeless money
-    equity.
-  - `MarsBotService.GetNextMovesAsync` sends the score for 5/7-point matches.
-  - Add `// TODO` at the MET use for Tavla/Tavli: replace it with a cubeless
-    MET per modus.
-- [ ] **Cube owner.** Send `doublingCubeOwner` in `EvalCubeRequestContract`
-      (the board contract already has the field). `EvalCubeAsync` must not
-      offer a double without cube access.
-- [ ] **Cube perspective.** Resolve `TODO: Audit cube offer/take timing` in
-      `BaseFeatureEvalServiceImpl`. Evaluate the pre-roll position from the
-      decision maker's perspective (invert the outcome probabilities of the
-      previous mover's after-state). Add tests for symmetric positions.
-- [ ] **Cube values.** Extend `CubeEvalPayload` with the MWC values `noDouble`,
-      `doubleTake` and `doublePass` (cubeless MET approximation). Add a
-      `// TODO` for cubeful equity.
-- [ ] Tests in `GammonX.Mars.NN.Tests` / `GammonX.Mars.Server.Tests`:
-      MWC ranking at a gammon-sensitive score, cash ranking unchanged, cube
-      owner rule, perspective symmetry.
-- [ ] Bot validation (approval needed, long-running): run a Mars.Training
-      tournament of the new Expert vs. the current Expert on 5/7-point
-      matches. Report the result.
+- [x] **Score-aware candidate ranking.**
+  - Optional `pointsAwayPlayer` and `pointsAwayOpp` on `EvalMoveRequestContract`
+    and `FeatureEvalOptions`; omitted from the JSON when null. The match
+    length is not needed, because the MET only uses the away scores.
+  - With a score, the candidates of `EvalMoveSequencesAsync` and
+    `EvalMoveSequenceCandidatesAsync` are ranked by MWC
+    (`FinalEvalResultModel.MatchEquity`). Without a score (cash, training),
+    the cubeless money ranking is unchanged. Only one of the two scores →
+    `ArgumentException`.
+  - Candidates without outcome probabilities (a draw) map their cubeless
+    equity linearly between losing and winning a single game.
+  - `MarsBotService.GetNextMovesAsync` sends the score only for 5/7-point
+    matches.
+  - `// TODO` at the MET use for Tavla/Tavli
+    (`BaseFeatureEvalServiceImpl.CalculateMatchEquity`).
+- [x] **Cube owner.** The bot already sends the owner in the board contract
+      (`doublingCubeOwner`). `EvalCubeAsync` now returns `NoDouble` when
+      `CanOfferDoublingCube` is false.
+- [x] **Cube perspective.** The TODO is resolved.
+  - The offer is evaluated with the player on roll: the opponent's
+    after-state, inverted (`GameOutcomeModel.InvertPerspective`).
+  - The take/pass response is evaluated with the opponent on roll: the
+    player's own after-state.
+  - Both after-states use turn − 1. The two single-row predictions run
+    concurrently and are batched by the inference worker.
+- [x] **Cube values.** `EvalCubeAsync` returns a `CubeEvalResultModel`
+      (actions plus the MWC values no double, double/take, double/pass, take
+      and pass), with a `// TODO` for cubeful equity. The HTTP
+      `CubeEvalPayload` stays actions-only: the analysis evaluates in-process.
+- [x] Tests:
+  - `GammonX.Mars.NN.Tests/Services/DefaultFeatureEvalServiceTests`:
+    - the offer and the response use the correct perspective (both colours);
+    - no double without cube access;
+    - MWC ranking at 1-away vs. money ranking;
+    - a one-sided score is rejected.
+  - `GammonX.Server.Tests/Bot/Mars/MarsBotServiceTests`: the score is sent
+    only in 5/7-point matches.
+  - Existing cube call sites were adapted to the result model.
+- [x] ~~Bot validation tournament~~ skipped (user decision): Mars.Training
+      only plays cash games, where the move ranking is unchanged. The
+      score-aware ranking only affects 5/7-point matches.
 
-**Done when:** the tests above pass, cash-game move selection is unchanged
-(regression test), and the tournament result is reported with no significant
-loss.
+**Done when:** the tests above pass and cash-game move selection is unchanged
+(regression test). The tournament is skipped (see decision 19).
 
 ## Phase 3: Analysis core (GammonX.Mars.NN)
 
@@ -375,3 +390,7 @@ Decisions taken while writing this plan; confirm or adjust them.
 | 13 | `docs/match-analysis.md` does not link this plan | AGENTS.md: documentation must not relate to `docs/poc/` |
 | 14 | The replay rejects illegal histories with `InvalidDataException` instead of skipping them | a decision that cannot be matched to a legal result cannot be graded; wrong grades are worse than a failed analysis |
 | 15 | The replay records every roll and every cube-access position; relevance filtering (forced moves, cash cube, trivial "no double") belongs to the analysis | the replay stays a faithful record; luck needs all rolls |
+| 16 | The cube MWC values stay out of the HTTP cube payload | the analysis runs in-process in Mars.NN; nothing would read them over HTTP |
+| 17 | The cube evaluation runs two concurrent single-row predictions (both perspectives) instead of one | the endpoint does not know whether it answers an offer or a response; the inference worker batches the two rows |
+| 18 | Cube after-states use turn − 1 | the after-state was created by the previous turn; the move evaluation uses the same convention for its own after-states |
+| 19 | No Expert-vs-Expert tournament for the score-aware ranking | user decision: Mars.Training only supports cash games, where the ranking is unchanged |
