@@ -1,17 +1,13 @@
 using System.Globalization;
-using System.Text;
 
 namespace GammonX.Mars.Training.Sidecars;
 
-public static class SelectiveTwoPlySearchCsvWriter
+internal static class SelectiveTwoPlySearchCsvWriter
 {
     private static readonly CultureInfo InvariantCulture = CultureInfo.InvariantCulture;
 
-    public static void WriteDecisions(string path, IEnumerable<SelectiveTwoPlySearchDecision> decisions)
+    internal static void WriteDecisions(TextWriter writer, IEnumerable<SelectiveTwoPlySearchDecision> decisions)
     {
-        using var writer = new StreamWriter(path, append: false, Encoding.UTF8);
-        writer.WriteLine(WellKnownCsvHeaders.SelectiveTwoPlySearchSidecarHeader);
-
         foreach (var decision in decisions)
         {
             writer.Write(decision.GameId.ToString("D"));

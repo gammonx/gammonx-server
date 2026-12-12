@@ -55,17 +55,20 @@ namespace GammonX.Mars.Training.Generator
         /// <param name="board">Target board.</param>
         /// <param name="isWhite"><c>true</c> if the active player this turn was white.</param>
         /// <param name="prediction">The played candidate evaluation, or null to evaluate the teacher directly.</param>
+        /// <param name="cancellationToken">The token that cancels teacher evaluation.</param>
+        /// <returns>A task that completes when the position has been recorded.</returns>
         public async Task RecordPositionAsync(
             NormalizedEvalResultModel model,
             IBoardModel board,
             bool isWhite,
-            float[]? prediction = null)
+            float[]? prediction = null,
+            CancellationToken cancellationToken = default)
         {
             var features = _extractor.Extract(model, board, isWhite);
 
             if (prediction == null && _neuralEvalService != null)
             {
-                prediction = await _neuralEvalService.PredictAsync(model, board, isWhite, CancellationToken.None);
+                prediction = await _neuralEvalService.PredictAsync(model, board, isWhite, cancellationToken);
             }
 
             if (prediction?.Length == GameOutcomeConstraintValidator.FullHeadCount)
@@ -85,9 +88,14 @@ namespace GammonX.Mars.Training.Generator
         /// <summary>
         /// Records the played candidate's one-ply or searched evaluation for TD bootstrapping.
         /// </summary>
-        public Task RecordPositionAsync(FinalEvalResultModel result, IBoardModel board, bool isWhite)
+        /// <param name="result">The evaluation of the played move.</param>
+        /// <param name="board">The resulting board.</param>
+        /// <param name="isWhite">Whether the active player is white.</param>
+        /// <param name="cancellationToken">The token that cancels teacher evaluation when needed.</param>
+        /// <returns>A task that completes when the position has been recorded.</returns>
+        public Task RecordPositionAsync(FinalEvalResultModel result, IBoardModel board, bool isWhite, CancellationToken cancellationToken = default)
         {
-            return RecordPositionAsync(result.EvalResult, board, isWhite, result.Prediction);
+            return RecordPositionAsync(result.EvalResult, board, isWhite, result.Prediction, cancellationToken);
         }
 
         /// <summary>

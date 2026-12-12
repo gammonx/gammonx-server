@@ -2,11 +2,11 @@
 
 The console application provides tools for generating data, training models, and analyzing training results. Select a mode when the application starts:
 
-1. **Generate Training Data** – Runs self-play games using the selected game variant and evaluation services. The positions encountered during the games are saved as training rows, together with labels and optional trajectory, game, exploration, and constraint-metric sidecar files.
+1. **Generate Training Data** – Runs self-play games using the selected game variant and evaluation services. It writes labeled training rows, trajectory and game sidecars, and any enabled exploration or search diagnostics.
 
 2. **Train Mode** – Trains a neural network from an existing training dataset. The prompts select the input data, model configuration, training parameters, and output location for the saved model.
 
-3. **Shuffle Mode** – Randomizes the order of training rows. Use this to remove ordering effects before training while keeping the corresponding data rows together.
+3. **Merge and Shuffle Mode** – Combines training datasets and their sidecars, shuffles whole games by the validation seed, and keeps training and trajectory rows aligned.
 
 4. **Noise Floor Mode** – Evaluates repeated or comparable positions to estimate the model's prediction noise. This helps distinguish meaningful prediction differences from variation caused by evaluation noise.
 
@@ -92,6 +92,28 @@ The interval uses the sample standard error and a large-sample normal approximat
 
 Choose the tournament size before starting and use its final report for the decision. Progress estimates are informational: repeatedly extending a run until its interval excludes zero does not preserve the stated confidence level. This interval assumes independent games; paired dice and sequential stopping need different analysis.
 
+## Resuming a Mars game for a rollout
+
+`SelfPlayRunner.RunContinuationAsync` resumes a cloned afterstate with a supplied dice service and a single fixed Mars evaluator for both players. Pass the color due to roll and the number of turns already completed. Both sides play their highest-ranked move at the supplied search level. The result contains the original mover's cubeless outcome and the absolute final turn number. A game still unfinished at turn 250 returns `GameResult.Unknown`. A bearoff on turn 250 counts as completed.
+
+### Position IDs and rollout labels
+
+`GnuBgPositionId.Encode(board, nextIsWhite)` and `Decode(positionId, nextIsWhite)` in `GammonX.Engine.Services` convert standard backgammon checker positions to and from the 14-character GNUbg ID used in WildBG's `position_id` column. Supply the color that rolls next in Mars. The same ID can be decoded with either color on roll. GNUbg stores each side's points from its own ace through its bar, starting with the player who just moved. Bearoffs follow from fifteen checkers per side. Keep the completed turn number in the Mars snapshot. WildBG CSV probabilities describe the on-roll player. To use them as mover-perspective labels, take `[1-win, lose_g, lose_bg, win_g, win_bg]`.
+
+`PositionRollout.RunAsync` derives a separate deterministic dice stream for every zero-based trial using the seed and canonical Position ID. It counts six exclusive cubeless results from the original mover's perspective and reports turn-limit exits in `Unfinished`. `GetLabels()` divides cumulative outcome counts by `Completed` and requires at least one completed trial.
+
+### Capture a frozen rollout batch sample
+
+Choose console mode 12 and provide a Default Backgammon checkpoint and a JSON output path. For a new file the console asks for the seed, worker count, contact and race counts (either may be zero), and an optional benchmark sample from the same checkpoint to exclude. It plays independent greedy full 2-ply Mars games. Each game targets contact or race and uniformly samples one nonterminal afterstate in that phase, including forced passes. A new game supplies any missing or duplicate position.
+
+The file stores the requested positions in each phase. Each Position ID encodes the board relative to the next player. The record also includes game ID, mover, turn, phase, 216 features and five raw 1-ply outputs from the mover's perspective. The header records the weights and metadata hashes, seed, search policies, training assembly revision and build ID. Before publishing the sample, mode 12 reloads it and checks every feature exactly and each raw prediction within 0.00001. Select an existing file with the same checkpoint to verify it again. Generation uses CPU inference.
+
+### Run the frozen rollout batch
+
+Choose mode 13, then supply the capture checkpoint, frozen sample JSON, a new output directory and the number of positions to process concurrently and the trial count per position and validation percentage. The console verifies the sample and checkpoint, then plays the requested number of deterministic cubeless continuations per board using frozen 1-ply Mars on both sides. Worker count affects throughput. Trial seeds come from the sample seed, position ID and trial index.
+
+A positive validation percentage assigns whole source games to a deterministic, phase-stratified `training.val.csv`. The report lists validation game IDs. The output directory contains `training.csv` in verified sample order and `report.json` with the same ordering. Only positions with all requested trials completed receive training rows. For every position the report records exclusive counts, turn-limit exits, inclusion status, raw and rollout equity, and the standard error of the mean terminal score. Phase differences are the unweighted mean absolute equity differences on fully sampled positions. Timing covers simulation and outcome aggregation. The console reads the exported CSV through the trainer's CSV-to-binary reader and verifies the features, cumulative probabilities and terminal equity before publishing both files.
+
 ## Search-assisted TD
 
 Each recorded after state stores one outcome prediction: the played move's two-ply evaluation when searched, otherwise its one-ply evaluation. If no prediction is available, the recorder evaluates Model A directly. Model B supplies moves in dual-model games; Model A remains the teacher for those positions.
@@ -105,5 +127,17 @@ Trajectory sidecars store one canonical prediction vector in the nine-column for
 Training-data generation and shuffle mode assign complete games to training or validation with a stable hash of the game ID and validation seed. The default seed is `17`. Reusing the seed keeps an existing game's partition unchanged when files are reordered, merged, or extended with new games.
 
 The requested 85/15 ratio is probabilistic, so exact row counts can vary. This creates stable membership, not a frozen cross-generation benchmark: newly generated games still add new validation positions. Use a separately retained validation dataset when candidates from different generations must be compared against exactly the same games.
+
+## Large datasets
+
+Generation stages completed games and their sidecars on disk as self-play runs. Merge reads each training CSV alongside its trajectory sidecar and sorts the paired rows in bounded batches. Memory use depends on the sort buffers and, during generation, the number of active workers and queued games. Both modes can produce datasets larger than available RAM.
+
+Allow free space in the output directory for the complete new CSV set and temporary sort files while existing inputs and outputs still occupy disk space. Both modes stage files in a `.mars-dataset-*` directory and publish the set after processing succeeds. When merging in place over an existing training and validation pair, supply both CSVs as inputs. To merge only one partition, choose a fresh output basename. When a replacement fails, the console attempts to restore the previous files and reports the backup directory if restoration fails. A forced process exit can leave scratch files behind.
+
+Press **Ctrl+C** during self-play to stop early and publish the completed games under the `.partial.csv` basename. If those games produce only one partition, the partial training file contains every completed row and the partial validation file contains only its header. A completed run still requires both partitions to contain rows.
+
+Publishing a generated dataset removes earlier exploration and search sidecars for its output basename when the corresponding diagnostic is disabled. The average turns per game includes every returned game result with a turn count, even when its samples were discarded. The console omits the average when there are no such results.
+
+**Train Mode** builds row-order arrays in memory and has a separate dataset size limit.
 
 Choose a number at the `Select mode:` prompt and follow the prompts for paths, model settings, and other options. Most modes read or write CSV files in the current working directory unless another path is provided.

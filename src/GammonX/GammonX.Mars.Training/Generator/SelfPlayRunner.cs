@@ -1,4 +1,4 @@
-﻿using GammonX.Engine.Extensions;
+using GammonX.Engine.Extensions;
 using GammonX.Engine.Models;
 using GammonX.Engine.Services;
 
@@ -12,7 +12,6 @@ using GammonX.Models.Contracts;
 using GammonX.Models.Enums;
 
 using GammonX.Server.Bot;
-using GammonX.Server.Models;
 using GammonX.Server.Services;
 using GammonX.Server.Tests.Utils;
 
@@ -43,6 +42,7 @@ namespace GammonX.Mars.Training.Generator
 
     public sealed class SelfPlayRunner
     {
+        private const int MaxTurns = 250;
         private readonly GameModus _modus;
         private readonly SelfPlayRecorder _recorder;
         private readonly SelfPlayEntry? _entryA;
@@ -80,138 +80,90 @@ namespace GammonX.Mars.Training.Generator
                 throw new ArgumentException("Selective two-ply search requires a one-ply Model A bot level.", nameof(selectiveTwoPlyOptions));
         }
 
-        public async Task<SelfPlayRunResult> RunAsync(ContactWeightModel contactWeights, bool? modelAIsWhite = null)
+        /// <summary>Plays and records one self-play game.</summary>
+        /// <param name="contactWeights">The weights used for evaluating contact positions.</param>
+        /// <param name="modelAIsWhite">Model A's color, or null to choose a color randomly.</param>
+        /// <param name="cancellationToken">The token that stops the game before producing samples.</param>
+        /// <returns>The recorded game result and any enabled diagnostics.</returns>
+        public async Task<SelfPlayRunResult> RunAsync(
+            ContactWeightModel contactWeights, bool? modelAIsWhite = null, CancellationToken cancellationToken = default)
         {
             var boardService = BoardServiceFactory.Create(_modus);
             var board = boardService.CreateBoard();
-            var modelAEvalService = FeatureEvalServiceFactory.Create(_modus, _entryA?.EvalService!);
-            var modelBEvalService = _entryB?.EvalService == null ? null : FeatureEvalServiceFactory.Create(_modus, _entryB.EvalService);
             var diceService = new DiceServiceFactory().Create(DiceServiceType.Simple);
 
             var modelAWhite = modelAIsWhite ?? Random.Shared.Next(2) == 0;
             var isWhite = _entryB == null ? modelAWhite : modelAIsWhite ?? Random.Shared.Next(2) == 0;
 
-            const int maxTurns = 250;
-            var turnCount = 0;
+            var (TurnCount, WinnerResult, LoserResult, WhiteWon) = await PlayTurnsAsync(
+                board, 
+                boardService, 
+                isWhite, 
+                0, 
+                diceService, 
+                contactWeights,
+                _entryA, 
+                _entryB, 
+                modelAWhite, 
+                this,
+                cancellationToken: cancellationToken);
 
-            while (board.BearOffCountBlack != board.WinConditionCount && board.BearOffCountWhite != board.WinConditionCount && turnCount < maxTurns)
+            // Ordinary self-play discards games reaching its cap, except pin draws.
+            if (TurnCount >= MaxTurns && WinnerResult != GameResult.Draw)
             {
-                turnCount++;
-                var rolls = diceService.Roll(2, 6);
-                rolls = rolls[0] == rolls[1] ? [rolls[0], rolls[0], rolls[0], rolls[0]] : [rolls[0], rolls[1]];
-
-                // We append the roll event because the turn number depends on it
-                boardService.AddRollEventToHistory(board, isWhite, rolls);
-
-                var isModelATurn = _entryB == null || isWhite == modelAWhite;
-                var activeEvalService = isModelATurn ? modelAEvalService : modelBEvalService ?? modelAEvalService;
-
-                var botLevel = isModelATurn ? _entryA?.BotLevel ?? BotLevel.Hard : _entryB?.BotLevel ?? BotLevel.Hard;
-                var evalRequest = new EvalMoveRequestContract
-                {
-                    Board = board.ToContract(false),
-                    IsWhite = isWhite,
-                    Modus = _modus,
-                    Rolls = rolls,
-                    BotLevel = botLevel
-                };
-                
-                var moveSequences = await activeEvalService.EvalMoveSequencesForTrainingAsync(new FeatureEvalOptions
-                {
-                    EvalMoveRequest = evalRequest,
-                    ContactWeights = contactWeights,
-                    TurnNumber = turnCount,
-                }, CancellationToken.None);
-
-                if (moveSequences.Count != 0)
-                {
-                    var resultToPlay = isModelATurn
-                        ? await SelectTrainingMoveAsync(
-                            modelAEvalService,
-                            boardService,
-                            board,
-                            evalRequest.Board,
-                            isWhite,
-                            rolls,
-                            moveSequences,
-                            contactWeights,
-                            turnCount,
-                            false,
-                            botLevel)
-                        : moveSequences[0];
-
-                    foreach (var move in resultToPlay.MoveSequence.Moves)
-                    {
-                        boardService.MoveCheckerTo(board, move.From, move.To, isWhite);
-                    }
-
-                    if (isModelATurn)
-                    {
-                        await _recorder.RecordPositionAsync(resultToPlay, board, isWhite);
-                    }
-                    else
-                    {
-                        // Model B chooses moves, but Model A remains the training teacher.
-                        await _recorder.RecordPositionAsync(resultToPlay.EvalResult, board, isWhite);
-                    }
-                }
-                else
-                {
-                    var passEval = activeEvalService.EvalPositionForTraining(new FeatureEvalOptions
-                    {
-                        BoardContract = board.ToContract(false),
-                        IsWhite = isWhite,
-                        TurnNumber = turnCount,
-                    });
-                    await _recorder.RecordPositionAsync(passEval, board, isWhite);
-                }
-
-                isWhite = !isWhite;
-
-                if (board is IPinModel pinModel && pinModel.BothMothersArePinned)
-                {
-                    // draw: both mothers pinned, neither player can win
-                    // label all recorded positions as 0.5 (half-win) rather than discarding
-                    var finalizedDraw = _recorder.Finalize(GameResult.Draw, GameResult.Draw, true);
-                    return new SelfPlayRunResult(
-                        finalizedDraw.Samples,
-                        turnCount,
-                        null,
-                        finalizedDraw.Trajectory,
-                        _explorationDecisions,
-                        _recorder.ConstraintMetrics,
-                        _searchDecisions);
-                }
+                return new SelfPlayRunResult([], TurnCount, null, null, _explorationDecisions, _recorder.ConstraintMetrics, _searchDecisions);
             }
 
-            if (turnCount >= maxTurns)
-                return new SelfPlayRunResult(
-                    new List<(float[], float[])>(),
-                    turnCount,
-                    null,
-                    null,
-                    _explorationDecisions,
-                    _recorder.ConstraintMetrics,
-                    _searchDecisions);
-
-            var whiteWon = board.BearOffCountWhite == board.WinConditionCount;
-            var gameResult = whiteWon ? board.ToGameResult(Guid.Empty, true) : board.ToGameResult(Guid.Empty, false);
-            // we pass both winner and loser results so the recorder can label each position correctly
-            var finalized = _recorder.Finalize(gameResult.WinnerResult, gameResult.LoserResult, whiteWon);
-
-            var predictionVariance = ComputePredVariance();
-
+            var (Trajectory, Samples) = _recorder.Finalize(WinnerResult, LoserResult, WhiteWon);
+            var variance = WinnerResult == GameResult.Draw ? null : ComputePredVariance();
+            
             return new SelfPlayRunResult(
-                finalized.Samples,
-                turnCount,
-                predictionVariance,
-                finalized.Trajectory,
-                _explorationDecisions,
-                _recorder.ConstraintMetrics,
+                Samples, 
+                TurnCount, variance, 
+                Trajectory,
+                _explorationDecisions, 
+                _recorder.ConstraintMetrics, 
                 _searchDecisions);
         }
 
-        public async Task<SelfPlayRunResult> RunAgainstBotServiceGameAsync(GameModus modus, bool evalPlayerIsWhite, ContactWeightModel contactWeights)
+        /// <summary>Plays a continuation on a copy of the afterstate, using one greedy Mars evaluator for both sides.</summary>
+        /// <param name="afterstate">Board after the original mover's turn.</param>
+        /// <param name="nextIsWhite">Color due to roll next, opposite the original mover.</param>
+        /// <param name="completedTurns">Number of turns already played.</param>
+        /// <param name="diceService">Source of dice starting with the next roll.</param>
+        /// <param name="model">Fixed evaluator and search level for the continuation.</param>
+        /// <param name="contactWeights">Weights used for move ranking.</param>
+        /// <returns>The original mover's result and final absolute turn number. Unfinished games at the turn limit return Unknown.</returns>
+        public static async Task<(GameResult MoverResult, int TurnCount)> RunContinuationAsync(
+            IBoardModel afterstate, 
+            bool nextIsWhite, 
+            int completedTurns, 
+            IDiceService diceService,
+            SelfPlayEntry model, 
+            ContactWeightModel contactWeights)
+        {
+            ArgumentNullException.ThrowIfNull(afterstate);
+            ArgumentNullException.ThrowIfNull(diceService);
+            ArgumentNullException.ThrowIfNull(model);
+            ArgumentNullException.ThrowIfNull(contactWeights);
+            ArgumentOutOfRangeException.ThrowIfNegative(completedTurns);
+
+            var board = afterstate.DeepClone();
+            var boardService = BoardServiceFactory.Create(board.Modus);
+            var game = await PlayTurnsAsync(board, boardService, nextIsWhite, completedTurns, diceService,
+                contactWeights, model, null, nextIsWhite, null);
+            var moverResult = game.WhiteWon != nextIsWhite ? game.WinnerResult : game.LoserResult;
+            return (moverResult, game.TurnCount);
+        }
+
+        /// <summary>Plays and records one game against the WildBG service.</summary>
+        /// <param name="modus">The game variant to play.</param>
+        /// <param name="evalPlayerIsWhite">Whether the training player plays white.</param>
+        /// <param name="contactWeights">The weights used for evaluating contact positions.</param>
+        /// <param name="cancellationToken">The token that stops the game before producing samples.</param>
+        /// <returns>The recorded game result and any enabled diagnostics.</returns>
+        public async Task<SelfPlayRunResult> RunAgainstBotServiceGameAsync(
+            GameModus modus, bool evalPlayerIsWhite, ContactWeightModel contactWeights, CancellationToken cancellationToken = default)
         {
             if (_entryB?.EvalService != null)
                 throw new InvalidOperationException("Model B cannot be used when playing against the WildBG bot service.");
@@ -257,6 +209,7 @@ namespace GammonX.Mars.Training.Generator
 
             do
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 turnCount++;
                 var isWhite = activePlayerId == evalPlayerId
                     ? evalPlayerIsWhite
@@ -273,7 +226,7 @@ namespace GammonX.Mars.Training.Generator
                 if (activePlayerId == wildbgPlayerId)
                 {
                     // wildbg turn
-                    nextMoves = await wildBgService.GetNextMovesAsync(matchSession, activePlayerId, CancellationToken.None);
+                    nextMoves = await wildBgService.GetNextMovesAsync(matchSession, activePlayerId, cancellationToken);
                     var boardContract = board.ToContract(false);
                     evalResultModel = await evalService.EvalMoveSequenceAsync(new FeatureEvalOptions
                     {
@@ -283,7 +236,7 @@ namespace GammonX.Mars.Training.Generator
                         BotLevel = botLevel,
                         ContactWeights = contactWeights,
                         TurnNumber = turnCount,
-                    }, CancellationToken.None);
+                    }, cancellationToken);
                 }
                 else
                 {
@@ -302,7 +255,7 @@ namespace GammonX.Mars.Training.Generator
                         EvalMoveRequest = evalRequest,
                         ContactWeights = contactWeights,
                         TurnNumber = turnCount,
-                    }, CancellationToken.None);
+                    }, cancellationToken);
 
                     if (result.Count != 0)
                     {
@@ -317,7 +270,8 @@ namespace GammonX.Mars.Training.Generator
                             contactWeights,
                             turnCount,
                             true,
-                            botLevel);
+                            botLevel,
+                            cancellationToken);
 
                         nextMoves = evalResultModel.MoveSequence;
                     }
@@ -343,7 +297,7 @@ namespace GammonX.Mars.Training.Generator
                 }
 
                 // we must record after the moves were made
-                await _recorder.RecordPositionAsync(evalResultModel, board, isWhite);
+                await _recorder.RecordPositionAsync(evalResultModel, board, isWhite, cancellationToken);
 
                 if (!hasWon)
                 {
@@ -379,6 +333,131 @@ namespace GammonX.Mars.Training.Generator
                 _explorationDecisions,
                 _recorder.ConstraintMetrics,
                 _searchDecisions);
+        }
+
+        internal static async Task PlayCaptureGameAsync(SelfPlayEntry model, IDiceService dice, bool whiteStarts,
+            Action<IBoardModel, bool, int> observeAfterstate)
+        {
+            var service = BoardServiceFactory.Create(GameModus.Backgammon);
+            var board = service.CreateBoard();
+            var weights = GammonX.Mars.NN.EvalWeights.GetContactWeights(board.Modus);
+            await PlayTurnsAsync(board, service, whiteStarts, 0, dice, weights,
+                model, null, whiteStarts, null, observeAfterstate);
+        }
+
+        private static async Task<(int TurnCount, GameResult WinnerResult, GameResult LoserResult, bool WhiteWon)> PlayTurnsAsync(
+            IBoardModel board, 
+            IBoardService boardService, 
+            bool isWhite, 
+            int turnCount, 
+            IDiceService diceService,
+            ContactWeightModel contactWeights, 
+            SelfPlayEntry? entryA, 
+            SelfPlayEntry? entryB, 
+            bool modelAWhite,
+            SelfPlayRunner? training,
+            Action<IBoardModel, bool, int>? observeAfterstate = null,
+            CancellationToken cancellationToken = default)
+        {
+            var modelAEvalService = FeatureEvalServiceFactory.Create(board.Modus, entryA?.EvalService!);
+            var modelBEvalService = entryB?.EvalService == null ? null : FeatureEvalServiceFactory.Create(board.Modus, entryB.EvalService);
+
+            while (board.BearOffCountBlack != board.WinConditionCount && board.BearOffCountWhite != board.WinConditionCount && turnCount < MaxTurns)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                turnCount++;
+                var rolls = diceService.Roll(2, 6);
+                rolls = rolls[0] == rolls[1] ? [rolls[0], rolls[0], rolls[0], rolls[0]] : [rolls[0], rolls[1]];
+
+                // We append the roll event because the turn number depends on it
+                boardService.AddRollEventToHistory(board, isWhite, rolls);
+
+                var isModelATurn = entryB == null || isWhite == modelAWhite;
+                var activeEvalService = isModelATurn ? modelAEvalService : modelBEvalService ?? modelAEvalService;
+
+                var botLevel = isModelATurn ? entryA?.BotLevel ?? BotLevel.Hard : entryB?.BotLevel ?? BotLevel.Hard;
+                var evalRequest = new EvalMoveRequestContract
+                {
+                    Board = board.ToContract(false),
+                    IsWhite = isWhite,
+                    Modus = board.Modus,
+                    Rolls = rolls,
+                    BotLevel = botLevel
+                };
+
+                var moveSequences = await activeEvalService.EvalMoveSequencesForTrainingAsync(new FeatureEvalOptions
+                {
+                    EvalMoveRequest = evalRequest,
+                    ContactWeights = contactWeights,
+                    TurnNumber = turnCount,
+                }, cancellationToken);
+
+                if (moveSequences.Count != 0)
+                {
+                    var resultToPlay = training != null && isModelATurn
+                        ? await training.SelectTrainingMoveAsync(
+                            modelAEvalService,
+                            boardService,
+                            board,
+                            evalRequest.Board,
+                            isWhite,
+                            rolls,
+                            moveSequences,
+                            contactWeights,
+                            turnCount,
+                            false,
+                            botLevel,
+                            cancellationToken)
+                        : moveSequences[0];
+
+                    foreach (var move in resultToPlay.MoveSequence.Moves)
+                    {
+                        boardService.MoveCheckerTo(board, move.From, move.To, isWhite);
+                    }
+
+                    if (training != null && isModelATurn)
+                    {
+                        await training._recorder.RecordPositionAsync(resultToPlay, board, isWhite, cancellationToken);
+                    }
+                    else if (training != null)
+                    {
+                        // Model B chooses moves, but Model A remains the training teacher.
+                        await training._recorder.RecordPositionAsync(resultToPlay.EvalResult, board, isWhite, cancellationToken: cancellationToken);
+                    }
+                }
+                else if (training != null)
+                {
+                    var passEval = activeEvalService.EvalPositionForTraining(new FeatureEvalOptions
+                    {
+                        BoardContract = board.ToContract(false),
+                        IsWhite = isWhite,
+                        TurnNumber = turnCount,
+                    });
+                    await training._recorder.RecordPositionAsync(passEval, board, isWhite, cancellationToken: cancellationToken);
+                }
+
+                if (observeAfterstate != null && board.BearOffCountWhite < board.WinConditionCount
+                    && board.BearOffCountBlack < board.WinConditionCount)
+                {
+                    observeAfterstate(board, isWhite, turnCount);
+                }
+
+                isWhite = !isWhite;
+
+                if (board is IPinModel pinModel && pinModel.BothMothersArePinned)
+                {
+                    return (turnCount, GameResult.Draw, GameResult.Draw, true);
+                }
+            }
+
+            var whiteWon = board.BearOffCountWhite == board.WinConditionCount;
+            if (!whiteWon && board.BearOffCountBlack != board.WinConditionCount)
+            {
+                return (turnCount, GameResult.Unknown, GameResult.Unknown, false);
+            }
+
+            var result = board.ToGameResult(Guid.Empty, whiteWon);
+            return (turnCount, result.WinnerResult, result.LoserResult, whiteWon);
         }
 
         /// <summary>
@@ -425,6 +504,7 @@ namespace GammonX.Mars.Training.Generator
         /// <param name="turnCount">The one-based turn number used by the exploration policy and diagnostics.</param>
         /// <param name="againstBot">Whether this decision is being made in a game against another bot service.</param>
         /// <param name="botLevel">The bot level to use for evaluation.</param>
+        /// <param name="cancellationToken">The token that cancels candidate search.</param>
         /// <returns>The evaluated move sequence selected by the exploration policy.</returns>
         /// <exception cref="InvalidOperationException">Thrown when ranked results are not ordered by descending score.</exception>
         /// <remarks>
@@ -443,7 +523,8 @@ namespace GammonX.Mars.Training.Generator
             ContactWeightModel contactWeights,
             int turnCount,
             bool againstBot,
-            BotLevel botLevel)
+            BotLevel botLevel,
+            CancellationToken cancellationToken)
         {
             if (_selectiveTwoPlyOptions.Enabled)
             {
@@ -458,7 +539,8 @@ namespace GammonX.Mars.Training.Generator
                     _recorder.GameId,
                     _modus,
                     turnCount,
-                    againstBot);
+                    againstBot,
+                    cancellationToken);
                 rankedResults = selectiveResult.Results;
 
                 if (_selectiveTwoPlyOptions.CollectDiagnostics)
@@ -507,7 +589,7 @@ namespace GammonX.Mars.Training.Generator
             else
             {
                 // Random exploration considers every currently legal move, not only evaluated candidates.
-                var legalMoves = GetAllLegalExplorationMoves(boardService, board, isWhite, rolls);
+                var legalMoves = GetAllLegalExplorationMoves(boardService, board, isWhite, rolls, cancellationToken);
                 if (legalMoves.Length == 0)
                 {
                     // Fall back to the best ranked result when the position has no legal move sequence.
@@ -526,7 +608,7 @@ namespace GammonX.Mars.Training.Generator
                         BotLevel = botLevel,
                         ContactWeights = contactWeights,
                         TurnNumber = turnCount,
-                    }, CancellationToken.None);
+                    }, cancellationToken);
                     selectedRank = null;
                 }
             }
@@ -563,7 +645,8 @@ namespace GammonX.Mars.Training.Generator
             Guid gameId,
             GameModus modus,
             int turnIndex,
-            bool againstBot)
+            bool againstBot,
+            CancellationToken cancellationToken = default)
         {
             ArgumentNullException.ThrowIfNull(evalService);
             ArgumentNullException.ThrowIfNull(boardContract);
@@ -608,7 +691,7 @@ namespace GammonX.Mars.Training.Generator
                     ContactWeights = contactWeights,
                     BotLevel = BotLevel.Expert,
                     TurnNumber = turnIndex,
-                }, CancellationToken.None);
+                }, cancellationToken);
 
                 if (evaluatedResults.Count != candidates.Length)
                     throw new InvalidOperationException("Candidate evaluation must return one result per requested move sequence.");
@@ -655,9 +738,10 @@ namespace GammonX.Mars.Training.Generator
             IBoardService boardService,
             IBoardModel board,
             bool isWhite,
-            int[] rolls)
+            int[] rolls,
+            CancellationToken cancellationToken = default)
         {
-            return boardService.GetUniqueLegalMoveSequences(board, isWhite, rolls, CancellationToken.None);
+            return boardService.GetUniqueLegalMoveSequences(board, isWhite, rolls, cancellationToken);
         }
 
         private static MatchVariant From(GameModus modus)

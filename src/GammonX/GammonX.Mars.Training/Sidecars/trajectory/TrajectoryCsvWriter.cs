@@ -16,24 +16,7 @@ public static class TrajectoryCsvWriter
 
         foreach (var row in rows)
         {
-            var prediction = row.Position.Prediction;
-            if (prediction.Length < ForwardViewTdCalculator.FullHeadCount)
-                throw new InvalidDataException("Trajectory predictions must contain five output heads.");
-
-            writer.Write(row.GameId.ToString("D"));
-            writer.Write(',');
-            writer.Write(row.Position.TurnIndex.ToString(InvariantCulture));
-            writer.Write(',');
-            writer.Write(row.Position.IsWhite ? "1" : "0");
-            writer.Write(',');
-            writer.Write(row.Position.IsTerminal ? "1" : "0");
-
-            for (var head = 0; head < ForwardViewTdCalculator.FullHeadCount; head++)
-            {
-                writer.Write(',');
-                writer.Write(prediction[head].ToString("G9", InvariantCulture));
-            }
-
+            WritePosition(writer, row);
             writer.WriteLine();
         }
     }
@@ -45,16 +28,43 @@ public static class TrajectoryCsvWriter
 
         foreach (var game in games)
         {
-            writer.Write(game.GameId.ToString("D"));
-            writer.Write(',');
-            writer.Write(game.TotalTurns.ToString(InvariantCulture));
-            writer.Write(',');
-            writer.Write(game.WhiteWon ? "1" : "0");
-            writer.Write(',');
-            writer.Write(game.WinnerResult.ToString());
-            writer.Write(',');
-            writer.Write(game.LoserResult.ToString());
-            writer.WriteLine();
+            WriteGame(writer, game);
         }
+    }
+
+    internal static void WritePosition(TextWriter writer, TrainingDataRow row)
+    {
+        var prediction = row.Position.Prediction;
+        if (prediction.Length < ForwardViewTdCalculator.FullHeadCount)
+        {
+            throw new InvalidDataException("Trajectory predictions must contain five output heads.");
+        }
+
+        writer.Write(row.GameId.ToString("D"));
+        writer.Write(',');
+        writer.Write(row.Position.TurnIndex.ToString(InvariantCulture));
+        writer.Write(',');
+        writer.Write(row.Position.IsWhite ? "1" : "0");
+        writer.Write(',');
+        writer.Write(row.Position.IsTerminal ? "1" : "0");
+
+        for (var head = 0; head < ForwardViewTdCalculator.FullHeadCount; head++)
+        {
+            writer.Write(',');
+            writer.Write(prediction[head].ToString("G9", InvariantCulture));
+        }
+    }
+
+    internal static void WriteGame(TextWriter writer, GameMetadata game)
+    {
+        writer.Write(game.GameId.ToString("D"));
+        writer.Write(',');
+        writer.Write(game.TotalTurns.ToString(InvariantCulture));
+        writer.Write(',');
+        writer.Write(game.WhiteWon ? "1" : "0");
+        writer.Write(',');
+        writer.Write(game.WinnerResult.ToString());
+        writer.Write(',');
+        writer.WriteLine(game.LoserResult.ToString());
     }
 }

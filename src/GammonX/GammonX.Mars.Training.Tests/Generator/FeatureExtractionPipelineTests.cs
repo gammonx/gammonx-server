@@ -81,7 +81,7 @@ public sealed class FeatureExtractionPipelineTests
 
                 expectedRows.Add(expected);
                 expectedPredictions.Add((await neural.PredictBatchAsync([expected], TestContext.Current.CancellationToken))[0]);
-                await recorder.RecordPositionAsync(model, board, white);
+                await recorder.RecordPositionAsync(model, board, white, cancellationToken: TestContext.Current.CancellationToken);
             }
 
             Assert.Equal(original, board);

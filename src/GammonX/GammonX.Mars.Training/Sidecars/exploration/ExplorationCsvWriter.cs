@@ -1,30 +1,25 @@
 ﻿using System.Globalization;
-using System.Text;
 
 namespace GammonX.Mars.Training.Sidecars
 {
     /// <summary>
     /// Writes exploration decisions to the fixed twelve-column CSV sidecar format.
     /// </summary>
-    public static class ExplorationCsvWriter
+    internal static class ExplorationCsvWriter
     {
         private static readonly CultureInfo InvariantCulture = CultureInfo.InvariantCulture;
 
         /// <summary>
-        /// Writes a header and all supplied exploration decisions to a UTF-8 file.
+        /// Writes exploration decision rows to a sidecar writer after its header.
         /// </summary>
-        /// <param name="path">The destination file path.</param>
+        /// <param name="writer">The destination text writer.</param>
         /// <param name="decisions">The decisions to serialize.</param>
         /// <remarks>
         /// Numeric values use invariant culture and high-precision round-trip formatting.
         /// Boolean values are written as <c>1</c> or <c>0</c>; nullable values are empty fields.
         /// </remarks>
-        public static void WriteDecisions(string path, IEnumerable<ExplorationDecision> decisions)
+        internal static void WriteDecisions(TextWriter writer, IEnumerable<ExplorationDecision> decisions)
         {
-            // The reader expects this exact header and column order.
-            using var writer = new StreamWriter(path, append: false, Encoding.UTF8);
-            writer.WriteLine(WellKnownCsvHeaders.ExplorationSidecarHeader);
-
             foreach (var decision in decisions)
             {
                 writer.Write(decision.GameId.ToString("D"));

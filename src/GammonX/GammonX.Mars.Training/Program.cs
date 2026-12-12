@@ -34,6 +34,8 @@ Console.WriteLine("  8  Select random replay games");
 Console.WriteLine("  9  Analyze score-gap diagnostics");
 Console.WriteLine(" 10  Audit trajectory output constraints");
 Console.WriteLine(" 11  Analyze selective 2-ply diagnostics");
+Console.WriteLine(" 12  Capture or verify rollout batch sample");
+Console.WriteLine(" 13  Run frozen rollout batch");
 Console.WriteLine();
 Console.Write("Select mode: ");
 
@@ -82,12 +84,80 @@ else if (modeInput == "11")
 {
     RunAnalyzeSelectiveTwoPlySearch();
 }
+else if (modeInput is "12" or "13")
+{
+    RunRolloutSampleAsync(modeInput == "13").GetAwaiter().GetResult();
+}
 else
 {
     Console.WriteLine("Invalid selection. Exiting.");
 }
 
 Console.ReadLine();
+
+static async Task RunRolloutSampleAsync(bool runBatch)
+{
+    string checkpoint = PromptString("Default model checkpoint", "training_net.dat");
+    string path = PromptString("Frozen sample JSON (verification)", "rollout-sample.json");
+    
+    var hash = RolloutSample.HashFile(checkpoint);
+    var metadataHash = RolloutSample.HashFile(checkpoint + ".meta.json");
+    
+    set_num_threads(1);
+    
+    using var net = TorchSharpEvalServiceFactory.Create(GameModus.Backgammon, checkpoint, CPU, 128);
+    await net.StartAsync(CancellationToken.None);
+    
+    try
+    {
+        if (runBatch)
+        {
+            using var frozen = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+            var sampleHash = RolloutSample.HashFile(path);
+            var sample = await RolloutSample.LoadVerifiedAsync(path, hash, metadataHash, net);
+            string output = PromptString("New batch output directory", Path.ChangeExtension(path, null) + "-results");
+            int workers = PromptInt("Concurrent positions", Math.Min(16, Environment.ProcessorCount));
+            int trials = PromptInt("Continuations per position", 256);
+            int validationPercent = PromptInt("Validation percentage (0 for a single CSV)", 0);
+            await RolloutBatch.RunAsync(sample, sampleHash, net, workers, trials, validationPercent, output, Console.WriteLine);
+            Console.WriteLine($"Wrote verified training.csv and report.json to {Path.GetFullPath(output)}");
+            return;
+        }
+
+        RolloutSample captured;
+        if (File.Exists(path))
+        {
+            captured = await RolloutSample.LoadVerifiedAsync(path, hash, metadataHash, net);
+        }
+        else
+        {
+            int seed = PromptInt("Seed", 14);
+            int workers = PromptInt("Concurrent games", Math.Min(8, Environment.ProcessorCount));
+            int contact = PromptInt("Contact positions", 50);
+            int race = PromptInt("Race positions", 50);
+            string exclusion = PromptString("Exclude positions from sample JSON (optional)", "");
+            string[] excludedIds = [];
+            if (!string.IsNullOrWhiteSpace(exclusion))
+            {
+                var benchmark = await RolloutSample.LoadVerifiedAsync(exclusion, hash, metadataHash, net);
+                if (seed == benchmark.Seed)
+                {
+                    throw new ArgumentException("Choose a different seed to keep source games independent.");
+                }
+                excludedIds = benchmark.Positions.Select(p => p.PositionId).ToArray();
+            }
+            captured = await RolloutSample.CaptureAsync(checkpoint, hash, metadataHash, net, seed, workers, Console.WriteLine,
+                contact, race, excludedIds);
+            await captured.SaveVerifiedAsync(path, net);
+        }
+        
+        Console.WriteLine($"Verified {captured.ContactCount} contact and {captured.RaceCount} race positions in {Path.GetFullPath(path)}");
+    }
+    finally
+    {
+        await net.StopAsync(CancellationToken.None);
+    }
+}
 
 #region Train Model
 
@@ -271,132 +341,17 @@ static void RunShuffleCsv()
     var outputPath = PromptString("Output CSV path", defaultOutput);
     var validationSplitSeed = PromptInt("Validation split seed", GameGroupedShuffler.DefaultValidationSplitSeed);
 
-    Console.WriteLine($"Indexing {inputPaths.Count} file(s)...");
-    string? header = null;
-    string? trajectoryHeader = null;
-    var trajectoryPaths = inputPaths.Select(path => Path.ChangeExtension(path, ".trajectory.csv")).ToArray();
-
-    var gameMetadataPaths = inputPaths
-        .Select(GetGameMetadataPath)
-        .Distinct(StringComparer.OrdinalIgnoreCase)
-        .ToArray();
-
-    var rowIndices = new List<(int fileIndex, long offset, int rowNumber)>();
-    var rowGameIds = new List<Guid>();
-    var trajectoryOffsets = new List<long[]>();
-    var fileIndex = 0;
-
-    foreach (var path in inputPaths)
-    {
-        var rowIndex = CsvBatchEnumerator.BuildRowIndex(path, labelCount);
-        WellKnownCsvHeaders.ValidateTrainingHeader(rowIndex.header, labelCount, GetFeatureVectorExtractor(modus).FeatureCount);
-        if (header == null)
-        {
-            header = rowIndex.header;
-        }
-        else if (!string.Equals(header, rowIndex.header, StringComparison.Ordinal))
-        {
-            throw new InvalidDataException($"Header mismatch: {Path.GetFileName(path)} does not match the first input file.");
-        }
-
-        var trajectoryIndex = CsvBatchEnumerator.BuildRowIndex(trajectoryPaths[fileIndex], labelCount: 0);
-        if (trajectoryHeader == null)
-            trajectoryHeader = trajectoryIndex.header;
-        else if (!string.Equals(trajectoryHeader, trajectoryIndex.header, StringComparison.Ordinal))
-            throw new InvalidDataException($"Trajectory header mismatch: {Path.GetFileName(trajectoryPaths[fileIndex])} does not match the first input sidecar.");
-
-        if (trajectoryIndex.totalRows != rowIndex.totalRows)
-            throw new InvalidDataException($"Trajectory row count mismatch for {Path.GetFileName(path)}.");
-
-        trajectoryOffsets.Add(trajectoryIndex.offsets);
-
-        var gameIds = TrajectoryCsvReader.ReadGameIds(trajectoryPaths[fileIndex]);
-        if (gameIds.Count != rowIndex.totalRows)
-            throw new InvalidDataException($"Trajectory game ID count mismatch for {Path.GetFileName(path)}.");
-
-        for (var rowNumber = 0; rowNumber < rowIndex.offsets.Length; rowNumber++)
-        {
-            rowIndices.Add((fileIndex, rowIndex.offsets[rowNumber], rowNumber));
-            rowGameIds.Add(gameIds[rowNumber]);
-        }
-
-
-        fileIndex++;
-        Console.WriteLine($"  Indexed {rowIndex.totalRows:N0} rows from {Path.GetFileName(path)}");
-    }
-
-    if (rowIndices.Count == 0)
-    {
-        Console.WriteLine("No rows loaded.");
-        return;
-    }
-
-    Console.WriteLine($"Total rows: {rowIndices.Count:N0}. Shuffling by game...");
-    var rowOrder = Enumerable.Range(0, rowIndices.Count).ToArray();
-    var split = GameGroupedShuffler.SplitByStableHash(
-        rowOrder,
-        rowIndex => rowGameIds[rowIndex],
-        trainFraction: 0.85,
-        validationSplitSeed);
-    if (split.Training.Count == 0 || split.Validation.Count == 0)
-    {
-        Console.WriteLine("The stable validation split produced an empty partition. Use more games or a different validation split seed.");
-        return;
-    }
-
-    Console.WriteLine($"Train={split.Training.Count:N0}  Validation={split.Validation.Count:N0}  Seed={validationSplitSeed}");
-    Console.WriteLine("Writing CSV files...");
-
-    var valPath = Path.ChangeExtension(outputPath, ".val.csv");
-
-    // We keep all input file streams open for random-access reading
-    var streams = new FileStream[inputPaths.Count];
-    var readers = new StreamReader[inputPaths.Count];
-    var trajectoryStreams = new FileStream[inputPaths.Count];
-    var trajectoryReaders = new StreamReader[inputPaths.Count];
-
+    var featureCount = GetFeatureVectorExtractor(modus).FeatureCount;
+    Console.WriteLine($"Reading {inputPaths.Count} file(s)...");
     try
     {
-        for (var f = 0; f < inputPaths.Count; f++)
-        {
-            streams[f] = new FileStream(inputPaths[f], FileMode.Open, FileAccess.Read, FileShare.Read, bufferSize: 1 << 16);
-            readers[f] = new StreamReader(streams[f]);
-            trajectoryStreams[f] = new FileStream(trajectoryPaths[f], FileMode.Open, FileAccess.Read, FileShare.Read, bufferSize: 1 << 16);
-            trajectoryReaders[f] = new StreamReader(trajectoryStreams[f]);
-        }
-
-        if (string.IsNullOrEmpty(header))
-        {
-            Console.WriteLine("No or empty header row was detected");
-        }
-
-        WriteShuffledCsv(outputPath, header!, split.Training, rowIndices, streams, readers);
-        WriteShuffledCsv(valPath, header!, split.Validation, rowIndices, streams, readers);
-        var trajectoryOutputPath = Path.ChangeExtension(outputPath, ".trajectory.csv");
-        var trajectoryValPath = Path.ChangeExtension(valPath, ".trajectory.csv");
-        WriteShuffledCsv(trajectoryOutputPath, trajectoryHeader!, split.Training, rowIndices, trajectoryStreams, trajectoryReaders, trajectoryOffsets);
-        WriteShuffledCsv(trajectoryValPath, trajectoryHeader!, split.Validation, rowIndices, trajectoryStreams, trajectoryReaders, trajectoryOffsets);
+        DatasetMerger.Merge(inputPaths, outputPath, labelCount, featureCount, validationSplitSeed, Console.WriteLine);
     }
-    finally
+    catch (IOException exception)
     {
-        for (var f = 0; f < inputPaths.Count; f++)
-        {
-            readers[f].Dispose();
-            streams[f].Dispose();
-            trajectoryReaders[f].Dispose();
-            trajectoryStreams[f].Dispose();
-        }
+        Console.WriteLine($"Merge failed: {exception.Message}");
+        Environment.ExitCode = 1;
     }
-
-    var gamesOutputPath = Path.ChangeExtension(outputPath, ".games.csv");
-    MergeGameMetadataCsv(gameMetadataPaths, gamesOutputPath);
-
-    Console.WriteLine($"Written: {outputPath}");
-    Console.WriteLine($"Written: {valPath}");
-    Console.WriteLine($"Written: {Path.ChangeExtension(outputPath, ".trajectory.csv")}");
-    Console.WriteLine($"Written: {Path.ChangeExtension(valPath, ".trajectory.csv")}");
-    Console.WriteLine($"Written: {Path.ChangeExtension(outputPath, ".games.csv")}");
-    Console.WriteLine("Complete.");
 }
 
 static void WriteShuffledCsv(
@@ -432,56 +387,6 @@ static void WriteShuffledCsv(
     }
 
     Console.WriteLine($"Written {count:N0} rows to {outputPath}");
-}
-
-static void MergeGameMetadataCsv(IReadOnlyList<string> inputPaths, string outputPath)
-{
-    var gameIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-
-    using var writer = new StreamWriter(outputPath, append: false, encoding: System.Text.Encoding.UTF8);
-    writer.WriteLine(WellKnownCsvHeaders.GamesSidecarHeader);
-
-    foreach (var path in inputPaths)
-    {
-        using var reader = new StreamReader(path);
-        var header = reader.ReadLine();
-        if (header != WellKnownCsvHeaders.GamesSidecarHeader)
-            throw new InvalidDataException($"Unexpected game metadata header in '{path}'.");
-
-        string? line;
-        var lineNumber = 1;
-        while ((line = reader.ReadLine()) is not null)
-        {
-            lineNumber++;
-            if (string.IsNullOrWhiteSpace(line))
-                continue;
-
-            var columns = line.Split(',');
-            if (columns.Length != 5)
-            {
-                throw new InvalidDataException($"Malformed game metadata row {lineNumber} in '{path}'.");
-            }
-
-            if (!gameIds.Add(columns[0]))
-            {
-                // We just skip duplicates, since the game metadata is expected to be identical across all sidecar files.
-                Console.WriteLine($"Duplicate game ID '{columns[0]}' found in row {lineNumber} of '{path}'.");
-                continue;
-            }
-
-            writer.WriteLine(line);
-        }
-    }
-}
-
-static string GetGameMetadataPath(string csvPath)
-{
-    var directory = Path.GetDirectoryName(csvPath);
-    var fileName = Path.GetFileNameWithoutExtension(csvPath);
-    if (fileName.EndsWith(".val", StringComparison.OrdinalIgnoreCase))
-        fileName = fileName[..^4];
-
-    return Path.Combine(directory ?? string.Empty, $"{fileName}.games.csv");
 }
 
 #endregion Shuffle CSV
@@ -551,7 +456,7 @@ static void RunSelectRandomGames()
     }
 
     var gameMetadataPaths = inputPaths
-        .Select(GetGameMetadataPath)
+        .Select(DatasetPaths.GetInputGamesPath)
         .Distinct(StringComparer.OrdinalIgnoreCase)
         .ToArray();
     if (gameMetadataPaths.Any(path => !File.Exists(path)))
@@ -1023,6 +928,12 @@ static async Task RunGenerateTrainingDataAsync()
     var hasModelAPath = !string.IsNullOrWhiteSpace(modelAPath);
     var hasModelBPath = !string.IsNullOrWhiteSpace(modelBPath);
 
+    if (totalGames <= 0 || processCount <= 0)
+    {
+        Console.WriteLine("Total games and process count must both be positive.");
+        return;
+    }
+
     if (hasModelBPath && !hasModelAPath)
     {
         Console.WriteLine("Model B requires a Model A path.");
@@ -1128,24 +1039,9 @@ static async Task RunGenerateTrainingDataAsync()
         throw;
     }
 
-    var completed = 0;
-    var discarded = 0;
-    var allSamples = new List<TrainingDataRow>(capacity: totalGames * 40);
-    var completedGames = new List<GameMetadata>(capacity: totalGames);
-    var explorationDecisions = new List<ExplorationDecision>();
-    var searchDecisions = new List<SelectiveTwoPlySearchDecision>();
-    var totalTurnCount = 0L;
-    var totalPredVariance = 0.0;
-    var predVarianceCount = 0;
-    // we collect constraint metrics for all played games
-    var constraintMetrics = useNeuralEval ? new ConstraintMetricsAccumulator() : null;
-    var lockObj = new object();
-
     Console.WriteLine($"Starting self-play: {totalGames} games, modus={modus}, lambda={lambda}");
     Console.WriteLine($"Output: {Path.GetFullPath(outputPath)}");
     Console.WriteLine();
-
-    var stopwatch = Stopwatch.StartNew();
 
     var explorationOptions = new ExplorationOptions
     {
@@ -1159,117 +1055,35 @@ static async Task RunGenerateTrainingDataAsync()
 
     var entryA = new SelfPlayEntry(modelAService, modelABotLevel);
     var entryB = hasModelBPath ? new SelfPlayEntry(modelBService, modelBBotLevel) : null;
-    Exception? generationException = null;
+    
+    var generationOptions = new DatasetGenerationOptions(
+        outputPath, 
+        modus, 
+        extractor.FeatureCount, 
+        totalGames, 
+        processCount, 
+        validationSplitSeed,
+        collectScoreGapDiagnostics, 
+        collectSelectiveTwoPlyDiagnostics)
+    {
+        ReportConstraintMetrics = useNeuralEval
+    };
 
+    using var cancellation = new CancellationTokenSource();
+    ConsoleCancelEventHandler onCancel = (_, args) =>
+    {
+        args.Cancel = true;
+        cancellation.Cancel();
+    };
+
+    Console.CancelKeyPress += onCancel;
     try
     {
-        try
-        {
-            await Parallel.ForAsync(
-                0,
-                totalGames,
-                new ParallelOptions { MaxDegreeOfParallelism = processCount },
-                async (i, _) =>
-                {
-                    try
-                    {
-                        var recorder = new SelfPlayRecorder(extractor, modelAService, lambda);
-                        var runner = new SelfPlayRunner(
-                            recorder,
-                            modus,
-                            entryA,
-                            entryB,
-                            explorationOptions,
-                            selectiveTwoPlyOptions);
-
-                        SelfPlayRunResult result;
-
-                        if (playAgainstBotService)
-                        {
-                            var modelIsWhite = i % 2 == 0;
-                            result = await runner.RunAgainstBotServiceGameAsync(modus, modelIsWhite, contactWeights);
-                        }
-                        else if (entryA.EvalService != null)
-                        {
-                            result = await runner.RunAsync(contactWeights, modelAIsWhite: i % 2 == 0);
-                        }
-                        else
-                        {
-                            result = await runner.RunAsync(contactWeights);
-                        }
-
-                        lock (lockObj)
-                        {
-                            totalTurnCount += result.TurnCount;
-
-                            if (result.ConstraintMetrics != null)
-                            {
-                                constraintMetrics?.Merge(result.ConstraintMetrics);
-                            }
-
-                            if (result.Samples.Count == 0 || result.Trajectory == null || result.Trajectory.Positions.Count != result.Samples.Count)
-                            {
-                                discarded++;
-                            }
-                            else
-                            {
-                                for (var sampleIndex = 0; sampleIndex < result.Samples.Count; sampleIndex++)
-                                {
-                                    var position = result.Trajectory.Positions[sampleIndex];
-                                    allSamples.Add(new TrainingDataRow(
-                                        result.Trajectory.GameId,
-                                        position,
-                                        result.Samples[sampleIndex].Label));
-                                }
-
-                                completedGames.Add(result.Trajectory.Metadata);
-                                completed++;
-
-                                if (result.ExplorationDecisions != null && result.ExplorationDecisions.Count > 0)
-                                {
-                                    explorationDecisions.AddRange(result.ExplorationDecisions);
-                                }
-
-                                if (result.SearchDecisions != null && result.SearchDecisions.Count > 0)
-                                {
-                                    searchDecisions.AddRange(result.SearchDecisions);
-                                }
-
-                                if (result.PredictionVariance.HasValue)
-                                {
-                                    totalPredVariance += result.PredictionVariance.Value;
-                                    predVarianceCount++;
-                                }
-                            }
-
-                            var started = completed + discarded;
-                            Console.WriteLine($"  {started,6} / {totalGames} completed={completed} discarded={discarded} samples={allSamples.Count:N0}");
-                        }
-                    }
-                    catch (Exception ex)
-                    {
-                        lock (lockObj)
-                        {
-                            discarded++;
-                            Console.WriteLine($"  Game {i + 1} failed and was discarded:");
-                            Console.WriteLine(ex.ToString());
-
-                            var started = completed + discarded;
-                            Console.WriteLine($"  {started,6} / {totalGames} completed={completed} discarded={discarded} samples={allSamples.Count:N0}");
-                        }
-                    }
-                });
-        }
-        catch (Exception ex)
-        {
-            generationException = ex;
-            Console.WriteLine();
-            Console.WriteLine($"Self-play stopped after {completed + discarded} of {totalGames} games:");
-            Console.WriteLine(ex.ToString());
-        }
+        await DatasetGeneration.RunAsync(generationOptions, PlayGameAsync, Console.WriteLine, cancellation.Token);
     }
     finally
     {
+        Console.CancelKeyPress -= onCancel;
         try
         {
             await StopNeuralEvalServiceAsync(modelBService);
@@ -1280,105 +1094,19 @@ static async Task RunGenerateTrainingDataAsync()
         }
     }
 
-    var generationIncomplete = generationException != null || completed + discarded < totalGames;
-    if (generationIncomplete)
+    Task<SelfPlayRunResult> PlayGameAsync(int index, CancellationToken token)
     {
-        Console.WriteLine();
-        Console.WriteLine($"Generation incomplete: {completed + discarded} of {totalGames} games processed.");
-    }
-
-    Console.WriteLine();
-    Console.WriteLine($"Done. Completed={completed}  Discarded={discarded}  Total samples={allSamples.Count:N0}");
-    Console.WriteLine($"Avg turns/game : {(double)totalTurnCount / totalGames:F1}");
-
-    if (predVarianceCount > 0)
-        Console.WriteLine($"Avg pred variance: {totalPredVariance / predVarianceCount:F5}  (over {predVarianceCount} completed games)");
-
-    if (constraintMetrics != null)
-    {
-        var metrics = constraintMetrics.Complete();
-        if (metrics.RowCount > 0)
+        var recorder = new SelfPlayRecorder(extractor, modelAService, lambda);
+        var runner = new SelfPlayRunner(recorder, modus, entryA, entryB, explorationOptions, selectiveTwoPlyOptions);
+        var modelIsWhite = index % 2 == 0;
+        if (playAgainstBotService)
         {
-            Console.WriteLine(
-                $"Output constraints: rows={metrics.RowCount:N0} invalid={metrics.InvalidRowCount:N0} "
-                + $"({metrics.InvalidRate:P2}) rules={metrics.RuleViolationCount:N0} "
-                + $"avgSeverity={metrics.AverageSeverity:F5} maxSeverity={metrics.MaxSeverity:F5}");
+            return runner.RunAgainstBotServiceGameAsync(modus, modelIsWhite, contactWeights, token);
         }
+
+        var startingColor = entryA.EvalService is null ? (bool?)null : modelIsWhite;
+        return runner.RunAsync(contactWeights, startingColor, token);
     }
-
-    Console.WriteLine("Shuffling by game...");
-
-    var split = GameGroupedShuffler.SplitByStableHash(
-        allSamples,
-        sample => sample.GameId,
-        trainFraction: 0.85,
-        validationSplitSeed);
-
-    IReadOnlyList<TrainingDataRow> trainSamples;
-    IReadOnlyList<TrainingDataRow> valSamples;
-
-    if (split.Training.Count == 0 || split.Validation.Count == 0)
-    {
-        if (generationIncomplete)
-        {
-            Console.WriteLine("The stable validation split produced an empty partition. Writing all available samples to partial training output.");
-            trainSamples = allSamples;
-            valSamples = [];
-        }
-        else
-        {
-            Console.WriteLine("The stable validation split produced an empty partition. Use more games or a different validation split seed.");
-            return;
-        }
-    }
-    else
-    {
-        trainSamples = split.Training;
-        valSamples = split.Validation;
-    }
-
-    var finalOutputPath = generationIncomplete ? GetPartialOutputPath(outputPath) : outputPath;
-    if (generationIncomplete)
-    {
-        Console.WriteLine($"Writing partial output: {Path.GetFullPath(finalOutputPath)}");
-    }
-
-    Console.WriteLine($"Train={trainSamples.Count:N0}  Validation={valSamples.Count:N0}  Seed={validationSplitSeed}");
-    Console.WriteLine("Writing CSV files...");
-
-    TrainingCsvWriter.Write(finalOutputPath, modus, trainSamples, extractor.FeatureCount);
-    var valPath = Path.ChangeExtension(finalOutputPath, ".val.csv");
-    TrainingCsvWriter.Write(valPath, modus, valSamples, extractor.FeatureCount);
-
-    var trajectoryPath = Path.ChangeExtension(finalOutputPath, ".trajectory.csv");
-    var valTrajectoryPath = Path.ChangeExtension(valPath, ".trajectory.csv");
-    var gamesPath = Path.ChangeExtension(finalOutputPath, ".games.csv");
-    TrajectoryCsvWriter.WritePositions(trajectoryPath, trainSamples);
-    TrajectoryCsvWriter.WritePositions(valTrajectoryPath, valSamples);
-    TrajectoryCsvWriter.WriteGames(gamesPath, completedGames);
-
-    if (collectScoreGapDiagnostics)
-    {
-        var explorationPath = Path.ChangeExtension(finalOutputPath, ".exploration.csv");
-        ExplorationCsvWriter.WriteDecisions(explorationPath, explorationDecisions);
-        Console.WriteLine($"Written: {explorationPath}");
-    }
-
-
-    if (collectSelectiveTwoPlyDiagnostics)
-    {
-        var searchPath = Path.ChangeExtension(finalOutputPath, ".search.csv");
-        SelectiveTwoPlySearchCsvWriter.WriteDecisions(searchPath, searchDecisions);
-        Console.WriteLine($"Written: {searchPath}");
-    }
-
-    Console.WriteLine($"Written: {finalOutputPath}");
-    Console.WriteLine($"Written: {valPath}");
-    Console.WriteLine($"Written: {trajectoryPath}");
-    Console.WriteLine($"Written: {valTrajectoryPath}");
-    Console.WriteLine($"Written: {gamesPath}");
-    Console.WriteLine($@"Elapsed: {stopwatch.Elapsed:dd\:hh\:mm\:ss}");
-    Console.WriteLine(generationIncomplete ? "Partial output complete." : "Complete.");
 }
 
 #endregion Generate Training Data
@@ -1461,15 +1189,6 @@ static async Task StopNeuralEvalServiceAsync(BatchedNeuralEvalService? service)
     {
         service.Dispose();
     }
-}
-
-static string GetPartialOutputPath(string outputPath)
-{
-    var directory = Path.GetDirectoryName(outputPath);
-    var fileName = Path.GetFileNameWithoutExtension(outputPath);
-    var extension = Path.GetExtension(outputPath);
-    var partialFileName = $"{fileName}.partial{extension}";
-    return string.IsNullOrEmpty(directory) ? partialFileName : Path.Combine(directory, partialFileName);
 }
 
 static IFeatureVectorExtractor GetFeatureVectorExtractor(GameModus modus)
