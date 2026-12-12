@@ -164,6 +164,15 @@ and `git diff --check` is clean.
   - `GammonX.Server.Tests/Bot/Mars/MarsBotServiceTests`: the score is sent
     only in 5/7-point matches.
   - Existing cube call sites were adapted to the result model.
+- [x] **Cube efficiency** (added after phase 3).
+  - The corrected perspective exposed that a cubeless model doubles whenever
+    the player is slightly ahead: `BotAcceptsEarlyDouble` doubled at about
+    51 %.
+  - `CubefulEquityCalculator` blends the dead-cube equity with a fully live
+    cube (Janowski, x = 0.68). Its take and cash points come from the MET,
+    and its ownership-aware cash windows replace the cubeless no double,
+    double/take and take values for the bot and the analysis.
+  - Documented in `docs/match-analysis.md#cube-equity-cube-efficiency`.
 - [x] ~~Bot validation tournament~~ skipped (user decision): Mars.Training
       only plays cash games, where the move ranking is unchanged. The
       score-aware ranking only affects 5/7-point matches.
@@ -173,41 +182,46 @@ and `git diff --check` is clean.
 
 ## Phase 3: Analysis core (GammonX.Mars.NN)
 
-- [ ] `GammonX.Mars.NN.Analysis`: `GameAnalyzer` with `AnalysisOptions`
-      (ply, thresholds per modus, luck ply = 1, degree of parallelism).
+- [x] `GammonX.Mars.NN.Analysis`: `GameAnalyzer` (takes a `GameReplay` and an
+      eval-service resolver per modus) with `AnalysisOptions`:
+      - reference depth (2-ply default, 1-ply fallback) and thresholds;
+      - per-modus overrides (`DecisionThresholds`);
+      - top-candidate count, degree of parallelism and net names.
   - **Checker decisions:**
-    - evaluate all candidates at the configured ply, then compute the loss
-      of the played move versus the best;
-    - classify as Best/Good/Error/Blunder (Good < 0.02, Error < 0.08,
-      Blunder ≥ 0.08 EMG);
-    - Brilliant = best move, ≥ 0.08 ahead of the second-best, and not the
-      first choice at 1-ply (only at 2-ply);
-    - the result keeps the top N candidates with their resulting boards.
-  - **Cube decision relevance:** decide which recorded "no double" decisions
-    count (for example only positions where a double is close), so trivial
-    early-game positions don't dilute the cube error rate.
-  - **Cube decisions** (5/7-point backgammon only): grade the played action
-    against the `noDouble` / `doubleTake` / `doublePass` values, using the
-    same classes. Mark them as an approximation.
-  - **Equity basis:** MWC for 5/7-point matches, converted to EMG with the
-    normalisation at the score; cubeless money equity for cash games.
-  - **Luck per turn:** equity after the actual roll's best play minus the
-    probability-weighted mean over the 21 rolls, at 1-ply.
-  - **Summaries per player and game:** total/unforced decisions, class counts,
-    equity loss, MWC loss and EMG (not for cash), checker and cube error rate
-    (1000 × Σ EMG loss / decisions), luck sum.
-  - **Match summary:** aggregation of the game summaries, plus the luck
-    factor `clamp(50 + 100 × netLuck, 0, 100)`, with `netLuck` in MWC (cash:
-    money equity `/ 2`); see `docs/match-analysis.md#luck`.
-- [ ] `AnalysisVersion`: per-modus net name from `training_net.dat.meta.json`
-      + ply + thresholds version, for example
-      `Backgammon:td070.gen13-4-run3/2ply/t1`.
-- [ ] Tests: classification boundaries, error rate, the luck-factor mapping,
-      determinism (same input → same output), forced moves excluded, and no
-      EMG/cube stats for cash.
-
-**Done when:** `GameAnalyzer` produces summaries for fixtures of all five
-modi, and `GammonX.Mars.NN.Tests` is green.
+    - all distinct candidates are evaluated at the reference depth; the
+      played move is matched by its resulting position;
+    - loss = best − played;
+    - classes Best/Good/Error/Blunder at 0.02/0.08 EMG;
+    - Brilliant = best, ≥ 0.08 ahead of the second-best, and not the 1-ply
+      first choice (2-ply reference only);
+    - the result keeps the top N candidates plus the played move.
+  - **Cube decision relevance:** actual doubles and every response count. A
+    correct "no double" counts only when doubling is within `CloseCube`
+    (0.08 EMG).
+  - **Cube decisions** (5/7-point Backgammon only; cash cube decisions are
+    skipped): the played action is graded against the best of no double vs.
+    min(double/take, double/pass), or take vs. pass.
+  - **Equity basis:** MWC → EMG (`ΔEMG = 2 × ΔMWC / (MWC_win − MWC_lose)`)
+    for 5/7-point matches; cubeless money equity for cash games.
+  - **Luck per turn:** 1-ply best play of the actual roll minus the weighted
+    mean over the 21 rolls. A roll without a legal move keeps the position.
+    Cash luck is divided by 2.
+  - **Summaries** (`PlayerAnalysisSummaryContract` in `GammonX.Models`, so the
+    game server can combine games without Mars.NN): class counts (checker,
+    cube), equity loss, MWC loss (null for cash), error rates, luck, opponent
+    luck, luck factor and `Combine`.
+- [x] Analysis version: `{modus}:{net name}/{1ply|2ply}/{thresholds version}`
+      (`AnalysisOptions.CreateVersion`); the host supplies the net names
+      (phase 4).
+- [x] Tests:
+  - `GammonX.Mars.NN.Tests/Analysis` (pip-count stub net): hit vs. no-hit
+    grading, MWC → EMG, luck sign, forced rolls not counted, summary counts
+    and luck, cube grading, cash cube skipped, 2-ply determinism, thresholds;
+  - `GammonX.Models.Tests/Contracts/PlayerAnalysisSummaryContractTests`:
+    error rates, luck factor, `Combine`.
+- [x] The recorded Backgammon, Portes, Plakoto and Fevga games are analysed
+      end to end (Tavla has no recorded fixture; its evaluation service is
+      the one Backgammon and Portes use).
 
 ## Phase 4: Mars.Server endpoint, limiter, measurement
 
@@ -394,3 +408,7 @@ Decisions taken while writing this plan; confirm or adjust them.
 | 17 | The cube evaluation runs two concurrent single-row predictions (both perspectives) instead of one | the endpoint does not know whether it answers an offer or a response; the inference worker batches the two rows |
 | 18 | Cube after-states use turn − 1 | the after-state was created by the previous turn; the move evaluation uses the same convention for its own after-states |
 | 19 | No Expert-vs-Expert tournament for the score-aware ranking | user decision: Mars.Training only supports cash games, where the ranking is unchanged |
+| 20 | Cube values use a constant cube efficiency of 0.68 with MET take points (dead cube, no gammons in the live part) | user decision for option 1; a cube-aware search is out of scope |
+| 21 | A correct "no double" counts as a cube decision only when doubling is within 0.08 EMG | trivial early positions would dilute the cube error rate |
+| 22 | Player summaries live in `GammonX.Models` (`PlayerAnalysisSummaryContract`) | the game server combines game summaries without referencing Mars.NN |
+| 23 | The fast suite runs through `GammonX.FastTests.slnf`, which leaves out `GammonX.Integration.Tests` | user decision; a test-name filter still builds and starts the integration project |

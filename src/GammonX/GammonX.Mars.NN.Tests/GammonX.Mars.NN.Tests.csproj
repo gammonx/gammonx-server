@@ -1,4 +1,4 @@
-<Project Sdk="Microsoft.NET.Sdk">
+﻿<Project Sdk="Microsoft.NET.Sdk">
 
 	<PropertyGroup>
 		<TargetFramework>$(TargetFramework)</TargetFramework>
@@ -27,6 +27,8 @@
 		<Compile Include="../GammonX.Server.Performance/NN/Tests/*.cs" Link="Performance/%(Filename)%(Extension)" />
 		<Compile Include="../GammonX.Server.Performance/NN/EvaluationMetricsCollector.cs" Link="Performance/EvaluationMetricsCollector.cs" />
 		<Compile Include="../GammonX.Server.Performance/NN/NeuralInputComparer.cs" Link="Performance/NeuralInputComparer.cs" />
+		<!-- recorded MAT histories are shared with the history parser tests -->
+		<None Include="..\GammonX.Models.Tests\Data\*GameHistory.txt" Link="Data\History\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
 	</ItemGroup>
 
 </Project>

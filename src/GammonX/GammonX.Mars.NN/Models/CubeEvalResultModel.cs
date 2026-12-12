@@ -7,8 +7,9 @@ namespace GammonX.Mars.NN.Models;
 /// are based on.
 /// </summary>
 /// <remarks>
-/// The match winning chances (MWC) combine cubeless outcome probabilities with the match equity table. They approximate
-/// cubeful equities and do not value cube ownership.
+/// The match winning chances (MWC) approximate cubeful equities (<see cref="Services.CubefulEquityCalculator"/>): the
+/// cubeless outcome probabilities are valued with the match equity table and blended with a fully live cube, so the
+/// cube ownership a double hands over has a price. A pass value is exact.
 /// </remarks>
 public sealed class CubeEvalResultModel
 {
