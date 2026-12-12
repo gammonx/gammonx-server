@@ -7,11 +7,12 @@ using GammonX.Models.Enums;
 namespace GammonX.DynamoDb.Items
 {
     /// <summary>
-    /// Stores one matches result and both players rating inputs before that result is applied.
+    /// Stores one match's result, both players' rating inputs before that result is applied, and the player's rating
+    /// after it.
     /// </summary>
     /// <remarks>
-    /// The period is committed with the updated player rating, but retains the pre-match values.
-    /// Use this matches period as the baseline when comparing its pre-match rating to the current rating.
+    /// The period is committed with the updated player rating. <see cref="PlayerRating"/> is the pre-match rating and
+    /// <see cref="PostMatchRating"/> the rating this match produced, so their difference is the match's rating change.
     /// </remarks>
     public class RatingPeriodItem
     {
@@ -113,6 +114,18 @@ namespace GammonX.DynamoDb.Items
 		/// A stable consistent player gets lower volatility and small rating changes.
 		/// </remarks>
         public double OpponentSigma { get; set; } = Glicko2Constants.DefaultSigma;
+
+        /// <summary>
+        /// Gets or sets the player's ordinary rating after applying this match's result, or <c>null</c> for periods
+        /// committed before the value was stored.
+        /// </summary>
+        public double? PostMatchRating { get; set; }
+
+        /// <summary>
+        /// Gets or sets the player's rating deviation after applying this match's result, or <c>null</c> for periods
+        /// committed before the value was stored.
+        /// </summary>
+        public double? PostMatchRatingDeviation { get; set; }
 
         public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
 

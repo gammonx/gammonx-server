@@ -23,5 +23,46 @@ namespace GammonX.DynamoDb.Tests.Items
             Assert.Throws<InvalidOperationException>(() => ratingPeriodFactory.GSI1SKFormat);
             Assert.Throws<InvalidOperationException>(() => ratingPeriodFactory.GSI1SKPrefix);
         }
+
+        [Theory]
+        [InlineData(1250.5, 61.25)]
+        [InlineData(null, null)]
+        public void PostMatchRatingSurvivesTheRoundTrip(double? postMatchRating, double? postMatchRatingDeviation)
+        {
+            // Arrange
+            var factory = ItemFactoryCreator.Create<RatingPeriodItem>();
+            var period = ItemFactory.CrateRatingPeriod(ItemFactory.CreatePlayer(), ItemFactory.CreatePlayer(),
+                ItemFactory.CreateMatch(Guid.NewGuid(), ItemFactory.CreatePlayer(), MatchResult.Won, MatchVariant.Backgammon, MatchModus.Ranked, MatchType.SevenPointGame));
+            period.PostMatchRating = postMatchRating;
+            period.PostMatchRatingDeviation = postMatchRatingDeviation;
+
+            // Act
+            var attributes = factory.CreateItem(period);
+            var restored = factory.CreateItem(attributes);
+
+            // Assert
+            Assert.Equal(postMatchRating.HasValue, attributes["PostMatchRating"].NULL != true);
+            Assert.Equal(postMatchRating, restored.PostMatchRating);
+            Assert.Equal(postMatchRatingDeviation, restored.PostMatchRatingDeviation);
+        }
+
+        [Fact]
+        public void PeriodsWithoutPostMatchRatingAttributesAreRead()
+        {
+            // Arrange
+            var factory = ItemFactoryCreator.Create<RatingPeriodItem>();
+            var period = ItemFactory.CrateRatingPeriod(ItemFactory.CreatePlayer(), ItemFactory.CreatePlayer(),
+                ItemFactory.CreateMatch(Guid.NewGuid(), ItemFactory.CreatePlayer(), MatchResult.Won, MatchVariant.Backgammon, MatchModus.Ranked, MatchType.SevenPointGame));
+            var attributes = factory.CreateItem(period);
+            attributes.Remove("PostMatchRating");
+            attributes.Remove("PostMatchRatingDeviation");
+
+            // Act
+            var restored = factory.CreateItem(attributes);
+
+            // Assert
+            Assert.Null(restored.PostMatchRating);
+            Assert.Null(restored.PostMatchRatingDeviation);
+        }
     }
 }

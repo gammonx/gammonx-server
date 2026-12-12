@@ -227,6 +227,7 @@ the same values.
 | Evaluate candidates, grade decisions, luck, game summaries; endpoint `POST /api/analysis/game` with its own concurrency limit | `GammonX.Mars.NN`, `GammonX.Mars.Server` |
 | `AnalysisController`, the after-game worker and the cache | `GammonX.Server` |
 | Persist summaries and aggregate them into `PlayerStats` | `GammonX.Lambda`, `GammonX.DynamoDb` |
+| Read storage: match listing (`GET /players/{id}/matches`), match history (`GET /matches/{id}/history`), rating change per match (implemented) | `GammonX.Lambda`, `GammonX.DynamoDb`; see [dynamodb-storage-table.md](dynamodb-storage-table.md) |
 | Shared contracts | `GammonX.Models` |
 
 - Live and stored analyses share one path: at game end, the in-memory game

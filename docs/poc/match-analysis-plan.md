@@ -282,34 +282,48 @@ recorded, and the default ply is decided.
 
 ## Phase 5: Storage and storage APIs (prerequisites for iteration 1)
 
-- [ ] **Match listing** (no new index).
-  - Lambda route `GET /players/{id}/matches?limit=&cursor=`.
-  - It queries the existing `GSI1` (`GSI1PK = PLAYER#<PlayerId>`, `GSI1SK`
-    begins with `MATCH#`), sorts by the existing `EndedAt` attribute (newest
-    first), and pages in memory.
-  - The cursor is an opaque `(EndedAt, MatchId)` of the last returned item.
-  - Every page reads all of the player's match items. Use a projection
-    expression to keep the read small, and record the cost limit in the doc.
-- [ ] **History read.** Lambda route `GET /matches/{id}/history` returns the
-      match MAT. Add the route to `LambdaFunctionFactory`, `IRepositoryClient`
-      and `ApiGatewayClient`.
-- [ ] **Rating change per match.**
-  - Store `PostMatchRating` (and its deviation) on `RatingPeriodItem` in the
-    rating transaction.
-  - `GetPlayerRatingHandler` with `matchId` returns
-    `RatingChange = PostMatchRating − PlayerRating` of that period.
-  - Periods without the new attribute return a null change (no migration).
-- [ ] Update `docs/dynamodb-storage-table.md`: the match listing access
-      pattern, the routes, the new rating
-      period fields, and the "Rating change URL" section. Also fix the garbled
-      Player Rating / history section.
-- [ ] Update `terraform-updates.md`: the API Gateway routes with their
-      authorization.
-- [ ] Tests:
-  - `GammonX.DynamoDb.Tests`: item factories, the `PostMatchRating` mapping;
-  - `GammonX.Lambda.Tests`: newest-first order and the cursor across pages;
-  - `GammonX.Lambda.Tests`: route matching, handlers with a mocked DynamoDB;
-  - integration area `DynamoDb` / `Lambda` (approval).
+- [x] **Match listing** (no new index): `GET /players/{id}/matches?limit=&cursor=`
+      (`GetPlayerMatchesHandler`).
+  - Queries `GSI1` (`MATCH#` prefix) and orders by `EndedAt`, then match id,
+    newest first. Pages in memory: `limit` 20 by default, at most 100.
+  - The cursor is 48 hex digits (end-time ticks + match id), URL-safe and
+    sorting like the order (decision 29).
+  - No projection expression: the generic GSI query has none, and adding one
+    would need a new repository method (decision 28). The read cost is
+    documented.
+- [x] **History read:** `GET /matches/{id}/history` (`GetMatchHistoryHandler`).
+  - Returns the stored GZip MAT as base64 (`MatchHistoryResponseContract`),
+    ready for `POST /api/analysis/match`; `Found = false` if none is stored
+    (decision 30).
+  - Wired into `LambdaFunctionFactory`, `Startup`, `IRepositoryClient`,
+    `ApiGatewayClient` and `SimpleRepositoryClient` (with
+    `GetPlayerMatchesAsync`).
+- [x] **Rating change per match.**
+  - `RatingPeriodItem.PostMatchRating` / `PostMatchRatingDeviation` are set in
+    `CalculateRating` and committed with the rating transaction. They are
+    stored as `NULL` when absent; missing attributes read as null.
+  - `GetPlayerRatingHandler`: `RatingChange = PostMatchRating − PlayerRating`
+    of the period. It is null for older periods (no migration).
+  - The comments of `EventMatchStatePayload.RatingUrl` are updated.
+- [x] `docs/dynamodb-storage-table.md`:
+  - rating change URL, rating period fields, listing and history access
+    patterns;
+  - the garbled Rating Period / Player Rating / history section is fixed; the
+    history binary notes moved under the history items.
+- [x] `terraform-updates.md`: the two API Gateway routes and the
+      `execute-api:Invoke` permission.
+- [x] Tests:
+  - `GammonX.DynamoDb.Tests`: post-match rating round trip (value, `NULL`,
+    missing attribute) and post-match rating from the rating calculation;
+  - `GammonX.Lambda.Tests`:
+    - rating change from the period (independent of the current rating,
+      null for legacy periods);
+    - paging newest first across pages, including equal end times;
+    - invalid limit and cursor;
+    - history found and not found;
+    - route resolution.
+- [ ] Integration area `DynamoDb` / `Lambda` against DynamoDB Local (approval
+      needed; not run).
 
 **Done when:** the routes work in fast tests, the docs are updated, and the
 build is clean.
@@ -444,3 +458,6 @@ Decisions taken while writing this plan; confirm or adjust them.
 | 25 | `GammonModelsAgreeAcrossBatchSizes` stays in `GammonX.Mars.NN.TorchSharp.Tests` | user rule: no new references for a move. The performance tests compile into `GammonX.Mars.NN.Tests`, which has no TorchSharp reference. |
 | 26 | The analysis defaults to 1-ply | the plan's rule: 2-ply takes more than 4 s per game (Plakoto/Fevga 12–16 s). A third parallel decision gains only 10–15 %. With 1-ply, no move is graded Brilliant. |
 | 27 | The match endpoint takes one analysis slot per game, not one for the whole match | a latency-sensitive single-game request (the quick analysis after a game) can run between the games of a long match analysis; a match whose game finds no free slot answers 503 as a whole |
+| 28 | The match listing reads full match items, without a projection expression | the generic GSI query has no projection; a new repository method is not worth it for about 20 attributes per item; the cost is documented |
+| 29 | The listing cursor is 48 hex digits (end-time ticks + match id) | URL-safe without encoding, and it sorts like the listing order, so the next page is a plain string comparison |
+| 30 | `GET /matches/{id}/history` returns `Found = false` instead of `null` for a missing history | the Lambda API maps a null handler result to 500 |

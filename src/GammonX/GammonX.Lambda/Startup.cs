@@ -107,6 +107,8 @@ namespace GammonX.Lambda
 
 			services.AddKeyedTransient<IApiLambdaHandler, GetPlayerRatingHandler>(typeof(GetPlayerRatingHandler));
 			services.AddKeyedTransient<IApiLambdaHandler, GetPlayerGamesHandler>(typeof(GetPlayerGamesHandler));
+			services.AddKeyedTransient<IApiLambdaHandler, GetPlayerMatchesHandler>(typeof(GetPlayerMatchesHandler));
+			services.AddKeyedTransient<IApiLambdaHandler, GetMatchHistoryHandler>(typeof(GetMatchHistoryHandler));
 			services.AddKeyedTransient<IApiLambdaHandler, AuthConfigHandler>(typeof(AuthConfigHandler));
 			// -------------------------------------------------------------------------------
 			// DATABASE SETUP

@@ -19,9 +19,10 @@ namespace GammonX.Lambda.Handlers
     /// GET /players/{id}/rating/{variant}/{type} > Lambda: GetPlayerRatingHandler
     /// </summary>
     /// <remarks>
-    /// The optional matchId query parameter selects that matchs stored pre-match rating as the
-    /// comparison baseline. PreviousRating and RatingChange remain null until its period is committed.
-    /// RatingChange is the current rating minus that baseline, so it includes any later rating updates.
+    /// The optional matchId query parameter selects that match's rating period. PreviousRating is its pre-match
+    /// rating and RatingChange its post-match rating minus the pre-match rating, so the change belongs to that match
+    /// only, also after later matches. Both remain null until the period is committed; RatingChange also stays null
+    /// for periods committed before the post-match rating was stored.
     /// This endpoint reads stored data and does not trigger rating processing.
     /// </remarks>
     public class GetPlayerRatingHandler : LambdaHandlerBaseImpl, IApiLambdaHandler
@@ -81,7 +82,7 @@ namespace GammonX.Lambda.Handlers
                     if (previousPeriod != null)
                     {
                         response.PreviousRating = previousPeriod.PlayerRating;
-                        response.RatingChange = ratingItem.Rating - previousPeriod.PlayerRating;
+                        response.RatingChange = previousPeriod.PostMatchRating - previousPeriod.PlayerRating;
                     }
                     else if (calcRatingChange && previousPeriod == null)
                     {

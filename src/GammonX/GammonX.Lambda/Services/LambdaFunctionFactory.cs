@@ -122,6 +122,8 @@ namespace GammonX.Lambda.Services
 			{
 				{ ("GET", "/players/{id}/rating/{variant}/{type}"), typeof(GetPlayerRatingHandler) },
 				{ ("GET", "/players/{id}/games"), typeof(GetPlayerGamesHandler) },
+				{ ("GET", "/players/{id}/matches"), typeof(GetPlayerMatchesHandler) },
+				{ ("GET", "/matches/{id}/history"), typeof(GetMatchHistoryHandler) },
 				{ ("GET", "/auth/config"), typeof(AuthConfigHandler) },
 			};
 
