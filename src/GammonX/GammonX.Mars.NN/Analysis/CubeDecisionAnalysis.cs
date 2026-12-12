@@ -10,8 +10,8 @@ namespace GammonX.Mars.NN.Analysis;
 /// Represents the grade of one doubling cube decision.
 /// </summary>
 /// <remarks>
-/// The values are cubeless match equities (see <see cref="CubeEvalResultModel"/>), so cube losses are
-/// approximations. A correct "no double" counts only when doubling was close.
+/// The values are cube-efficiency approximations of cubeful match equities (see <see cref="CubeEvalResultModel"/>),
+/// so cube losses are approximations. A correct "no double" counts only when doubling was close.
 /// </remarks>
 public sealed class CubeDecisionAnalysis : DecisionAnalysis
 {

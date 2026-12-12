@@ -717,6 +717,32 @@ namespace GammonX.Mars.NN.Tests.Services
         }
 
         [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public async Task EvalCubeDoesNotDoubleASlightlyFavouredPositionEarlyInTheMatch(bool isWhite)
+        {
+            // Arrange
+            // the player wins 51 % on roll and 49 % with the opponent on roll, without gammons; a cubeless model
+            // would double, but the double hands the cube to the opponent
+            var neural = new Mock<INeuralEvalService>();
+            neural.Setup(x => x.PredictAsync(
+                    It.IsAny<NormalizedEvalResultModel>(),
+                    It.IsAny<IBoardModel>(),
+                    It.IsAny<bool>(), It.IsAny<CancellationToken>()))
+                .Returns(Task.FromResult(new[] { 0.49f, 0f, 0f, 0f, 0f }));
+            var service = new DefaultFeatureEvalService(neural.Object, GameModus.Backgammon);
+            var request = CreateRequest(isWhite, pointsAwayPlayer: 7, pointsAwayOpp: 7, cubeValue: 1);
+
+            // Act
+            var cubeEval = await service.EvalCubeAsync(request, TestContext.Current.CancellationToken);
+
+            // Assert
+            Assert.Equal(CubeAction.NoDouble, cubeEval.ShouldOffer);
+            Assert.Equal(CubeAction.Take, cubeEval.ShouldTake);
+            Assert.True(cubeEval.NoDouble > cubeEval.DoubleTake);
+        }
+
+        [Theory]
         [InlineData(true, false)]
         [InlineData(false, true)]
         public async Task EvalCubeNeverOffersADoubleWithoutCubeAccess(bool isWhite, bool cubeOwner)

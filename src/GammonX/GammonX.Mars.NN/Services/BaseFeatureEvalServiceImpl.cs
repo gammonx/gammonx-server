@@ -67,29 +67,50 @@ namespace GammonX.Mars.NN.Services
             var cubeValue = cubeModel.DoublingCubeValue;
             var pointsAway = contract.PointsAwayPlayer;
             var pointsAwayOpp = contract.PointsAwayOpp;
+            var ownership = GetOwnership(cubeModel, isWhite);
+            var winOnRoll = WinProbability(playerOnRoll);
+            var winOpponentOnRoll = WinProbability(opponentOnRoll);
 
-            // TODO: these are cubeless match equities; a cubeful model (for example Janowski) would value cube
-            // ownership and recube vig, and size cube errors more accurately.
+            // every value blends the cubeless (dead cube) match equity with a fully live cube (Janowski), so a
+            // double also pays for the cube ownership it hands to the opponent
             // match equity without doubling (game continues at current cube value)
-            var noDouble = MatchEquityCalculator.CalculateEquity(playerOnRoll, pointsAway, pointsAwayOpp, cubeValue);
+            var noDouble = CubefulEquityCalculator.CalculateEquity(
+                MatchEquityCalculator.CalculateEquity(playerOnRoll, pointsAway, pointsAwayOpp, cubeValue),
+                winOnRoll,
+                pointsAway,
+                pointsAwayOpp,
+                cubeValue,
+                ownership);
             // match equity if player doubles and opponent passes (game ends, player wins cube value)
             var doublePass = MatchEquityCalculator.GetMET(pointsAway - cubeValue, pointsAwayOpp);
-            // match equity if player doubles and opponent takes (the opponent may redouble)
-            var doubleTake = MatchEquityCalculator.CalculateEquityAfterAcceptedDouble(
-                playerOnRoll,
+            // match equity if player doubles and opponent takes (the opponent owns the doubled cube)
+            var doubleTake = CubefulEquityCalculator.CalculateEquity(
+                MatchEquityCalculator.CalculateEquityAfterAcceptedDouble(
+                    playerOnRoll,
+                    pointsAway,
+                    pointsAwayOpp,
+                    cubeValue,
+                    currentPlayerIsTaker: false),
+                winOnRoll,
                 pointsAway,
                 pointsAwayOpp,
-                cubeValue,
-                currentPlayerIsTaker: false);
+                cubeValue * 2,
+                CubeOwnership.Opponent);
             // match equity if the opponent doubles and player passes (game ends, opponent wins cube value)
             var pass = MatchEquityCalculator.GetMET(pointsAway, pointsAwayOpp - cubeValue);
-            // match equity if the opponent doubles and player takes (the player may redouble)
-            var take = MatchEquityCalculator.CalculateEquityAfterAcceptedDouble(
-                opponentOnRoll,
+            // match equity if the opponent doubles and player takes (the player owns the doubled cube)
+            var take = CubefulEquityCalculator.CalculateEquity(
+                MatchEquityCalculator.CalculateEquityAfterAcceptedDouble(
+                    opponentOnRoll,
+                    pointsAway,
+                    pointsAwayOpp,
+                    cubeValue,
+                    currentPlayerIsTaker: true),
+                winOpponentOnRoll,
                 pointsAway,
                 pointsAwayOpp,
-                cubeValue,
-                currentPlayerIsTaker: true);
+                cubeValue * 2,
+                CubeOwnership.Player);
 
             CubeAction shouldOffer;
             var mayDouble = cubeModel.CanOfferDoublingCube(isWhite);
@@ -650,6 +671,22 @@ namespace GammonX.Mars.NN.Services
             var win = MatchEquityCalculator.GetMET(pointsAway - cubeValue, pointsAwayOpp);
             var lose = MatchEquityCalculator.GetMET(pointsAway, pointsAwayOpp - cubeValue);
             return current + eval.Equity * (win - lose) / 2d;
+        }
+
+        private static CubeOwnership GetOwnership(IDoublingCubeModel cubeModel, bool isWhite)
+        {
+            // the owner flag is true for white and false for black; null is a centred cube
+            if (cubeModel.DoublingCubeOwner is not bool ownerIsWhite)
+            {
+                return CubeOwnership.Centered;
+            }
+
+            return ownerIsWhite == isWhite ? CubeOwnership.Player : CubeOwnership.Opponent;
+        }
+
+        private static double WinProbability(GameEquityModel model)
+        {
+            return model.WinSingleP + model.WinGammonP + model.WinBackgammonP;
         }
 
         private async Task<float[]> PredictAfterStateAsync(IBoardModel board, int turnNumber, bool isWhite, CancellationToken cancellationToken)

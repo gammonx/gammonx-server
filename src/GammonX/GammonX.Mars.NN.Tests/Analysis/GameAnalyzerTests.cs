@@ -8,6 +8,7 @@ using GammonX.Mars.NN.Tests.Stubs;
 
 using GammonX.Models.Contracts;
 using GammonX.Models.Enums;
+using GammonX.Models.History.MAT;
 
 namespace GammonX.Mars.NN.Tests.Analysis;
 
@@ -176,6 +177,35 @@ public class GameAnalyzerTests
         Assert.Equal(first.White.Luck, second.White.Luck);
         Assert.StartsWith("Backgammon:", first.Version);
         Assert.Contains("/2ply/", first.Version);
+    }
+
+    [Theory]
+    [InlineData("BackgammonGameHistory.txt")]
+    [InlineData("PortesGameHistory.txt")]
+    [InlineData("PlakotoGameHistory.txt")]
+    [InlineData("FevgaGameHistory.txt")]
+    public async Task RecordedGamesAreAnalysedEndToEnd(string fileName)
+    {
+        // Arrange
+        var history = new MATParser().ParseGame(File.ReadAllText(Path.Combine("Data", "History", fileName)));
+        var context = new GameReplayContext { MatchLength = 7, WhitePoints = 0, BlackPoints = 0 };
+        var game = new MatchReplayService().ReplayGame(history, context, TestContext.Current.CancellationToken);
+        var analyzer = CreateAnalyzer();
+
+        // Act
+        var analysis = await analyzer.AnalyzeAsync(game, TestContext.Current.CancellationToken);
+
+        // Assert
+        var checkerRecords = game.Decisions.OfType<CheckerDecisionRecord>().ToList();
+        var checkerAnalyses = analysis.Decisions.OfType<CheckerDecisionAnalysis>().ToList();
+        Assert.Equal(checkerRecords.Count, checkerAnalyses.Count);
+
+        var unforced = checkerRecords.Count(record => !record.IsForced);
+        Assert.Equal(unforced, analysis.White.Checker.Total + analysis.Black.Checker.Total);
+        Assert.All(checkerAnalyses, decision => Assert.True(double.IsFinite(decision.Luck)));
+        Assert.All(analysis.Decisions, decision => Assert.True(decision.Loss >= 0d));
+        Assert.Equal(analysis.White.Luck, analysis.Black.OpponentLuck, 10);
+        Assert.StartsWith($"{history.Modus}:", analysis.Version);
     }
 
     private static GameAnalyzer CreateAnalyzer(SearchDepth referenceDepth = SearchDepth.OnePly)

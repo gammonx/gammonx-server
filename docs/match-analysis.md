@@ -99,6 +99,41 @@ Only the two players of a match can open its analysis.
   responder's own after-state. A player without cube access is never advised
   to double.
 
+### Cube equity (cube efficiency)
+
+Cube values are cubeful match winning chances approximated with Janowski's
+cube efficiency (`CubefulEquityCalculator`, implemented). The Mars bot and
+the analysis use the same values.
+
+`cubeful = (1 − x) × dead + x × live`, with `x = 0.68`:
+
+- **dead:** the cubeless match equity of the outcome probabilities (gammons
+  and backgammons included) at the cube value of the position.
+- **live:** the match equity with a fully live cube, from the cubeless win
+  probability `p` only.
+  - A player cashes as soon as `p` reaches the opponent's take point. So the
+    live equity runs linearly between the opponent's cash point (losing the
+    cube value) and the player's cash point (winning the cube value), and is
+    flat outside them.
+  - An owned cube can only be cashed by its owner. With the player owning the
+    cube, the line starts at `p = 0`. With the opponent owning it, the line
+    ends at `p = 1`.
+- **Take point:** `(pass − lose doubled) / (win doubled − lose doubled)` from
+  the match equity table at the doubled cube (dead cube, without gammons).
+
+| Value | Cube | Ownership after the action |
+| --- | --- | --- |
+| No double | current | unchanged (centred or player) |
+| Double/take | doubled | opponent |
+| Double/pass | — | exact: player wins the current cube value |
+| Take | doubled | player |
+| Pass | — | exact: player loses the current cube value |
+
+A double therefore also pays for the cube ownership it hands to the opponent.
+Without it, a cubeless model doubles whenever the player is slightly ahead.
+At 1-away/1-away the live equity equals the win probability, so the cube
+changes nothing.
+
 ### Decisions
 
 - **Checker decision:** a roll with at least two distinct resulting
@@ -124,8 +159,8 @@ game modus; every modus starts with the same values.
 
 Cube decisions use the same classes. A cube decision's loss is the
 difference between the best and the played action among no double,
-double/take and double/pass. These are cubeless match-equity values (see
-[Known limitations](#known-limitations)).
+double/take and double/pass (or take and pass). These are cube-efficiency
+approximations of cubeful values; see [Cube equity](#cube-equity-cube-efficiency).
 
 ### Reference strength
 
@@ -217,8 +252,13 @@ the same values.
 
 These are accepted gaps of the current scope (future work):
 
-- **No cubeful equity:** cube errors are sized with cubeless match-equity
-  values (for example a Janowski model would be needed for cubeful values).
+- **Cube equity is an approximation:**
+  - the cube efficiency is a constant (0.68), not a value per position type
+    (for example higher in races);
+  - the live part ignores gammons;
+  - take points ignore the value of a recube.
+  A full cubeful evaluation (for example a cube-aware search) would be more
+  accurate.
 - **Tavla and Tavli use the Kazaross-XG2 match equity table.** It assumes
   Backgammon cube play, which these variants don't have; a cubeless table per
   game modus would be more accurate.
