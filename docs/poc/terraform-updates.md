@@ -42,10 +42,11 @@
 - optional env variables of the analysis endpoint (defaults in code)
     - ANALYSIS__MAX_CONCURRENT_GAMES=1
     - ANALYSIS__MAX_DEGREE_OF_PARALLELISM=2
-    - ANALYSIS__SEARCH_DEPTH=TwoPly
+    - ANALYSIS__SEARCH_DEPTH=OnePly
     - ANALYSIS__QUEUE_TIMEOUT_SECONDS=30
     - ANALYSIS__TOP_CANDIDATE_COUNT=5
 
 ## Lambda/API Gateway
-- api gateway: `GET /players/{id}/matches` (match listing) and `GET /matches/{id}/history` (stored match history) routed to the storage lambda, with the same authorization as `GET /players/{id}/games`
-- game service task role policy allow `execute-api:Invoke` on `.../GET/players/*/matches` and `.../GET/matches/*/history` if the game service calls the API with `AWS_IAM`
+- api gateway: `GET /players/{id}/matches` (match listing, read by the app client) routed to the storage lambda, with the same authorization as `GET /players/{id}/games`
+- api gateway: `GET /matches/{id}/history` (stored match history, read by the game service only) routed to the storage lambda, with authorization `AWS_IAM`
+- game service task role policy allow `execute-api:Invoke` on `.../GET/matches/*/history`

@@ -369,6 +369,9 @@ history items are not indexed by `GSI1`.
 - `GET /matches/{id}/history` (Lambda `GetMatchHistoryHandler`): reads
   `PK = MATCH#888` and `SK = HISTORY`. A missing history returns
   `Found = false`.
+- Only the game service reads this route (`AWS_IAM`); app clients list their
+  matches with `GET /players/{id}/matches` and request analyses from the game
+  service, which checks that the caller played the match.
 
 ### Get all Games of a Player
 - Query `GSI1PK = PLAYER#123` and `GSI1SK` starts with `GAME#`

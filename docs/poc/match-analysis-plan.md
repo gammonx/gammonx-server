@@ -340,8 +340,8 @@ build is clean.
   - Default TTL: 24 h.
 - [ ] `AnalysisController` (authenticated; the caller must be a participant,
       otherwise `403`):
-  - `GET api/analysis/players/me/matches?cursor=` lists the caller's matches
-    through phase 5;
+  - no listing route: the client reads its matches directly from the Lambda
+    (`GET /players/{id}/matches`), like its games (decision #31);
   - `GET api/analysis/matches/{matchId}` returns the match summary for both
     players, plus the rating change for ranked matches;
   - `GET api/analysis/matches/{matchId}/games/{gameId}` returns the caller's
@@ -349,6 +349,8 @@ build is clean.
   - Flow: cache → otherwise fetch the history → replay → Mars per game →
     cache.
   - Response `202` with `Retry-After` while the analysis is still running.
+  - Response `404` with error code `NO_HISTORY` when no history is stored
+    for the match.
 - [ ] Tests in `GammonX.Server.Tests/Controllers/` with stubbed Mars and
       repository: participant check, opponent decisions hidden, cache hit,
       pending → ready.
@@ -461,3 +463,4 @@ Decisions taken while writing this plan; confirm or adjust them.
 | 28 | The match listing reads full match items, without a projection expression | the generic GSI query has no projection; a new repository method is not worth it for about 20 attributes per item; the cost is documented |
 | 29 | The listing cursor is 48 hex digits (end-time ticks + match id) | URL-safe without encoding, and it sorts like the listing order, so the next page is a plain string comparison |
 | 30 | `GET /matches/{id}/history` returns `Found = false` instead of `null` for a missing history | the Lambda API maps a null handler result to 500 |
+| 31 | The game server has no match listing route; the client reads `GET /players/{id}/matches` directly from the Lambda. `GET /matches/{id}/history` is `AWS_IAM` only (game server) | user decision; the client already reads its games this way. A client-readable history would let anyone with a match id download its full move record and bypass the participant check. The listing shows no analysis state; the client learns it from the analysis route (`200`, `202` or `404 NO_HISTORY`) |
