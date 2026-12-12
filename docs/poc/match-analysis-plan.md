@@ -412,3 +412,5 @@ Decisions taken while writing this plan; confirm or adjust them.
 | 21 | A correct "no double" counts as a cube decision only when doubling is within 0.08 EMG | trivial early positions would dilute the cube error rate |
 | 22 | Player summaries live in `GammonX.Models` (`PlayerAnalysisSummaryContract`) | the game server combines game summaries without referencing Mars.NN |
 | 23 | The fast suite runs through `GammonX.FastTests.slnf`, which leaves out `GammonX.Integration.Tests` | user decision; a test-name filter still builds and starts the integration project |
+| 24 | `EndGameAndMatchIntegrationTests` and `CommitConflictRetryIntegrationTests` stay in `GammonX.Server.Tests` | user rule: no new references for a move. The integration project would need `Microsoft.AspNetCore.Mvc.Testing` and three linked helpers. |
+| 25 | `GammonModelsAgreeAcrossBatchSizes` stays in `GammonX.Mars.NN.TorchSharp.Tests` | user rule: no new references for a move. The performance tests compile into `GammonX.Mars.NN.Tests`, which has no TorchSharp reference. |

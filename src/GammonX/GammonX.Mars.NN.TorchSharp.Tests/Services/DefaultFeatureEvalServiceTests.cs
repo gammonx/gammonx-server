@@ -134,10 +134,13 @@ public class DefaultFeatureEvalServiceTests
             IsWhite = evalCubeReq.IsWhite,
             TurnNumber = evalCubeReq.TurnNumber,
         }, TestContext.Current.CancellationToken);
-        // we expect the bot to not double this early on
+        // on roll the bot is only slightly ahead at 7-away/7-away; a cubeless model would double here, but a double
+        // hands the cube to the opponent, so the cube efficiency keeps no double ahead of double/take
         Assert.Equal(CubeAction.NoDouble, cubeEval.ShouldOffer);
-        // but we expect the bot to take the double in early stages
+        Assert.True(cubeEval.NoDouble > cubeEval.DoubleTake);
+        // with the opponent on roll the bot is only slightly behind, so it takes an early double
         Assert.Equal(CubeAction.Take, cubeEval.ShouldTake);
+        Assert.True(cubeEval.Take > cubeEval.Pass);
     }
 
     [Theory]
