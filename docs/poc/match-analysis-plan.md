@@ -1,0 +1,354 @@
+# Match Analysis: Implementation Plan
+
+Implementation plan for the match analysis specified in
+[`docs/match-analysis.md`](../match-analysis.md). The story and its review
+(rounds 1–3) were merged into that doc in phase 0 and removed from `docs/poc/`.
+
+- **Target:** all phases are implemented on the current branch
+  `match.game.analysis`. One PR against `main` is published once all phases
+  are finished.
+- **"Done"** follows AGENTS.md: the build has no warnings and the affected fast
+  tests pass. The integration test areas and the full suite run only with
+  approval.
+- **Decisions:** every decision taken while implementing goes into
+  [Decision log](#decision-log).
+
+## Scope summary
+
+| Item | Decision |
+| --- | --- |
+| Variants / game modi | Backgammon, Tavla, Tavli (Portes, Plakoto, Fevga) from iteration 1 |
+| Match types | 5- and 7-point matches graded in MWC → EMG; cash games graded in cubeless money equity; no EMG and no cube stats for cash games |
+| Reference strength | 2-ply, configurable; 1-ply is the fallback; selective 2-ply is out of scope |
+| Latency | 2–4 s per analysed game (target, to be measured in phase 4) |
+| Visibility | participants only: own decisions in full, opponent as aggregates |
+| After each game | quick summary (aggregates) in all modi; rating change only after the match |
+| Persisted stats | summaries only, keyed by the existing `Variant#Type#Modus`; Tavli mixes its three modi |
+| Cube | owner and perspective fixed; errors sized by cubeless MET values (approximation); cubeful equity is a TODO; no Crawford |
+| Cubeless variants | current Kazaross-XG2 MET plus a TODO to replace it |
+| Bots | Easy/Medium are treated like every other opponent; cash cube play stays DMP |
+| Compute | Mars on EC2 (2–3 burst vCPUs) with a separate analysis concurrency limit, start: 1 game at a time |
+
+## Architecture
+
+```text
+MAT (in-memory at game end | stored history)
+   │
+   ▼  GammonX.Engine   ── Analysis replay: MAT → decision records
+   │
+   ▼  GammonX.Server   ── AnalysisController, AnalysisWorker, MarsAnalysisClient, IAnalysisCache
+   │        │ HTTP (own timeout)
+   │        ▼
+   │   GammonX.Mars.Server  POST /api/analysis/game  (concurrency limiter)
+   │        │
+   │        ▼  GammonX.Mars.NN  ── GameAnalyzer: candidates, grading, luck, summaries
+   │
+   ▼  SQS ANALYSIS_COMPLETED → GammonX.Lambda → GammonX.DynamoDb (summary items, stats)
+```
+
+- Contracts shared by the server, Mars and Lambda live in `GammonX.Models`
+  (`GammonX.Models.Contracts`). That covers the request, the per-decision
+  result, the game/match summary and the analysis version.
+- The replay uses only MAT text. The in-memory game history at game end is
+  serialized with `GameHistoryImpl.ToString()` and parsed again. This way
+  stored and live analyses share one code path.
+
+---
+
+## Phase 0: Story and documentation baseline
+
+- [x] Story lines updated (done during review round 3).
+- [x] Create `docs/match-analysis.md` as the canonical doc and integrate into it:
+  - from the story (former `docs/poc/match-analysis.md`): goal, scope (variants,
+    modi, match types), history analysis, after-game/after-match analysis,
+    iterations, the stats to show, and the outlook;
+  - from the review (former `docs/poc/match-analysis-review.md`): the decisions
+    (the scope summary of this plan) and the definitions confirmed in R2.4
+    (decision, classes, thresholds, error rate, luck and luck factor, equity
+    basis per match type), plus the version string;
+  - known limitations, kept as explicit future work: cubeless MET
+    approximation, no cubeful equity, no Crawford rule, DMP bot cube in cash
+    games.
+  - Leave out the Q&A history and the code inventory of the review. They
+    describe the pre-implementation state.
+  - Later phases add the endpoints, the configuration and the persistence.
+- [x] Remove `docs/poc/match-analysis.md` and `docs/poc/match-analysis-review.md`.
+      Point the links in this plan to `docs/match-analysis.md`.
+- [x] Link the new doc from `AGENTS.md` (Documentation list).
+
+**Done when:** `docs/match-analysis.md` contains the story and the decisions,
+both poc files are deleted, no file other than this plan refers to them
+(`grep -rl "match-analysis-review\|poc/match-analysis.md" --exclude=match-analysis-plan.md`),
+and `git diff --check` is clean.
+
+## Phase 1: Replay (GammonX.Engine)
+
+- [ ] `GammonX.Engine.Analysis` (new subnamespace):
+      `IMatchReplayService` / `MatchReplayService`.
+  - Input: `IParsedMatchHistory` or `IParsedGameHistory` + match context
+    (variant, type, match length, score before the game).
+  - Output per game: ordered `CheckerDecisionRecord` and `CubeDecisionRecord`.
+    - Checker decision: pre-move board contract, dice, played sequence, side,
+      turn number, forced flag (fewer than two distinct resulting positions).
+    - Cube decision: pre-roll board, cube value/owner, score, action taken
+      (no double / double / take / pass), only when the player had cube access.
+  - "No double" decisions are derived for every pre-roll position with cube
+    access. Hits are derived from the replay.
+- [ ] Group single-checker `Move` events into one played sequence per `Roll`.
+- [ ] Map MAT `from/to` notation to engine indices for all five modi,
+      including bar, off, Plakoto pins and Fevga start points.
+- [ ] Tests (`GammonX.Engine.Tests/Analysis/`):
+  - parity: replaying a recorded game per modus reproduces the final board,
+    the bear-off counts and the result;
+  - sequence grouping and the forced flag;
+  - cube decision derivation (owner, value, access).
+
+**Done when:** the replay works for all five modi, the parity tests pass, and
+`GammonX.Engine.Tests` is green.
+
+## Phase 2: Mars evaluation fixes (bot and analysis share them)
+
+- [ ] **Score-aware candidate ranking.**
+  - Add optional `pointsAwayPlayer`, `pointsAwayOpp` and `matchLength` to
+    `EvalMoveRequestContract`.
+  - With a score, `EvalMoveSequenceCandidatesAsync` ranks by MWC through
+    `MatchEquityCalculator`. Without a score (cash), it keeps cubeless money
+    equity.
+  - `MarsBotService.GetNextMovesAsync` sends the score for 5/7-point matches.
+  - Add `// TODO` at the MET use for Tavla/Tavli: replace it with a cubeless
+    MET per modus.
+- [ ] **Cube owner.** Send `doublingCubeOwner` in `EvalCubeRequestContract`
+      (the board contract already has the field). `EvalCubeAsync` must not
+      offer a double without cube access.
+- [ ] **Cube perspective.** Resolve `TODO: Audit cube offer/take timing` in
+      `BaseFeatureEvalServiceImpl`. Evaluate the pre-roll position from the
+      decision maker's perspective (invert the outcome probabilities of the
+      previous mover's after-state). Add tests for symmetric positions.
+- [ ] **Cube values.** Extend `CubeEvalPayload` with the MWC values `noDouble`,
+      `doubleTake` and `doublePass` (cubeless MET approximation). Add a
+      `// TODO` for cubeful equity.
+- [ ] Tests in `GammonX.Mars.NN.Tests` / `GammonX.Mars.Server.Tests`:
+      MWC ranking at a gammon-sensitive score, cash ranking unchanged, cube
+      owner rule, perspective symmetry.
+- [ ] Bot validation (approval needed, long-running): run a Mars.Training
+      tournament of the new Expert vs. the current Expert on 5/7-point
+      matches. Report the result.
+
+**Done when:** the tests above pass, cash-game move selection is unchanged
+(regression test), and the tournament result is reported with no significant
+loss.
+
+## Phase 3: Analysis core (GammonX.Mars.NN)
+
+- [ ] `GammonX.Mars.NN.Analysis`: `GameAnalyzer` with `AnalysisOptions`
+      (ply, thresholds per modus, luck ply = 1, degree of parallelism).
+  - **Checker decisions:**
+    - evaluate all candidates at the configured ply, then compute the loss
+      of the played move versus the best;
+    - classify as Best/Good/Error/Blunder (Good < 0.02, Error < 0.08,
+      Blunder ≥ 0.08 EMG);
+    - Brilliant = best move, ≥ 0.08 ahead of the second-best, and not the
+      first choice at 1-ply (only at 2-ply);
+    - the result keeps the top N candidates with their resulting boards.
+  - **Cube decisions** (5/7-point backgammon only): grade the played action
+    against the `noDouble` / `doubleTake` / `doublePass` values, using the
+    same classes. Mark them as an approximation.
+  - **Equity basis:** MWC for 5/7-point matches, converted to EMG with the
+    normalisation at the score; cubeless money equity for cash games.
+  - **Luck per turn:** equity after the actual roll's best play minus the
+    probability-weighted mean over the 21 rolls, at 1-ply.
+  - **Summaries per player and game:** total/unforced decisions, class counts,
+    equity loss, MWC loss and EMG (not for cash), checker and cube error rate
+    (1000 × Σ EMG loss / decisions), luck sum.
+  - **Match summary:** aggregation of the game summaries, plus the luck
+    factor `clamp(50 + 100 × netLuck, 0, 100)`, with `netLuck` in MWC (cash:
+    money equity `/ 2`); see `docs/match-analysis.md#luck`.
+- [ ] `AnalysisVersion`: per-modus net name from `training_net.dat.meta.json`
+      + ply + thresholds version, for example
+      `Backgammon:td070.gen13-4-run3/2ply/t1`.
+- [ ] Tests: classification boundaries, error rate, the luck-factor mapping,
+      determinism (same input → same output), forced moves excluded, and no
+      EMG/cube stats for cash.
+
+**Done when:** `GameAnalyzer` produces summaries for fixtures of all five
+modi, and `GammonX.Mars.NN.Tests` is green.
+
+## Phase 4: Mars.Server endpoint, limiter, measurement
+
+- [ ] `POST /api/analysis/game` in a new `AnalysisController`.
+  - Request: game MAT + match context (variant, type, match length, score
+    before the game, player ids/colours).
+  - Response: per-decision results, game summaries for both players, version.
+- [ ] Concurrency limiter (`SemaphoreSlim`): it bounds analyses only, never
+      bot endpoints. When the queue is full, return `503` with
+      `Retry-After`.
+- [ ] Configuration (new `ANALYSIS` section; env vars in `.env` templates and
+      `terraform-updates.md`):
+  - `ANALYSIS__MAX_CONCURRENT_GAMES=1`;
+  - `ANALYSIS__MAX_DEGREE_OF_PARALLELISM=2` (decisions within one game);
+  - `ANALYSIS__SEARCH_DEPTH=TwoPly`;
+  - `ANALYSIS__QUEUE_TIMEOUT_SECONDS`.
+- [ ] Endpoint tests in `GammonX.Mars.Server.Tests` (`WebApplicationFactory`).
+- [ ] Measurement (approval needed): per-game wall/CPU time at 1-ply and
+      2-ply on 2 and 3 vCPUs, plus bot move latency during a concurrent
+      analysis.
+  - Extend `GammonX.Server.Performance` with an `nn analysis` stage.
+  - Pin the run to CPUs 2–9 on the dev laptop.
+  - Record the results in a performance doc.
+- [ ] Decide the default ply from the measurement. If 2-ply exceeds 4 s per
+      game, use 1-ply as the default, keep 2-ply configurable, and log the
+      decision.
+
+**Done when:** the endpoint and limiter tests pass, the measurement is
+recorded, and the default ply is decided.
+
+## Phase 5: Storage and storage APIs (prerequisites for iteration 1)
+
+- [ ] **Match listing** (no new index).
+  - Lambda route `GET /players/{id}/matches?limit=&cursor=`.
+  - It queries the existing `GSI1` (`GSI1PK = PLAYER#<PlayerId>`, `GSI1SK`
+    begins with `MATCH#`), sorts by the existing `EndedAt` attribute (newest
+    first), and pages in memory.
+  - The cursor is an opaque `(EndedAt, MatchId)` of the last returned item.
+  - Every page reads all of the player's match items. Use a projection
+    expression to keep the read small, and record the cost limit in the doc.
+- [ ] **History read.** Lambda route `GET /matches/{id}/history` returns the
+      match MAT. Add the route to `LambdaFunctionFactory`, `IRepositoryClient`
+      and `ApiGatewayClient`.
+- [ ] **Rating change per match.**
+  - Store `PostMatchRating` (and its deviation) on `RatingPeriodItem` in the
+    rating transaction.
+  - `GetPlayerRatingHandler` with `matchId` returns
+    `RatingChange = PostMatchRating − PlayerRating` of that period.
+  - Periods without the new attribute return a null change (no migration).
+- [ ] Update `docs/dynamodb-storage-table.md`: the match listing access
+      pattern, the routes, the new rating
+      period fields, and the "Rating change URL" section. Also fix the garbled
+      Player Rating / history section.
+- [ ] Update `terraform-updates.md`: the API Gateway routes with their
+      authorization.
+- [ ] Tests:
+  - `GammonX.DynamoDb.Tests`: item factories, the `PostMatchRating` mapping;
+  - `GammonX.Lambda.Tests`: newest-first order and the cursor across pages;
+  - `GammonX.Lambda.Tests`: route matching, handlers with a mocked DynamoDB;
+  - integration area `DynamoDb` / `Lambda` (approval).
+
+**Done when:** the routes work in fast tests, the docs are updated, and the
+build is clean.
+
+## Phase 6: Iteration 1, on-demand analysis (GammonX.Server)
+
+- [ ] `MarsAnalysisClient`: its own `HttpClient`, with
+      `BOT_SERVICE__ANALYSIS_TIMEOUT_SECONDS` (separate from the 5 s bot
+      timeout). It handles `503 Retry-After`.
+- [ ] `IAnalysisCache`, keyed by `(matchId, analysisVersion)`.
+  - LOCAL: in-memory cache.
+  - DISTRIBUTED: a cache-table item with `Ttl`, through a new
+    `/analysis/{get|put}` Lambda route.
+  - Default TTL: 24 h.
+- [ ] `AnalysisController` (authenticated; the caller must be a participant,
+      otherwise `403`):
+  - `GET api/analysis/players/me/matches?cursor=` lists the caller's matches
+    through phase 5;
+  - `GET api/analysis/matches/{matchId}` returns the match summary for both
+    players, plus the rating change for ranked matches;
+  - `GET api/analysis/matches/{matchId}/games/{gameId}` returns the caller's
+    decisions in full and the opponent's aggregates.
+  - Flow: cache → otherwise fetch the history → replay → Mars per game →
+    cache.
+  - Response `202` with `Retry-After` while the analysis is still running.
+- [ ] Tests in `GammonX.Server.Tests/Controllers/` with stubbed Mars and
+      repository: participant check, opponent decisions hidden, cache hit,
+      pending → ready.
+
+**Done when:** the controller tests pass, the endpoints are documented in
+`docs/match-analysis.md`, and the build is clean.
+
+## Phase 7: Iteration 2, after-game and after-match analysis
+
+- [ ] `AnalysisWorker`: a hosted background service with a bounded channel.
+  - At `GameEndedEvent`, it enqueues the game's in-memory MAT and match
+    context.
+  - The result goes into `IAnalysisCache`, so every instance can serve it
+    (DISTRIBUTED).
+- [ ] `EventMatchStatePayload` gets `analysisUrl` for game- and match-ended
+      events, like `ratingUrl`. The client polls it.
+  - After a game, the quick summary (aggregates only) is shown in all modi.
+  - After the match, the match summary is shown, plus the rating change for
+    ranked matches via `ratingUrl`.
+- [ ] A lost job (shutdown, failure) falls back to the on-demand path of
+      phase 6.
+- [ ] Update `docs/matchmaking-lobby.md` / `docs/match-analysis.md` with the
+      event payload field and the lifecycle.
+- [ ] Tests: lifecycle tests for `analysisUrl` on game/match end, worker
+      enqueue/complete/fallback.
+
+**Done when:** game/match end events carry `analysisUrl`, the worker tests
+pass, and the build is clean.
+
+## Phase 8: Iteration 3, persisted analysis stats
+
+- [ ] New `WorkQueueType.AnalysisCompleted` (`ANALYSIS_COMPLETED`) with a
+      queue URL environment variable.
+  - At match end, after all game analyses are done, the server enqueues one
+    work item.
+  - Content: per-player match summary + `analysisVersion`.
+- [ ] Lambda `AnalysisCompletedHandler`:
+  - writes an `AnalysisSummary` item per player (`MATCH#<MatchId>`,
+    `ANALYSIS#<PlayerId>`), idempotently;
+  - then recomputes the analysis attributes of `PlayerStatsItem`
+    (`STATS#<Variant>#<Type>#<Modus>`), weighted by decision count
+    (`StatsAggregator.WeightedAverage`).
+- [ ] New `PlayerStatsItem` attributes:
+  - `AnalysedMatches`, `Decisions`, `ErrorRate`, `CubeErrorRate`;
+  - class counts, `AvgLuckFactor`, `AvgEmgLoss` (not for cash).
+- [ ] Update the docs (`dynamodb-storage-table.md`, `match-analysis.md`) and
+      `terraform-updates.md` (queue, Lambda trigger).
+- [ ] Tests: the handler with a mocked DynamoDB (idempotency, weighted
+      aggregation, cash without EMG/cube), and the item factories.
+
+**Done when:** the stats are updated from analysis summaries in fast tests,
+the docs are updated, and the build is clean.
+
+## Phase 9 (optional): Backfill
+
+- [ ] A one-off command (Lambda or console) that pages through stored match
+      histories without an `AnalysisSummary`. It analyses them through Mars
+      under the same concurrency limit and enqueues `ANALYSIS_COMPLETED`.
+- [ ] It runs only with approval, outside peak hours.
+
+**Done when:** a dry run on DynamoDB Local reports the counts, and a real run
+fills the summaries.
+
+---
+
+## Open follow-ups (not in this plan)
+
+- Cubeful cube equity (for example Janowski) instead of the cubeless MET
+  approximation.
+- A cubeless MET per Tavla/Tavli modus.
+- The Crawford rule.
+- Selective 2-ply (top k) for analysis.
+- Blunder database / training cards (story outlook).
+- Side finding from the review: the garbled section in
+  `docs/dynamodb-storage-table.md` is fixed in phase 5.
+
+## Decision log
+
+Decisions taken while writing this plan; confirm or adjust them.
+
+| # | Decision | Reason |
+| --- | --- | --- |
+| 1 | Replay always goes through MAT text, also for in-memory histories | one code path for stored and live analyses |
+| 2 | The concurrency limit lives in Mars.Server (1 game, parallelism 2 within a game) and answers `503 Retry-After` when full | Mars shares the host with the bot; leaves ≥ 1 vCPU for bot moves |
+| 3 | Separate analysis HTTP client and timeout on the game server | the 5 s bot timeout is too short for 2-ply analysis |
+| 4 | Pull pattern (`analysisUrl` + `202` polling), like `ratingUrl` | consistent with the existing client flow; no new SignalR events |
+| 5 | Cache: in-memory (LOCAL) / cache table with `Ttl` 24 h (DISTRIBUTED), keyed by `(matchId, analysisVersion)` | per-decision results are recomputable; a net promotion invalidates them |
+| 6 | Persisted summary as a separate `ANALYSIS#<PlayerId>` item, not on `MatchItem` | keeps `MatchItem` writes unchanged and the summary idempotent per player |
+| 7 | Rating periods without `PostMatchRating` return a null change; no migration | AGENTS.md: no backward compatibility without request |
+| 8 | Same thresholds for all modi at the start, configurable per modus | the story asks to "start with some values" |
+| 9 | Match listing uses the existing `GSI1` and `EndedAt`, sorted and paged in memory; no new index | user decision; the read cost grows with the player's match count |
+| 10 | All phases on `match.game.analysis`, one PR after the last phase | user decision |
+| 11 | Story and review are merged into `docs/match-analysis.md` and removed from `docs/poc/` | user decision; one canonical doc |
+| 12 | Luck factor is `clamp(50 + 100 × netLuck, 0, 100)` instead of the `50 + 50 × netLuck` confirmed in review R2.4 | correction: only the new factor maps "dice alone carried the player from 50 % to a win" (net luck +0.5 MWC) to 100 %, as R2.4 described it |
+| 13 | `docs/match-analysis.md` does not link this plan | AGENTS.md: documentation must not relate to `docs/poc/` |

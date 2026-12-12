@@ -1,0 +1,217 @@
+# Match Analysis
+
+> **Status:** specification. The analysis is being implemented. Sections
+> describe the agreed behaviour; endpoints, configuration and persistence are
+> added here as they are implemented. Known gaps are listed under
+> [Known limitations](#known-limitations).
+
+The match analysis reviews played games and matches. It grades every
+decision of both players against the Mars neural nets, and shows errors,
+better alternatives, luck and aggregated statistics.
+
+## Scope
+
+| Dimension | Values |
+| --- | --- |
+| Variants (`MatchVariant`) | Backgammon, Tavla, Tavli |
+| Game modi (`GameModus`) | Backgammon, Tavla, Portes, Plakoto, Fevga |
+| Match modi (`MatchModus`) | Normal, Ranked, Bot |
+| Match types (`MatchType`) | 5-point, 7-point, cash game |
+
+All combinations are analysed. Decisions are graded per `GameModus`, because
+a Tavli match mixes Portes, Plakoto and Fevga games.
+
+## Features
+
+### Match history analysis
+
+- A list of the player's past matches, newest first.
+- Selecting a match shows the match analysis. It covers the match summary of
+  both players and the analysis of each game.
+- For the requesting player, each game lists the errors and blunders. Every
+  entry shows:
+  - the equity loss;
+  - the better moves for that board and roll;
+  - everything needed to show the board, the played move and the
+    alternatives.
+
+### After-game and after-match analysis
+
+- **After every game** (all match modi, including Ranked), a quick analysis
+  shows the game summary. It holds aggregates only; its decisions are not
+  replayable from there.
+- **After the match**, a quick analysis summarizes all games played.
+- The **rating change** (Ranked only) is calculated and shown only after the
+  match.
+
+### Persisted statistics
+
+- Every match is analysed. Its per-player summary is persisted and
+  aggregated into all-time stats per variant, match type and match modus (the
+  `PlayerStats` key `STATS#<Variant>#<Type>#<Modus>`). Tavli stats aggregate
+  Portes, Plakoto and Fevga.
+- Only computed results (summaries, decision and cube stats) are persisted.
+  The per-decision analysis can always be recomputed by replaying the stored
+  match history. It is cached per match and analysis version.
+
+### Visibility
+
+Only the two players of a match can open its analysis.
+
+- Each player sees their own decisions in full.
+- The opponent is shown as aggregates only.
+- Nobody else, for example on a profile page, can open a match's analysis.
+- Bot opponents of every level (including Easy and Medium, which
+  deliberately play weaker moves) are treated like human opponents.
+
+### Delivery iterations
+
+1. On demand: the analysis is computed when a match is selected in the
+   history.
+2. After game/match: the analysis is computed when a game or match ends and
+   shown to the players right away.
+3. Persisted: every match is analysed, and `PlayerStats` gains the analysis
+   attributes.
+4. Optional: backfill of matches played before iteration 3.
+
+## Definitions
+
+### Equity basis
+
+| Match type | Equity used for grading and luck | EMG | Cube stats |
+| --- | --- | --- | --- |
+| 5- and 7-point matches | match winning chances (MWC) via the Kazaross-XG2 match equity table, converted to EMG | yes | Backgammon only |
+| Cash game | cubeless money equity | no | no |
+
+- A cash game is money play: gammons and backgammons count, and the cube
+  multiplies the points.
+- **EMG conversion:** `ΔEMG = 2 × ΔMWC / (MWC_win − MWC_lose)`. `MWC_win` and
+  `MWC_lose` are the match winning chances after winning or losing a single
+  game at the current cube value from the current score
+  ([EMG](https://www.bkgm.com/gloss/lookup.cgi?equivalent+to+money+game+equity)).
+- Move candidates are ranked score-aware: by MWC in matches, and by cubeless
+  money equity in cash games. The Mars bot uses the same ranking.
+
+### Decisions
+
+- **Checker decision:** a roll with at least two distinct resulting
+  positions. Forced moves (zero or one distinct resulting position) are not
+  decisions.
+- **Cube decision** (5/7-point Backgammon only):
+  - every pre-roll position where the player may double (the cube is
+    centred or owned by the player, and no offer is pending);
+  - every take/pass response to a double.
+
+### Decision classes
+
+Thresholds are in EMG (cash games: money equity). They are configurable per
+game modus; every modus starts with the same values.
+
+| Class | Rule |
+| --- | --- |
+| Brilliant | the played move is the best move, at least 0.08 better than the second-best, and not the first choice at 1-ply (needs the 2-ply reference) |
+| Best | the played move is the best move |
+| Good | loss < 0.02 |
+| Error | 0.02 ≤ loss < 0.08 |
+| Blunder | loss ≥ 0.08 |
+
+Cube decisions use the same classes. A cube decision's loss is the
+difference between the best and the played action among no double,
+double/take and double/pass. These are cubeless match-equity values (see
+[Known limitations](#known-limitations)).
+
+### Reference strength
+
+- Default: 2-ply evaluation of every candidate. It is configurable, with
+  1-ply as the fallback. The default may change after the latency
+  measurement.
+- Luck is always evaluated at 1-ply.
+
+### Error rate
+
+`error rate = 1000 × Σ equity loss / number of decisions`, in milli-EMG (cash
+games: milli money equity). It counts checker and cube decisions together. The
+checker and cube error rates are also reported separately
+([error rate](https://bkgm.com/gloss/lookup.cgi?pat=error+rate)).
+
+### Luck
+
+- **Luck of a turn:** the equity after the best play of the actual roll,
+  minus the probability-weighted mean of that value over all 21 rolls
+  (doubles 1/36, other rolls 2/36). Values are evaluated at 1-ply from the
+  rolling player's perspective. A roll without a legal move uses the
+  unchanged position.
+- **Net luck** of a player: their luck sum minus the opponent's luck sum, in
+  MWC. Cash games convert money equity to the same scale with `netLuck / 2`.
+- **Luck factor:** `clamp(50 + 100 × netLuck, 0, 100)` %.
+  - 50 % means neutral dice.
+  - 100 % means the dice alone carried the player from 50 % to a win
+    (net luck +0.5 MWC).
+  - This mapping is a GammonX definition; the
+    [luck factor](https://www.bkgm.com/gloss/lookup.cgi?luck+factor) glossary
+    entry gives no percentage scale.
+
+### Analysis version
+
+Every analysis result carries a version string. It is made of the net name per
+game modus (from `training_net.dat.meta.json`), the reference ply and the
+thresholds version. Example: `Backgammon:td070.gen13-4-run3/2ply/t1`.
+
+- Cached results are keyed by match and version.
+- Persisted summaries store the version.
+
+## Statistics
+
+Shown per player for a game and for a match. The persisted all-time stats use
+the same values.
+
+- Rating change (Ranked only, after the match)
+- Error rate (total, checker, cube)
+- Luck factor
+- **Decision stats:** Brilliant, Best, Good, Error, Blunder, total decisions,
+  equity loss, MWC loss
+  ([MWC](https://www.bkgm.com/gloss/lookup.cgi?match+winning+chances)), EMG
+  (not for cash games)
+- **Cube stats** (Backgammon 5/7-point matches only): Best, Good, Error,
+  Blunder, decisions
+
+## Architecture
+
+| Responsibility | Project |
+| --- | --- |
+| Replay a MAT history into decision records | `GammonX.Engine` |
+| Evaluate candidates, grade decisions, luck, game summaries; endpoint `POST /api/analysis/game` with its own concurrency limit | `GammonX.Mars.NN`, `GammonX.Mars.Server` |
+| `AnalysisController`, the after-game worker and the cache | `GammonX.Server` |
+| Persist summaries and aggregate them into `PlayerStats` | `GammonX.Lambda`, `GammonX.DynamoDb` |
+| Shared contracts | `GammonX.Models` |
+
+- Live and stored analyses share one path: at game end, the in-memory game
+  history is serialized to MAT and analysed like a stored history.
+- Lambda does not call Mars. The game server or its analysis worker calls
+  Mars and enqueues the result for Lambda to store.
+- Mars shares its host with the live bot. Analyses run under a separate,
+  configurable concurrency limit (start: one game at a time), so bot moves
+  keep priority.
+- Latency target: 2–4 s per analysed game.
+
+## Known limitations
+
+These are accepted gaps of the current scope (future work):
+
+- **No cubeful equity:** cube errors are sized with cubeless match-equity
+  values (for example a Janowski model would be needed for cubeful values).
+- **Tavla and Tavli use the Kazaross-XG2 match equity table.** It assumes
+  Backgammon cube play, which these variants don't have; a cubeless table per
+  game modus would be more accurate.
+- **No Crawford rule:** neither the game nor the match equity table
+  distinguishes the Crawford game.
+- **Bot cube in cash games:** the Mars bot evaluates cash-game cube decisions
+  as a 1-point match. Cash games have no cube stats.
+- **Selective 2-ply** (2-ply only for the best 1-ply candidates) is not
+  supported.
+
+## Outlook
+
+Out of scope, but kept in mind for the data model: a blunder database per
+player. Players could revisit their positions or turn them into training
+cards for specific situations.

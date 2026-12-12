@@ -2,7 +2,11 @@
 - see changelog 
 
 ## Active
-- next
+- move analysis component
+- async game/match/rating stat processing by client
+    - prepare api gateway
+    - client side workflow
+    - match equity/stats after match :: win percentage to user
 
 ## TODO
 - signalR stateless support
@@ -12,7 +16,6 @@
 - move neural net inference to client
     - web assembly bridge?
     - AOT native bridge?
-- move analysis component
 - subscription support
     - steve?
 - client UI/UX
@@ -22,10 +25,6 @@
 ## Open Points
 - invite friend by link
 - leaderboard lambda?
-- async game/match/rating stat processing by client
-    - prepare api gateway
-    - client side workflow
-    - match equity/stats after match :: win percentage to user
 - enable dead letter queue
 - fifo queue for stats update
 - tavla hit and run rule?
@@ -41,7 +40,6 @@
 - auto move if only one legal move is available
 - game paused event
 - turn timer event (auto-pass, auto-ff, ff-on-timeout, bot-move)
-- analytics hook
 - blunder database > quiz (subscription)
 - hide pip count (option and in ranked mode)
 

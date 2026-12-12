@@ -17,7 +17,7 @@ Translated with DeepL.com (free version)
 
 This overview covers production assemblies only. Put code in the project that
 owns the responsibility, and use that project's namespace root with
-responsibility-specific subnamespaces.
+responsibility-specific sub namespaces.
 
 - **`GammonX.Engine`** (`GammonX.Engine.*`): game rules and state, legal move
   generation, dice services, and engine-level history. Also the precomputed
@@ -70,25 +70,16 @@ boundary; a namespace name alone does not determine the assembly. For example,
   common build information.
 - [`docs/`](docs/) contains the main system and operational documentation:
   - [`matchmaking-lobby.md`](docs/matchmaking-lobby.md) describes matchmaking
-    and lobby lifecycles for both local and distributed providers.
+    and lobby life cycles for both local and distributed providers.
   - [`disconnect.md`](docs/disconnect.md) describes SignalR connection and
     disconnect handling in both providers.
   - [`dynamodb-storage-table.md`](docs/dynamodb-storage-table.md) documents the
     durable storage table schema and access patterns.
   - [`dynamodb-cache-table.md`](docs/dynamodb-cache-table.md) documents the
     cache table schema, including tickets, lobbies, sessions, and deadlines.
-  - [`performance-cache-type.md`](docs/performance-cache-type.md) records the
-    LOCAL vs DISTRIBUTED cache-type performance baseline of the repository
-    stages.
-  - [`performance-eval-batching.md`](docs/performance-eval-batching.md)
-    records the batched 1-ply evaluation, the forward-pass cost per batch size
-    and thread count, and why the inference batch size stays at 32 rows.
-  - [`performance-inference-runtime.md`](docs/performance-inference-runtime.md)
-    records the TorchSharp vs ONNX Runtime performance baseline and decision
-    agreement of Mars neural evaluation.
-  - [`performance-move-generation.md`](docs/performance-move-generation.md)
-    records the allocation-free move generation, how its results are proven
-    identical, and its effect on a 2-ply evaluation.
+  - [`match-analysis.md`](docs/match-analysis.md) specifies the match
+    analysis: scope, decision grading, error rate, luck, statistics,
+    visibility and architecture.
   - [`poc/*.md`] contains temporary files, todos, implementation plans and specification which will be removed or migrated in the future. Do not relate to these documents.
 - [`src/GammonX/`](src/GammonX/) also contains subsystem-specific READMEs,
   including Lambda, performance tooling, Mars training, and individual Mars
@@ -213,7 +204,7 @@ boundary; a namespace name alone does not determine the assembly. For example,
 - only tests for types in a production assembly's root namespace (for example
   `GammonX.Models.GameResultModel`) and test infrastructure such as xUnit
   collection definitions or linked shared tests stay at the project root.
-- helpers go into `Utils/`, `Helper/`, `Stubs/`, `Data/` or `Testdata/`.
+- helpers go into `Utils/`, `Helper/`, `Stubs/`, `Data/` or `TestData/`.
 - avoid folder names that shadow types or namespaces used by the tests, for
   example `Hub` next to SignalR's `Hub` type; `GammonX.Server.Tests` uses
   `Hubs/` for its in-process hub and host tests.
