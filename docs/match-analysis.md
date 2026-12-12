@@ -187,6 +187,18 @@ the same values.
 
 - Live and stored analyses share one path: at game end, the in-memory game
   history is serialized to MAT and analysed like a stored history.
+- **Replay** (`GammonX.Engine.Analysis.MatchReplayService`, implemented):
+  - It replays a parsed MAT history from the initial position and records
+    every roll as a `CheckerDecisionRecord`, including forced rolls, which
+    luck needs.
+  - It records every cube action, and every pre-roll position with cube
+    access, as a `CubeDecisionRecord`. The analysis decides which records
+    count as decisions.
+  - The match score before each game comes from the preceding games and the
+    match length supplied by the caller (`null` for cash games). The match MAT
+    stores the number of games, not the match length.
+  - A history that cannot have been played (an illegal move, unused dice, a
+    cube action without access) is rejected with `InvalidDataException`.
 - Lambda does not call Mars. The game server or its analysis worker calls
   Mars and enqueues the result for Lambda to store.
 - Mars shares its host with the live bot. Analyses run under a separate,

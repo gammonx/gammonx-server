@@ -14,12 +14,27 @@ namespace GammonX.Models.History
 		HistoryFormat Format { get; }
 
 		/// <summary>
+		/// Gets the id of the game.
+		/// </summary>
+		Guid Id { get; }
+
+		/// <summary>
+		/// Gets the id of the player who plays the white checkers.
+		/// </summary>
+		Guid Player1Id { get; }
+
+		/// <summary>
+		/// Gets the id of the player who plays the black checkers.
+		/// </summary>
+		Guid Player2Id { get; }
+
+		/// <summary>
 		/// Gets the player id of the game winner.
 		/// </summary>
 		Guid Winner { get; }
 
 		/// <summary>
-		/// Gets the amount of points awared to the winner.
+		/// Gets the amount of points awarded to the winner.
 		/// </summary>
 		int Points { get; }
 

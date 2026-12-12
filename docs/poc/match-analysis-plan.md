@@ -83,25 +83,43 @@ and `git diff --check` is clean.
 
 ## Phase 1: Replay (GammonX.Engine)
 
-- [ ] `GammonX.Engine.Analysis` (new subnamespace):
+- [x] `GammonX.Engine.Analysis` (new subnamespace):
       `IMatchReplayService` / `MatchReplayService`.
-  - Input: `IParsedMatchHistory` or `IParsedGameHistory` + match context
-    (variant, type, match length, score before the game).
-  - Output per game: ordered `CheckerDecisionRecord` and `CubeDecisionRecord`.
+  - Input: `IParsedMatchHistory` + `int? matchLength` (`null` = money play),
+    or `IParsedGameHistory` + `GameReplayContext` (match length, points of
+    both players before the game). The match score of each game is derived
+    from the preceding games. The variant and type are not needed: the modus
+    is part of every game history. The match MAT `Length` is the number of
+    games, not the match length.
+  - Output per game (`GameReplay`): ordered `CheckerDecisionRecord` and
+    `CubeDecisionRecord`, plus the final board.
     - Checker decision: pre-move board contract, dice, played sequence, side,
-      turn number, forced flag (fewer than two distinct resulting positions).
-    - Cube decision: pre-roll board, cube value/owner, score, action taken
-      (no double / double / take / pass), only when the player had cube access.
+      turn index, cube state, score, number of distinct legal results,
+      `IsForced` (at most one distinct result). Every roll is recorded,
+      including rolls without a choice, because luck needs every roll.
+    - Cube decision: pre-roll board, cube value/owner and score before the
+      action, action (no double / double / take / pass).
   - "No double" decisions are derived for every pre-roll position with cube
-    access. Hits are derived from the replay.
-- [ ] Group single-checker `Move` events into one played sequence per `Roll`.
-- [ ] Map MAT `from/to` notation to engine indices for all five modi,
-      including bar, off, Plakoto pins and Fevga start points.
-- [ ] Tests (`GammonX.Engine.Tests/Analysis/`):
-  - parity: replaying a recorded game per modus reproduces the final board,
-    the bear-off counts and the result;
-  - sequence grouping and the forced flag;
-  - cube decision derivation (owner, value, access).
+    access, in every Backgammon game (cash included; the analysis filters
+    them). Hits are reproduced by the replay.
+- [x] Group single-checker `Move` events into one played sequence per `Roll`.
+- [x] Map MAT `from/to` notation to engine indices for all five modi: the MAT
+      parser already maps them; the replay applies them with `MoveCheckerTo`.
+- [x] Reject histories that cannot have been played: illegal moves, a final
+      turn position outside the legal results (for example unused dice), cube
+      actions without access, out of order or in modi without a cube
+      (`InvalidDataException`).
+- [x] `IParsedGameHistory` exposes `Id`, `Player1Id` and `Player2Id`.
+- [x] Fix the inverted `IDoublingCubeModel.DoublingCubeOwner` XML doc
+      (`true` = white owns the cube, as the code and `PositionKey` use it).
+- [x] Tests (`GammonX.Engine.Tests/Analysis/MatchReplayServiceTests`, 18
+      tests). Recorded fixtures are linked from `GammonX.Models.Tests/Data`.
+  - parity: the recorded Backgammon/Portes/Plakoto/Fevga games replay to their
+    recorded points;
+  - seeded self-play for all five modi (Tavla has no recorded fixture):
+    same final position and the same distinct-result counts and forced flags;
+  - cube decision derivation (owner, value, access) and the score per game;
+  - rejected illegal histories.
 
 **Done when:** the replay works for all five modi, the parity tests pass, and
 `GammonX.Engine.Tests` is green.
@@ -150,6 +168,9 @@ loss.
     - Brilliant = best move, ≥ 0.08 ahead of the second-best, and not the
       first choice at 1-ply (only at 2-ply);
     - the result keeps the top N candidates with their resulting boards.
+  - **Cube decision relevance:** decide which recorded "no double" decisions
+    count (for example only positions where a double is close), so trivial
+    early-game positions don't dilute the cube error rate.
   - **Cube decisions** (5/7-point backgammon only): grade the played action
     against the `noDouble` / `doubleTake` / `doublePass` values, using the
     same classes. Mark them as an approximation.
@@ -352,3 +373,5 @@ Decisions taken while writing this plan; confirm or adjust them.
 | 11 | Story and review are merged into `docs/match-analysis.md` and removed from `docs/poc/` | user decision; one canonical doc |
 | 12 | Luck factor is `clamp(50 + 100 × netLuck, 0, 100)` instead of the `50 + 50 × netLuck` confirmed in review R2.4 | correction: only the new factor maps "dice alone carried the player from 50 % to a win" (net luck +0.5 MWC) to 100 %, as R2.4 described it |
 | 13 | `docs/match-analysis.md` does not link this plan | AGENTS.md: documentation must not relate to `docs/poc/` |
+| 14 | The replay rejects illegal histories with `InvalidDataException` instead of skipping them | a decision that cannot be matched to a legal result cannot be graded; wrong grades are worse than a failed analysis |
+| 15 | The replay records every roll and every cube-access position; relevance filtering (forced moves, cash cube, trivial "no double") belongs to the analysis | the replay stays a faithful record; luck needs all rolls |

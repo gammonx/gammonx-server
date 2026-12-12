@@ -27,4 +27,9 @@
 	  <Using Include="Xunit" />
   </ItemGroup>
 
+  <ItemGroup>
+    <!-- recorded MAT histories are shared with the history parser tests -->
+    <None Include="..\GammonX.Models.Tests\Data\*History.txt" Link="Data\History\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
 </Project>
