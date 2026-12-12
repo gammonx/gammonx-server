@@ -89,8 +89,15 @@ Only the two players of a match can open its analysis.
   `MWC_lose` are the match winning chances after winning or losing a single
   game at the current cube value from the current score
   ([EMG](https://www.bkgm.com/gloss/lookup.cgi?equivalent+to+money+game+equity)).
-- Move candidates are ranked score-aware: by MWC in matches, and by cubeless
-  money equity in cash games. The Mars bot uses the same ranking.
+- Move candidates are ranked score-aware (implemented): by MWC in matches,
+  and by cubeless money equity in cash games. The Mars bot sends the score
+  (`pointsAwayPlayer`, `pointsAwayOpp` on `POST /api/eval/move`) only in 5-
+  and 7-point matches, so it uses the same ranking.
+- Cube decisions (implemented) are evaluated with the correct side on roll.
+  The net scores after-states, so a double is evaluated from the opponent's
+  after-state, inverted. A take/pass response is evaluated from the
+  responder's own after-state. A player without cube access is never advised
+  to double.
 
 ### Decisions
 

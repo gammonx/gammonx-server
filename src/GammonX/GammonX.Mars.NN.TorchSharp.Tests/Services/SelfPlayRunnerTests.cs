@@ -248,16 +248,16 @@ public class SelfPlayRunnerTests
                 PointsAwayOpp = isWhite ? 1 : 5
             };
 
-            var (shouldOffer, shouldTake) = await evalService.EvalCubeAsync(new FeatureEvalOptions
+            var cubeEval = await evalService.EvalCubeAsync(new FeatureEvalOptions
             {
                 EvalCubeRequest = evalCubePlayerReq,
                 IsWhite = evalCubePlayerReq.IsWhite,
                 TurnNumber = turnCount,
             }, TestContext.Current.CancellationToken);
-            Assert.NotEqual(CubeAction.Unknown, shouldOffer);
-            Assert.NotEqual(CubeAction.Unknown, shouldTake);
+            Assert.NotEqual(CubeAction.Unknown, cubeEval.ShouldOffer);
+            Assert.NotEqual(CubeAction.Unknown, cubeEval.ShouldTake);
 
-            if (shouldOffer == CubeAction.Double && board is IDoublingCubeModel cubeModel && cubeModel.CanOfferDoublingCube(isWhite))
+            if (cubeEval.ShouldOffer == CubeAction.Double && board is IDoublingCubeModel cubeModel && cubeModel.CanOfferDoublingCube(isWhite))
             {
                 doubleCount++;
 
@@ -274,23 +274,23 @@ public class SelfPlayRunnerTests
                     PointsAwayOpp = isWhite ? 1 : 5
                 };
 
-                var (shouldOfferOpp, shouldTakeOpp) = await evalService.EvalCubeAsync(new FeatureEvalOptions
+                var cubeEvalOpp = await evalService.EvalCubeAsync(new FeatureEvalOptions
                 {
                     EvalCubeRequest = evalCubeOppReq,
                     IsWhite = evalCubeOppReq.IsWhite,
                     TurnNumber = turnCount,
                 }, TestContext.Current.CancellationToken);
-                Assert.NotEqual(CubeAction.Unknown, shouldOfferOpp);
-                Assert.NotEqual(CubeAction.Unknown, shouldTakeOpp);
+                Assert.NotEqual(CubeAction.Unknown, cubeEvalOpp.ShouldOffer);
+                Assert.NotEqual(CubeAction.Unknown, cubeEvalOpp.ShouldTake);
 
-                if (shouldTakeOpp == CubeAction.Take)
+                if (cubeEvalOpp.ShouldTake == CubeAction.Take)
                 {
                     cubeModel.AcceptDoublingCubeOffer(!isWhite);
                     Assert.False(cubeModel.CanOfferDoublingCube(isWhite));
                     Assert.True(cubeModel.CanOfferDoublingCube(!isWhite));
 
                 }
-                else if (shouldTakeOpp == CubeAction.Pass)
+                else if (cubeEvalOpp.ShouldTake == CubeAction.Pass)
                 {
                     Assert.True(cubeModel.CanOfferDoublingCube(isWhite));
                 }
