@@ -48,6 +48,8 @@ namespace GammonX.DynamoDb.Items
                 OpponentRating = double.Parse(item["OpponentRating"].N, CultureInfo.InvariantCulture),
                 OpponentRatingDeviation = double.Parse(item["OpponentRatingDeviation"].N, CultureInfo.InvariantCulture),
                 OpponentSigma = double.Parse(item["OpponentSigma"].N, CultureInfo.InvariantCulture),
+                PostMatchRating = ReadOptionalNumber(item, "PostMatchRating"),
+                PostMatchRatingDeviation = ReadOptionalNumber(item, "PostMatchRatingDeviation"),
                 CreatedAt = DateTimeHelper.ParseUtc(item["CreatedAt"].S)
             };
             return ratingPeriodItem;
@@ -77,9 +79,29 @@ namespace GammonX.DynamoDb.Items
                 { "OpponentRating", new AttributeValue() { N = item.OpponentRating.ToString(CultureInfo.InvariantCulture) } },
                 { "OpponentRatingDeviation", new AttributeValue() { N = item.OpponentRatingDeviation.ToString(CultureInfo.InvariantCulture) } },
                 { "OpponentSigma", new AttributeValue() { N = item.OpponentSigma.ToString(CultureInfo.InvariantCulture) } },
+                { "PostMatchRating", WriteOptionalNumber(item.PostMatchRating) },
+                { "PostMatchRatingDeviation", WriteOptionalNumber(item.PostMatchRatingDeviation) },
                 { "CreatedAt", new AttributeValue { S = DateTimeHelper.FormatUtc(item.CreatedAt) } },
             };
             return itemDict;
+        }
+
+        private static double? ReadOptionalNumber(Dictionary<string, AttributeValue> item, string name)
+        {
+            // periods committed before the attribute existed have no value; null values are stored as NULL
+            if (!item.TryGetValue(name, out var value) || value.N is not string number)
+            {
+                return null;
+            }
+
+            return double.Parse(number, CultureInfo.InvariantCulture);
+        }
+
+        private static AttributeValue WriteOptionalNumber(double? value)
+        {
+            return value.HasValue
+                ? new AttributeValue { N = value.Value.ToString(CultureInfo.InvariantCulture) }
+                : new AttributeValue { NULL = true };
         }
     }
 }

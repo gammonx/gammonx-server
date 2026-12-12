@@ -140,6 +140,10 @@ namespace GammonX.DynamoDb.Services
             // we update the player rating
             currentPlayerRating.Rating = newRating;
             currentPlayerRating.RatingDeviation = newRatingDeviation;
+
+            // the period keeps this match's result, so its rating change stays correct after later matches
+            currentRatingPeriod.PostMatchRating = newRating;
+            currentRatingPeriod.PostMatchRatingDeviation = newRatingDeviation;
             currentPlayerRating.Sigma = updatedPlayerRating.Sigma;
 
             if (newRating > currentPlayerRating.HighestRating)

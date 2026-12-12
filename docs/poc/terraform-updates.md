@@ -45,3 +45,7 @@
     - ANALYSIS__SEARCH_DEPTH=TwoPly
     - ANALYSIS__QUEUE_TIMEOUT_SECONDS=30
     - ANALYSIS__TOP_CANDIDATE_COUNT=5
+
+## Lambda/API Gateway
+- api gateway: `GET /players/{id}/matches` (match listing) and `GET /matches/{id}/history` (stored match history) routed to the storage lambda, with the same authorization as `GET /players/{id}/games`
+- game service task role policy allow `execute-api:Invoke` on `.../GET/players/*/matches` and `.../GET/matches/*/history` if the game service calls the API with `AWS_IAM`

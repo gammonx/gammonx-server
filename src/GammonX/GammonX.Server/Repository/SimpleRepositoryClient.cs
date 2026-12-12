@@ -23,5 +23,17 @@ namespace GammonX.Server.Repository
         {
             return Task.FromResult<PlayerGamesResponseContract?>(null);
         }
+
+        // <inheritdoc />
+        public Task<PlayerMatchesResponseContract?> GetPlayerMatchesAsync(Guid playerId, int limit, string? cursor, CancellationToken cancellationToken)
+        {
+            return Task.FromResult<PlayerMatchesResponseContract?>(null);
+        }
+
+        // <inheritdoc />
+        public Task<MatchHistoryResponseContract?> GetMatchHistoryAsync(Guid matchId, CancellationToken cancellationToken)
+        {
+            return Task.FromResult<MatchHistoryResponseContract?>(null);
+        }
     }
 }

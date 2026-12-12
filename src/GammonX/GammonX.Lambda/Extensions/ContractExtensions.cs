@@ -133,6 +133,28 @@ namespace GammonX.Lambda.Extensions
             };
         }
 
+        /// <summary>
+        /// Converts a stored match of a player into its summary for the match listing.
+        /// </summary>
+        /// <param name="item">The match item of the player.</param>
+        /// <returns>The match summary.</returns>
+        public static MatchSummaryContract ToMatchSummary(this MatchItem item)
+        {
+            return new MatchSummaryContract
+            {
+                Id = item.Id,
+                Variant = item.Variant,
+                Type = item.Type,
+                Modus = item.Modus,
+                BotLevel = item.BotLevel,
+                Result = item.Result,
+                Points = item.Points,
+                Length = item.Length,
+                StartedAt = item.StartedAt,
+                EndedAt = item.EndedAt,
+            };
+        }
+
         private static double AvgPipesLeft(this MatchRecordContract contract)
 		{
 			var lostGames = GetGames(contract).Where(game => game.PipesLeft > 0).ToList();
