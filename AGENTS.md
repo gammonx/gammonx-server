@@ -119,9 +119,11 @@ boundary; a namespace name alone does not determine the assembly. For example,
 `dotnet test src/GammonX/GammonX.Engine.Tests/GammonX.Engine.Tests.csproj --filter "FullyQualifiedName~MoveGenerationCancellationTests"`
 - run one area of the integration tests
 `dotnet test src/GammonX/GammonX.Integration.Tests/GammonX.Integration.Tests.csproj --filter "FullyQualifiedName~GammonX.Integration.Tests.Distributed"`
-- run the fast test suite (every test project except `GammonX.Integration.Tests`;
-  needs no running services)
-`dotnet test src/GammonX/GammonX.sln --filter "FullyQualifiedName!~GammonX.Integration.Tests"`
+- run the fast test suite (every test project except `GammonX.Integration.Tests`,
+  which the solution filter leaves out entirely; needs no running services)
+`dotnet test src/GammonX/GammonX.FastTests.slnf`
+  - add every new production or test project except integration test projects
+    to `src/GammonX/GammonX.FastTests.slnf`
 - run the full test suite only on demand or after the user approved it:
   1. check that Docker is running
   `docker info`
