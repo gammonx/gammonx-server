@@ -21,6 +21,8 @@ internal static class NeuralCommands
                 nn feature-parity --write PATH | --check PATH
                 nn movegen-parity --write PATH | --check PATH
                 nn cpu-tuning --baseline-threads N [--output-dir PATH] [--backend torchsharp|onnx]
+                nn analysis [--games N] [--parallelism N] [--backend torchsharp|onnx]
+                nn analysis-match [--match-length N] [--parallelism N] [--backend torchsharp|onnx]
 
                 --backend defaults to GAMMONX_PERF_BACKEND, then torchsharp. Intra-op threads of both
                 backends follow MKL_NUM_THREADS, then OMP_NUM_THREADS.
@@ -74,6 +76,8 @@ internal static class NeuralCommands
                     options.ContainsKey("--write")),
                 "compare-backends" => benchmark.CompareBackends(),
                 "cpu-tuning" => new CpuTuningStudy(CreateStudy(command, options, backend, cancellation.Token)).RunAsync(Positive(options, "--baseline-threads")),
+                "analysis" => benchmark.MeasureGameAnalysis(Positive(options, "--games", 1), Positive(options, "--parallelism", 2)),
+                "analysis-match" => benchmark.MeasureMatchAnalysis(Positive(options, "--match-length", 7), Positive(options, "--parallelism", 2)),
                 _ => throw new ArgumentException($"Unknown neural benchmark: {command}")
             });
             return 0;
@@ -152,6 +156,8 @@ internal static class NeuralCommands
             "inference" or "cpu-case" or "forward-sweep" => ["--backend"],
             "feature-parity" or "movegen-parity" => ["--write", "--check"],
             "cpu-tuning" => ["--baseline-threads", "--output-dir", "--backend"],
+            "analysis" => ["--games", "--parallelism", "--backend"],
+            "analysis-match" => ["--match-length", "--parallelism", "--backend"],
             _ => []
         };
         var options = new Dictionary<string, string>(StringComparer.Ordinal);

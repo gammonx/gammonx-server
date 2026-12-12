@@ -34,4 +34,14 @@
 - LOG_LEVEL__MICROSOFTASPNETCORE=Warn
 
 ## Mars Service
-- contaimer image changed to `Linux/ARM64` (onnx supports it) > task update
+- container image changed to `Linux/ARM64` (onnx supports it) > task update
+
+# New (12.12.2026)
+
+## Mars Service
+- optional env variables of the analysis endpoint (defaults in code)
+    - ANALYSIS__MAX_CONCURRENT_GAMES=1
+    - ANALYSIS__MAX_DEGREE_OF_PARALLELISM=2
+    - ANALYSIS__SEARCH_DEPTH=TwoPly
+    - ANALYSIS__QUEUE_TIMEOUT_SECONDS=30
+    - ANALYSIS__TOP_CANDIDATE_COUNT=5

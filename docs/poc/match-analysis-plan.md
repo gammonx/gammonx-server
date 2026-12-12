@@ -225,29 +225,57 @@ and `git diff --check` is clean.
 
 ## Phase 4: Mars.Server endpoint, limiter, measurement
 
-- [ ] `POST /api/analysis/game` in a new `AnalysisController`.
-  - Request: game MAT + match context (variant, type, match length, score
-    before the game, player ids/colours).
-  - Response: per-decision results, game summaries for both players, version.
-- [ ] Concurrency limiter (`SemaphoreSlim`): it bounds analyses only, never
-      bot endpoints. When the queue is full, return `503` with
-      `Retry-After`.
-- [ ] Configuration (new `ANALYSIS` section; env vars in `.env` templates and
-      `terraform-updates.md`):
-  - `ANALYSIS__MAX_CONCURRENT_GAMES=1`;
-  - `ANALYSIS__MAX_DEGREE_OF_PARALLELISM=2` (decisions within one game);
-  - `ANALYSIS__SEARCH_DEPTH=TwoPly`;
-  - `ANALYSIS__QUEUE_TIMEOUT_SECONDS`.
-- [ ] Endpoint tests in `GammonX.Mars.Server.Tests` (`WebApplicationFactory`).
-- [ ] Measurement (approval needed): per-game wall/CPU time at 1-ply and
-      2-ply on 2 and 3 vCPUs, plus bot move latency during a concurrent
-      analysis.
-  - Extend `GammonX.Server.Performance` with an `nn analysis` stage.
-  - Pin the run to CPUs 2–9 on the dev laptop.
-  - Record the results in a performance doc.
-- [ ] Decide the default ply from the measurement. If 2-ply exceeds 4 s per
-      game, use 1-ply as the default, keep 2-ply configurable, and log the
-      decision.
+- [x] `POST /api/analysis/game` in a new Mars `AnalysisController`.
+  - Request (`AnalyzeGameRequestContract`, in `GammonX.Models`): `history`
+    is the base64 GZip MAT text of one game (the binary encoding of the
+    stored history items, about 1–1.3 KB per game), plus `matchLength` (null
+    = cash) and the score before the game.
+  - Response (`GameAnalysisPayload`): version, both player summaries, and
+    per-decision results.
+    - Checker decisions: dice, luck, top candidates.
+    - Cube decisions: action, best action, cube equities.
+    - Null fields are omitted. Positions are not returned; they are reproduced
+      by replay.
+  - Decoding and replay run before a slot is taken, so invalid histories
+    answer 400 at once.
+- [x] `POST /api/analysis/match` (added): analyses every game of a stored
+      match history (base64 GZip MAT of the whole match).
+  - The scores come from `ReplayMatch`.
+  - The response holds the per-game payloads plus both players' combined
+    summaries (`MatchAnalysisPayload`).
+  - Each game takes its own slot (decision 27).
+- [x] Concurrency limiter (`AnalysisLimiter`, `SemaphoreSlim`): only the
+      analysis endpoint takes a slot. When no slot is free within the queue
+      timeout, it answers `503` with `Retry-After`.
+- [x] Configuration (section `ANALYSIS`, defaults in code):
+      `MAX_CONCURRENT_GAMES=1`, `MAX_DEGREE_OF_PARALLELISM=2`,
+      `SEARCH_DEPTH=TwoPly`, `QUEUE_TIMEOUT_SECONDS=30`,
+      `TOP_CANDIDATE_COUNT=5`.
+  - Documented in `docs/match-analysis.md` and `terraform-updates.md`.
+  - Listed in the Mars `.env` template and `.env.local` with the default
+    values. DotNetEnv loads them into process variables, so the endpoint
+    tests override the options with `PostConfigure` instead of settings.
+- [x] The net names for the analysis version come from the embedded ONNX
+      metadata (`BatchedNeuralEvalService.Metadata`).
+- [x] Endpoint tests in `GammonX.Mars.Server.Tests/Controllers/AnalysisControllerTests`
+      (real nets at 1-ply): analysis of a compressed history, undecodable
+      and illegal histories → 400, busy → 503 with `Retry-After`.
+- [x] `nn analysis` stage in `GammonX.Server.Performance`:
+  - plays seeded 1-ply self-play games per modus;
+  - analyses them at 1-ply and 2-ply;
+  - reports wall/CPU time, decisions and the history size.
+- [x] Measurement: `nn analysis` (Release, ONNX, CPUs 2–9) with
+      `--parallelism 2` and 3.
+  - 1-ply: 0.3–1.0 s per game.
+  - 2-ply: 3.5–4.2 s for Backgammon/Tavla/Portes, 12–16 s for
+    Plakoto/Fevga.
+  - Recorded in `docs/match-analysis.md#performance`.
+- [x] Default depth: 1-ply (`ANALYSIS__SEARCH_DEPTH=OnePly`); 2-ply stays
+      configurable (decision 26).
+- [x] Match benchmark `nn analysis-match` (7-point self-play matches).
+  - 1-ply: 2.6–4.1 s per match (5–12 games).
+  - 2-ply: about 45 s per match.
+  - Recorded in `docs/match-analysis.md#performance`.
 
 **Done when:** the endpoint and limiter tests pass, the measurement is
 recorded, and the default ply is decided.
@@ -414,3 +442,5 @@ Decisions taken while writing this plan; confirm or adjust them.
 | 23 | The fast suite runs through `GammonX.FastTests.slnf`, which leaves out `GammonX.Integration.Tests` | user decision; a test-name filter still builds and starts the integration project |
 | 24 | `EndGameAndMatchIntegrationTests` and `CommitConflictRetryIntegrationTests` stay in `GammonX.Server.Tests` | user rule: no new references for a move. The integration project would need `Microsoft.AspNetCore.Mvc.Testing` and three linked helpers. |
 | 25 | `GammonModelsAgreeAcrossBatchSizes` stays in `GammonX.Mars.NN.TorchSharp.Tests` | user rule: no new references for a move. The performance tests compile into `GammonX.Mars.NN.Tests`, which has no TorchSharp reference. |
+| 26 | The analysis defaults to 1-ply | the plan's rule: 2-ply takes more than 4 s per game (Plakoto/Fevga 12–16 s). A third parallel decision gains only 10–15 %. With 1-ply, no move is graded Brilliant. |
+| 27 | The match endpoint takes one analysis slot per game, not one for the whole match | a latency-sensitive single-game request (the quick analysis after a game) can run between the games of a long match analysis; a match whose game finds no free slot answers 503 as a whole |

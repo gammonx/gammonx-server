@@ -164,9 +164,11 @@ approximations of cubeful values; see [Cube equity](#cube-equity-cube-efficiency
 
 ### Reference strength
 
-- Default: 2-ply evaluation of every candidate. It is configurable, with
-  1-ply as the fallback. The default may change after the latency
-  measurement.
+- Default: 1-ply evaluation of every candidate. 2-ply can be configured
+  (`ANALYSIS__SEARCH_DEPTH=TwoPly`), but misses the latency target; see
+  [Performance](#performance).
+- Brilliant needs the 2-ply reference, so the 1-ply default grades no move as
+  Brilliant.
 - Luck is always evaluated at 1-ply.
 
 ### Error rate
@@ -247,6 +249,120 @@ the same values.
   configurable concurrency limit (start: one game at a time), so bot moves
   keep priority.
 - Latency target: 2–4 s per analysed game.
+
+## Analysis endpoint (Mars)
+
+`POST /api/analysis/game` on the Mars server analyses one game (implemented).
+
+Request (`AnalyzeGameRequestContract`):
+
+```json
+{
+  "history": "<base64 of the GZip-compressed MAT text of one game>",
+  "format": 0,
+  "matchLength": 7,
+  "whitePoints": 2,
+  "blackPoints": 4
+}
+```
+
+- `history` uses the binary encoding of the stored history items
+  (`MATParser.EncodeBinary`, see
+  [dynamodb-storage-table.md](dynamodb-storage-table.md)). A stored game
+  history is passed on without decoding. The recorded test games (3.5–5.7 KB
+  of MAT text) take 1.0–1.3 KB as base64.
+- `format` is `MAT` (0).
+- `matchLength` is `null` for cash games. `whitePoints` and `blackPoints`
+  are the score before the game.
+
+Response: `ResponseContract<GameAnalysisPayload>` with:
+
+- `gameId`, `modus`, `version`;
+- `white` and `black`: `PlayerAnalysisSummaryContract`;
+- `decisions` in chronological order. Each decision has `kind`, `turnIndex`,
+  `isWhite`, `counted`, `class`, `loss` and `mwcLoss`.
+  - Checker decisions add `dice`, `luck` and `candidates`, where each
+    candidate has `moves`, `value`, `loss` and `played`.
+  - Cube decisions add `action`, `bestAction` and the `cube` equities.
+  - Positions are not included; they are reproduced by replaying the history
+    up to `turnIndex`.
+
+`POST /api/analysis/match` analyses every game of a match (implemented).
+
+- Request (`AnalyzeMatchRequestContract`): `history` holds the base64 GZip MAT
+  of the whole match, the binary encoding of the stored match history item,
+  plus `format` and `matchLength` (`null` for cash games).
+- The score before each game is derived from the preceding games.
+- Response (`MatchAnalysisPayload`):
+  - `matchId`;
+  - `white` and `black`: the player summaries combined over all games;
+  - `games`: one `GameAnalysisPayload` per game, in the order played.
+- Each game takes its own analysis slot. A single-game request, such as the
+  quick analysis after a game, can therefore run between the games of a
+  match analysis. If no slot becomes free for one of the games, the whole
+  request answers 503.
+
+| Status | Code | When |
+| --- | --- | --- |
+| 200 | `OK` | analysed |
+| 400 | `INVALID_HISTORY` | the history cannot be decoded or replayed (illegal move, unused dice, cube action without access) |
+| 503 | `ANALYSIS_BUSY` | no analysis slot became free within the queue timeout; `Retry-After` gives the timeout in seconds |
+
+Configuration (section `ANALYSIS`, environment variables `ANALYSIS__*`;
+defaults in `AnalysisServiceOptions`, listed in the Mars `.env` template):
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `ANALYSIS__MAX_CONCURRENT_GAMES` | `1` | games analysed at the same time |
+| `ANALYSIS__MAX_DEGREE_OF_PARALLELISM` | `2` | decisions of one game analysed in parallel |
+| `ANALYSIS__SEARCH_DEPTH` | `OnePly` | reference depth, `OnePly` or `TwoPly` |
+| `ANALYSIS__QUEUE_TIMEOUT_SECONDS` | `30` | wait for a free slot before answering 503 |
+| `ANALYSIS__TOP_CANDIDATE_COUNT` | `5` | best candidates returned per checker decision |
+
+Only this endpoint takes an analysis slot. The bot endpoints (`/api/eval/*`)
+are never limited, so live bot moves keep priority.
+
+### Performance
+
+Measured on 2026-12-12 with `nn analysis` in `GammonX.Server.Performance`:
+- Release build, ONNX Runtime with one intra-op thread, dev laptop pinned to
+  CPUs 2–9 (`GAMMONX_PERF_AFFINITY=3FC`);
+- one seeded 1-ply self-play game per modus, analysed at a 7-point match
+  score, luck included;
+- 2 decisions in parallel.
+
+| Modus | Turns | 1-ply wall / CPU | 2-ply wall / CPU | Base64 history |
+| --- | --- | --- | --- | --- |
+| Backgammon | 61 | 0.39 s / 0.48 s | 4.1 s / 5.5 s | 1,052 B |
+| Tavla | 61 | 0.32 s / 0.38 s | 3.8 s / 5.1 s | 1,044 B |
+| Portes | 61 | 0.33 s / 0.36 s | 4.2 s / 5.8 s | 1,044 B |
+| Plakoto | 106 | 0.80 s / 0.86 s | 13.9 s / 17.6 s | 1,376 B |
+| Fevga | 97 | 0.98 s / 1.23 s | 15.7 s / 20.7 s | 1,360 B |
+
+- 1-ply stays within the 2–4 s target; 2-ply misses it for every modus.
+- With 3 decisions in parallel, 2-ply is only 10–15 % faster (Backgammon
+  3.6 s, Fevga 13.8 s). All forward passes go through one inference worker,
+  so CPU time is only about 1.3× the wall time.
+- Self-play games are shorter than many human games. The production host
+  (2–3 burst vCPUs) is slower than the pinned dev cores.
+
+Whole matches (`nn analysis-match`, same setup, 7-point matches):
+- one seeded 1-ply self-play match per variant, without doubling cube;
+- analysed game by game like `POST /api/analysis/match`.
+
+| Variant | Games | Turns | 1-ply wall / CPU | 2-ply wall / CPU | Base64 history |
+| --- | --- | --- | --- | --- | --- |
+| Backgammon | 12 | 698 | 4.1 s / 5.4 s | 45.2 s / 55.5 s | 7,296 B |
+| Tavla | 12 | 698 | 3.3 s / 4.0 s | 44.7 s / 50.7 s | 7,296 B |
+| Tavli (Portes, Plakoto, Fevga) | 5 | 393 | 2.6 s / 3.1 s | 45.6 s / 54.5 s | 4,520 B |
+
+- At 1-ply a whole 7-point match takes 3–4 s, about 0.3–0.5 s per game.
+- At 2-ply it takes about 45 s, so 2-ply match analysis only fits a background
+  job (iteration 3), not an on-demand request.
+- The self-play matches have no doubling cube and mostly single-point games,
+  so they are longer than typical cube matches.
+- Backgammon and Tavla played the same games: same seeds, the same starting
+  position, and the same net (`td070.gen13-4-run3`) for both modi.
 
 ## Known limitations
 

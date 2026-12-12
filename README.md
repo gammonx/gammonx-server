@@ -21,7 +21,7 @@ Self-trained neural net AI for supported game modi. Feature extraction converts 
 - **Mars.NN** — feature extraction, evaluation services and the runtime-independent batching inference service
 - **Mars.NN.TorchSharp** — TorchSharp nets and inference backend
 - **Mars.NN.Onnx** — ONNX Runtime inference backend for models converted with [mars-onnx-export](scripts/mars-onnx-export/README.md)
-- **Mars.Server** — lightweight ASP.NET Core inference server (`POST /api/eval/board`, `POST /api/eval/move`, `POST /api/eval/cube`)
+- **Mars.Server** — lightweight ASP.NET Core inference server (`POST /api/eval/board`, `POST /api/eval/move`, `POST /api/eval/cube`, `POST /api/analysis/game`, `POST /api/analysis/match`)
 - **Mars.Training** — self-play data generation and supervised training
 
 ## AWS Integrations
