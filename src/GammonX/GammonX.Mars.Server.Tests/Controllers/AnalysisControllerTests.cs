@@ -57,6 +57,24 @@ public class AnalysisControllerTests : IClassFixture<WebApplicationFactory<Progr
     }
 
     [Fact]
+    public async Task TheVersionNamesEveryGameModusWithItsNetAndDepth()
+    {
+        // Arrange
+        using var client = _factory.CreateClient();
+
+        // Act
+        var response = await client.GetAsync("api/analysis/version", TestContext.Current.CancellationToken);
+
+        // Assert
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var json = await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
+        var payload = JsonConvert.DeserializeObject<ResponseContract<AnalysisVersionPayload>>(json)!.Payload;
+        var versions = payload.Version.Split(';');
+        Assert.Equal(["Backgammon", "Tavla", "Portes", "Plakoto", "Fevga"], versions.Select(version => version.Split(':')[0]));
+        Assert.All(versions, version => Assert.Contains("/1ply/", version));
+    }
+
+    [Fact]
     public async Task AGameIsAnalysedFromItsCompressedHistory()
     {
         // Arrange

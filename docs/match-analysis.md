@@ -225,7 +225,8 @@ the same values.
 | --- | --- |
 | Replay a MAT history into decision records | `GammonX.Engine` |
 | Evaluate candidates, grade decisions, luck, game summaries; endpoint `POST /api/analysis/game` with its own concurrency limit | `GammonX.Mars.NN`, `GammonX.Mars.Server` |
-| `AnalysisController`, the after-game worker and the cache | `GammonX.Server` |
+| On-demand `AnalysisController` and the analysis cache (implemented); the after-game worker | `GammonX.Server` |
+| Analysis cache items for the DISTRIBUTED cache type (`POST /analysis/{get\|put}`, implemented) | `GammonX.Lambda`, `GammonX.DynamoDb`; see [dynamodb-cache-table.md](dynamodb-cache-table.md) |
 | Persist summaries and aggregate them into `PlayerStats` | `GammonX.Lambda`, `GammonX.DynamoDb` |
 | Read storage: match listing (`GET /players/{id}/matches`, read by the app client directly), match history (`GET /matches/{id}/history`, game service only), rating change per match (implemented) | `GammonX.Lambda`, `GammonX.DynamoDb`; see [dynamodb-storage-table.md](dynamodb-storage-table.md) |
 | Shared contracts | `GammonX.Models` |
@@ -320,8 +321,13 @@ defaults in `AnalysisServiceOptions`, listed in the Mars `.env` template):
 | `ANALYSIS__QUEUE_TIMEOUT_SECONDS` | `30` | wait for a free slot before answering 503 |
 | `ANALYSIS__TOP_CANDIDATE_COUNT` | `5` | best candidates returned per checker decision |
 
-Only this endpoint takes an analysis slot. The bot endpoints (`/api/eval/*`)
-are never limited, so live bot moves keep priority.
+Only the analysis endpoints take an analysis slot. The bot endpoints
+(`/api/eval/*`) are never limited, so live bot moves keep priority.
+
+`GET /api/analysis/version` returns the analysis version the server grades
+with (`AnalysisVersionPayload.version`, implemented): the
+[analysis versions](#analysis-version) of all game modi, ordered by game modus
+and joined with `;`. The game server keys cached analyses with it.
 
 ### Performance
 
@@ -365,6 +371,60 @@ Whole matches (`nn analysis-match`, same setup, 7-point matches):
 - Backgammon and Tavla played the same games: same seeds, the same starting
   position, and the same net (`td070.gen13-4-run3`) for both modi.
 
+## Analysis API (game server)
+
+The game server serves the on-demand analysis (iteration 1, implemented) to
+the two players of a match. The app client lists its matches directly from
+the storage API (`GET /players/{id}/matches`) and opens one here.
+
+| Route | Answer |
+| --- | --- |
+| `GET api/analysis/matches/{matchId}?playerId=` | `MatchAnalysisViewPayload`: both players' summaries, their rating changes (Ranked only, `null` until the rating is calculated) and the summaries of every game, without decisions |
+| `GET api/analysis/matches/{matchId}/games/{gameId}?playerId=` | `GameAnalysisPayload` of the game with both players' summaries and the caller's decisions only |
+
+- `playerId` names the caller. It must match the signed-in player (the
+  development policy accepts anonymous callers), and the player must have
+  played the match.
+- **Flow:**
+  1. the game server reads the stored history and the match context
+     (`GET /matches/{id}/history`), and checks the players before anything
+     else;
+  2. it reads the [analysis version](#analysis-version) of the analysis
+     service, kept for 5 minutes;
+  3. it returns the cached analysis of that match and version;
+  4. otherwise it starts `POST /api/analysis/match` in the background and
+     answers `202`. Further requests for the match join that run.
+- The analysis service is reached through `IMatchAnalysisClient`;
+  `MarsAnalysisClient` implements it with the Mars endpoints above. Another
+  neural net service can replace it if it returns `MatchAnalysisPayload` and
+  changes its version whenever its grading changes.
+- A finished run keeps answering for one minute, so both players are served
+  even if the analysis could not be cached. A failed run is reported to one
+  request; the next request starts a new run.
+- **Cache:** one entry per match and version holds the analysis of both
+  players; the visibility rules are applied per answer. It is kept for 24
+  hours:
+  - `LOCAL`: in process memory, at most 100 matches;
+  - `DISTRIBUTED`: in the cache table through `POST /analysis/{get|put}`, as
+    GZip JSON. An analysis above 350 KB compressed is not cached.
+
+| Status | Code | When |
+| --- | --- | --- |
+| 200 | `OK` | the analysis is ready |
+| 202 | `ANALYSIS_PENDING` | the analysis is running; `Retry-After: 2` |
+| 403 | | the caller is not the signed-in player or did not play the match |
+| 404 | `NO_HISTORY` | no history is stored for the match |
+| 404 | `GAME_NOT_FOUND` | the match has no game with the given id (game route) |
+| 422 | `INVALID_HISTORY` | Mars cannot replay the stored history |
+| 503 | `ANALYSIS_UNAVAILABLE` | the storage API or Mars failed, is busy or timed out; `Retry-After` gives the wait in seconds |
+
+Configuration (section `BOT_SERVICE`):
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `BOT_SERVICE__ANALYSIS_TIMEOUT_SECONDS` | `120` | timeout of one Mars match analysis, separate from the bot move timeout `BOT_SERVICE__TIMEOUT_SECONDS` |
+| `REPOSITORY__REGION` | none | signs the storage requests with SigV4; required where API Gateway authorizes `GET /matches/{id}/history` with `AWS_IAM` |
+
 ## Known limitations
 
 These are accepted gaps of the current scope (future work):
@@ -385,6 +445,9 @@ These are accepted gaps of the current scope (future work):
   as a 1-point match. Cash games have no cube stats.
 - **Selective 2-ply** (2-ply only for the best 1-ply candidates) is not
   supported.
+- **Running analyses are tracked per game server instance:** two instances
+  can analyse the same match at the same time; the shared cache keeps this
+  rare.
 
 ## Outlook
 

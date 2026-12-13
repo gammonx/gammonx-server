@@ -369,6 +369,13 @@ history items are not indexed by `GSI1`.
 - `GET /matches/{id}/history` (Lambda `GetMatchHistoryHandler`): reads
   `PK = MATCH#888` and `SK = HISTORY`. A missing history returns
   `Found = false`.
+- The response also carries the match context of the analysis, with or
+  without a history:
+  - `Variant`, `Modus` and `Type`, and `Players` from the match items
+    (`PK = MATCH#888`, `SK` begins with `DETAILS#`);
+  - per player of a ranked match, `RatingChange` from the rating period of
+    the match (`PK = PLAYER#123`, `SK = MATCH#{variant}#{type}#{modus}#888`).
+    It is `null` until the rating is calculated.
 - Only the game service reads this route (`AWS_IAM`); app clients list their
   matches with `GET /players/{id}/matches` and request analyses from the game
   service, which checks that the caller played the match.

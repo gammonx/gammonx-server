@@ -9,8 +9,8 @@ using Amazon.Runtime;
 namespace GammonX.Server.Services;
 
 /// <summary>
-/// Signs cache API requests with AWS Signature Version 4 so that API Gateway can restrict the
-/// <c>lobby</c> and <c>session</c> routes to the game service's IAM identity.
+/// Signs cache and storage API requests with AWS Signature Version 4 so that API Gateway can restrict the
+/// <c>lobby</c>, <c>session</c> and <c>analysis</c> cache routes and the match history route to the game service's IAM identity.
 /// </summary>
 /// <remarks>
 /// The <c>X-GammonX-Player</c> header is part of the signature. Lambda trusts that header only

@@ -36,6 +36,11 @@ public sealed class GameAnalyzer
     }
 
     /// <summary>
+    /// Gets the analysis version of every game modus this analyzer grades; see <see cref="AnalysisOptions.CreateVersion()"/>.
+    /// </summary>
+    public string Version => _options.CreateVersion();
+
+    /// <summary>
     /// Analyses every decision of a replayed game.
     /// </summary>
     /// <param name="game">The replayed game.</param>

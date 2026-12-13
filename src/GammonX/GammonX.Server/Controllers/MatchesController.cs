@@ -2,13 +2,12 @@
 using GammonX.Models.Enums;
 
 using GammonX.Server.Contracts;
+using GammonX.Server.Extensions;
 using GammonX.Server.Models;
 using GammonX.Server.Services;
 
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
-
-using System.Security.Claims;
 
 namespace GammonX.Server.Controllers
 {
@@ -38,7 +37,7 @@ namespace GammonX.Server.Controllers
                 var queueKey = new QueueKey(req.MatchVariant, req.MatchModus, req.MatchType, req.BotLevel ?? BotLevel.Unknown);
                 var matchMakingService = _serviceProvider.GetRequiredKeyedService<IMatchmakingService>(queueKey.MatchModus);
 
-                if (!IsCaller(req.PlayerId))
+                if (!HttpContext.IsCaller(req.PlayerId))
                 {
                     return Forbid();
                 }
@@ -62,7 +61,7 @@ namespace GammonX.Server.Controllers
             try
             {
                 var matchMakingService = _serviceProvider.GetRequiredKeyedService<IMatchmakingService>(req.MatchModus);
-                if (!IsCaller(req.PlayerId))
+                if (!HttpContext.IsCaller(req.PlayerId))
                 {
                     return Forbid();
                 }
@@ -116,7 +115,7 @@ namespace GammonX.Server.Controllers
             {
                 var matchMakingService = _serviceProvider.GetRequiredKeyedService<IMatchmakingService>(req.MatchModus);
                 // A missing pending entry can already have a published lobby under the same ID.
-                if (!IsCaller(req.PlayerId))
+                if (!HttpContext.IsCaller(req.PlayerId))
                 {
                     return Forbid();
                 }
@@ -160,20 +159,6 @@ namespace GammonX.Server.Controllers
         private static RequestTicketPayload Matched(Guid matchId)
         {
             return new() { MatchId = matchId, Status = TicketStatus.OpponentFound };
-        }
-
-        private bool IsCaller(Guid playerId)
-        {
-            var user = HttpContext.User;
-            if (user.Identity?.IsAuthenticated != true)
-            {
-                // The development policy permits callers without a signed-in identity.
-                return true;
-            }
-
-            var claim = user.FindFirst("playerId") ?? user.FindFirst(ClaimTypes.NameIdentifier) ?? user.FindFirst("sub");
-
-            return Guid.TryParse(claim?.Value, out var caller) && caller == playerId;
         }
     }
 }

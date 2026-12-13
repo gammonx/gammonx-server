@@ -8,7 +8,8 @@
 - `AWS__CACHE_TYPE` selects `LOCAL` (default) or `DISTRIBUTED` and must match
   the game service's `GAME_SERVICE__CACHE_TYPE`.
   - `LOCAL` ignores `AWS__DYNAMODB_CACHE_TABLENAME` and does not register the
-    `/lobby/{operation}` and `/session/{operation}` routes; they return HTTP 404.
+    `/lobby/{operation}`, `/session/{operation}` and `/analysis/{operation}`
+    routes; they return HTTP 404.
   - `DISTRIBUTED` requires `AWS__DYNAMODB_CACHE_TABLENAME` and serves the cache
     API below. Startup fails without the table name.
 - Tables are only created on cold start against a local DynamoDB endpoint
@@ -19,7 +20,9 @@
   [cache](../../../docs/dynamodb-cache-table.md) table schemas.
 
 ## Cache API requests
-- `/lobby/{operation}` and `/session/{operation}` share request handling in
+- `/lobby/{operation}`, `/session/{operation}` and `/analysis/{operation}`
+  (the [match analysis](../../../docs/match-analysis.md#analysis-api-game-server)
+  cache) share request handling in
   [CacheRequest.cs](Handlers/api/cache/CacheRequest.cs).
 - A body that cannot be read as the command returns HTTP 400, which the game
   server does not retry.

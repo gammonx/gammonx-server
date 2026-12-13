@@ -121,6 +121,10 @@ if (botServiceOptions != null && !string.IsNullOrEmpty(botServiceOptions.MARS))
         new MarsBotService(sp.GetRequiredService<MarsClient>()));
 }
 // -------------------------------------------------------------------------------
+// MATCH ANALYSIS SETUP
+// -------------------------------------------------------------------------------
+builder.Services.AddAnalysisServices(builder.Configuration);
+// -------------------------------------------------------------------------------
 // AUTHENTICATION + AUTHORIZATION SETUP
 // -------------------------------------------------------------------------------
 builder.Services.AddAuthenticationConfig();
@@ -214,6 +218,7 @@ Log.Information("ASPNETCORE LOGLEVEL: {AspNetCoreLogLevel}", Environment.GetEnvi
 Log.Information("WILDBG BOT SERVICE URL: {BotServiceUrl}", Environment.GetEnvironmentVariable("BOT_SERVICE__WILDBG"));
 Log.Information("MARS BOT SERVICE URL: {BotServiceUrl}", Environment.GetEnvironmentVariable("BOT_SERVICE__MARS"));
 Log.Information("BOT SERVICE TIMEOUT: {BotServiceTimeout}s", Environment.GetEnvironmentVariable("BOT_SERVICE__TIMEOUT_SECONDS"));
+Log.Information("BOT SERVICE ANALYSIS TIMEOUT: {AnalysisTimeout}s", botOptions.ANALYSIS_TIMEOUT_SECONDS);
 Log.Information("GAME SERVICE BASEPATH: {GameServiceBasePath}", Environment.GetEnvironmentVariable("GAME_SERVICE__BASEPATH"));
 
 app.Run();

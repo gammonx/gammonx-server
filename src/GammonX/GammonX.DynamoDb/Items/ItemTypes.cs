@@ -40,6 +40,8 @@
 
 		public const string SessionPageItemType = "SnapshotPage";
 
+		public const string MatchAnalysisItemType = "MatchAnalysis";
+
 		#endregion Cache Items
 	}
 }

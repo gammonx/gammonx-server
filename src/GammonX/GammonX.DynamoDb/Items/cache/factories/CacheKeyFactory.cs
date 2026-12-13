@@ -1,4 +1,6 @@
 using System.Globalization;
+using System.Security.Cryptography;
+using System.Text;
 
 using Amazon.DynamoDBv2.Model;
 
@@ -24,6 +26,7 @@ namespace GammonX.DynamoDb.Items;
 /// Ticket:                PK=TICKET#00112233445566778899aabbccddeeff, SK=TICKET
 /// Participation:         PK=PLAYER#00112233445566778899aabbccddeeff, SK=PARTICIPATION
 /// Receipt:               PK=REQUEST#00112233445566778899aabbccddeeff, SK=RECEIPT
+/// Match analysis:        PK=ANALYSIS#00112233445566778899aabbccddeeff, SK=VERSION#{sha256(version):X}
 /// Time index:            GSI1SK={utcTicks:D19}#{id:N}
 /// Turn due index:        GSI1SK={utcTicks:D19}#{matchId:N}#{playerId:N}
 /// Queue index partition: GSI1PK=QUEUE#{variant}#{mode}#{type}
@@ -111,6 +114,12 @@ internal static class CacheKeyFactory
     /// <summary>Sort key identifying a request receipt item.</summary>
     internal const string ReceiptSortKey = "RECEIPT";
 
+    /// <summary>Format for a match analysis partition key, such as <c>ANALYSIS#{matchId:N}</c>.</summary>
+    internal const string AnalysisPartitionFormat = "ANALYSIS#{0:N}";
+
+    /// <summary>Format for a match analysis sort key, followed by the SHA-256 hash of the analysis version in hexadecimal.</summary>
+    internal const string AnalysisVersionSortFormat = "VERSION#{0}";
+
     /// <summary>Prefix shared by player turn-registration sort keys.</summary>
     internal const string TurnPrefix = "TURN#";
 
@@ -162,6 +171,22 @@ internal static class CacheKeyFactory
         {
             [KeyAttributes.PK] = new(string.Format(CultureInfo.InvariantCulture, MatchPartitionFormat, matchId)),
             [KeyAttributes.SK] = new(sortKey)
+        };
+    }
+
+    /// <summary>
+    /// Creates the key of a cached match analysis.
+    /// </summary>
+    /// <param name="matchId">The analysed match.</param>
+    /// <param name="version">The analysis version; it is hashed because it can be long.</param>
+    /// <returns>A DynamoDB key with <c>PK=ANALYSIS#{matchId:N}</c> and <c>SK=VERSION#{sha256(version):X}</c>.</returns>
+    internal static Dictionary<string, AttributeValue> AnalysisKey(Guid matchId, string version)
+    {
+        var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(version)));
+        return new()
+        {
+            [KeyAttributes.PK] = new(string.Format(CultureInfo.InvariantCulture, AnalysisPartitionFormat, matchId)),
+            [KeyAttributes.SK] = new(string.Format(CultureInfo.InvariantCulture, AnalysisVersionSortFormat, hash))
         };
     }
 

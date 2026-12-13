@@ -33,13 +33,15 @@ creates it with this schema; in AWS the infrastructure provisions it.
 | `SESSIONS` | `COUNT#<Shard:D2>` | — | Session count shard (16 shards) |
 | `REQUEST#<RequestId:N>` | `RECEIPT` | `LobbyReceipt` | Matchmaking command idempotency receipt |
 | `SESSION_RESULTS#<Shard:D2>` | `<RequestId:N>` | — | Pending completed-game or match publication (16 shards) |
+| `ANALYSIS#<MatchId:N>` | `VERSION#<Sha256Hex>` | `MatchAnalysis` | Cached match analysis of one analysis version |
 
 `<MatchId:N>`, `<TicketId:N>`, `<PlayerId:N>`, and `<RequestId:N>` are compact
 32-character GUIDs without hyphens. GUID attributes stored on the items use
 hyphenated `D` format. `<Revision:D19>` is a decimal revision padded to 19
 digits so sort-key order follows numeric revision order.
 
-Records with `ItemType` are written through the cache item factories. The
+Records with `ItemType` are written through the cache item factories, except
+the match analysis, which `AnalysisCacheRepository` writes directly. The
 key-only indexes, aggregate count, presence snapshot, mutation receipts, and
 publication records are written directly by repository operations and do not
 have an `ItemType`.
@@ -333,6 +335,28 @@ ClaimedUntil={UTC instant}      (set by the first claim)
 Attempts={number}               (set by the first claim)
 ```
 
+## Match Analyses
+
+The DISTRIBUTED game server caches on-demand match analyses through
+`POST /analysis/{get|put}` (`AnalysisCommands`, Lambda `AnalysisHandler`); see
+[match-analysis.md](match-analysis.md#analysis-api-game-server). An entry
+holds the analysis of both players for one analysis version.
+
+```text
+PK=ANALYSIS#{MatchId:N}
+SK=VERSION#{SHA-256 hex of the analysis version}
+ItemType=MatchAnalysis
+Data={GZip-compressed analysis JSON}   (Binary, at most 350 KB)
+Ttl={epoch seconds}
+```
+
+- A put replaces the entry; a get of an expired entry answers `Missing`.
+- The version is hashed because it names every game modus and its net and
+  can be long. A new version is a new key, so promoted nets never serve stale
+  analyses.
+- The analyses have their own partition, so the session queries on
+  `MATCH#` never read them.
+
 ## Global Secondary Index
 
 The table has one global secondary index named `GSI1`:
@@ -448,6 +472,7 @@ path carry a DynamoDB TTL attribute instead:
 | Session head (`SESSION`), including a retired head | 7 days |
 | Session revision (`REV#…`) | 7 days |
 | Snapshot page (`PAGE#…`) | 7 days |
+| Match analysis (`ANALYSIS#…`) | 1 day |
 
 - `Ttl` is a DynamoDB number holding the expiry in Unix epoch seconds.
 - Against a local DynamoDB endpoint, the Lambda initializer enables TTL on

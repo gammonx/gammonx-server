@@ -330,30 +330,66 @@ build is clean.
 
 ## Phase 6: Iteration 1, on-demand analysis (GammonX.Server)
 
-- [ ] `MarsAnalysisClient`: its own `HttpClient`, with
-      `BOT_SERVICE__ANALYSIS_TIMEOUT_SECONDS` (separate from the 5 s bot
-      timeout). It handles `503 Retry-After`.
-- [ ] `IAnalysisCache`, keyed by `(matchId, analysisVersion)`.
-  - LOCAL: in-memory cache.
-  - DISTRIBUTED: a cache-table item with `Ttl`, through a new
-    `/analysis/{get|put}` Lambda route.
-  - Default TTL: 24 h.
-- [ ] `AnalysisController` (authenticated; the caller must be a participant,
-      otherwise `403`):
+- [x] `IMatchAnalysisClient` (version + match analysis), so another neural
+      net service can analyse matches; `MatchAnalysisService` depends on the
+      interface only (decision #39).
+- [x] `MarsAnalysisClient : IMatchAnalysisClient`: its own named `HttpClient` with
+      `BOT_SERVICE__ANALYSIS_TIMEOUT_SECONDS` (default 120 s, separate from the
+      bot timeout); no retries. `503` becomes `AnalysisUnavailableException`
+      with the Mars `Retry-After`; `400` becomes `InvalidDataException`.
+- [x] Mars `GET /api/analysis/version`: the versions of all game modi, joined;
+      the game server keeps it for 5 minutes (decision #35).
+- [x] `IAnalysisCache`, keyed by `(matchId, analysisVersion)`, 24 h; it holds
+      both players' analysis (decision #36).
+  - LOCAL: `LocalAnalysisCache`, in memory, at most 100 matches.
+  - DISTRIBUTED: `DistAnalysisCache` through the new `POST /analysis/{get|put}`
+    Lambda routes (`AnalysisHandler`, `AnalysisCacheRepository`):
+    `PK = ANALYSIS#{matchId:N}`, `SK = VERSION#{sha256}`, GZip JSON, `Ttl`.
+- [x] `GET /matches/{id}/history` also returns the match context: variant,
+      modus, type, players and their rating change (decision #32).
+- [x] Storage requests are SigV4-signed with `REPOSITORY__REGION`, because the
+      history route is `AWS_IAM` (decision #38).
+- [x] `AnalysisController` (authenticated; `playerId` query parameter checked
+      against the token, decision #33; a non-participant gets `403`):
   - no listing route: the client reads its matches directly from the Lambda
     (`GET /players/{id}/matches`), like its games (decision #31);
-  - `GET api/analysis/matches/{matchId}` returns the match summary for both
-    players, plus the rating change for ranked matches;
-  - `GET api/analysis/matches/{matchId}/games/{gameId}` returns the caller's
-    decisions in full and the opponent's aggregates.
-  - Flow: cache → otherwise fetch the history → replay → Mars per game →
-    cache.
-  - Response `202` with `Retry-After` while the analysis is still running.
-  - Response `404` with error code `NO_HISTORY` when no history is stored
-    for the match.
-- [ ] Tests in `GammonX.Server.Tests/Controllers/` with stubbed Mars and
-      repository: participant check, opponent decisions hidden, cache hit,
-      pending → ready.
+  - `GET api/analysis/matches/{matchId}` returns `MatchAnalysisViewPayload`:
+    both players' summaries, their rating changes and per-game summaries
+    (decision #37);
+  - `GET api/analysis/matches/{matchId}/games/{gameId}` returns the game with
+    the caller's decisions only;
+  - flow: history and context → participant check → version → cache →
+    otherwise a background run (`MatchAnalysisService`, decision #34);
+  - `202 ANALYSIS_PENDING` with `Retry-After: 2` while it runs;
+    `404 NO_HISTORY`, `404 GAME_NOT_FOUND`, `422 INVALID_HISTORY`,
+    `503 ANALYSIS_UNAVAILABLE` with `Retry-After`.
+  - `IsCaller` moved to `HttpContextExtensions`, shared with
+    `MatchesController`.
+- [x] Tests:
+  - `GammonX.Server.Tests/Controllers/AnalysisControllerTests` with stubbed
+    Mars and repository: participant check, no history, pending → ready →
+    cached, opponent decisions hidden, unknown game, failures reported once;
+  - `GammonX.Server.Tests/Analysis/DistAnalysisCacheTests`: compressed round
+    trip, failing API is a miss;
+  - `GammonX.DynamoDb.Tests/Repository/AnalysisCacheRepositoryTests`: put/get,
+    expiry, version keys, invalid puts, size limit;
+  - `GammonX.Lambda.Tests`: history context and rating change, analysis
+    route resolution;
+  - `GammonX.Mars.Server.Tests`: version endpoint.
+- [x] Docs: `match-analysis.md` (game server API, version endpoint,
+      limitation), `dynamodb-cache-table.md`, `dynamodb-storage-table.md`,
+      `terraform-updates.md`, README.
+- [x] Integration areas with `GAME_SERVICE__CACHE_TYPE=LOCAL` (2026-12-13):
+  - new `GammonX.Integration.Tests/Lambda/Gateway/GetMatchHistoryHandlerTests`:
+    stored match items, history and rating period read back through the
+    handler (players, context, rating change);
+  - `DynamoDb`: 21 passed; `Lambda`: 26 passed;
+  - `Server`: 122 passed, 6 skipped (existing skips), 3 failed:
+    `BotServiceTests.MarsCanPlayAgainstWildBg` cannot reach wildbg, whose
+    image no longer builds (a Rust dependency needs a newer `rustc` than
+    1.89.0); unrelated to this change.
+- [ ] Integration area `Distributed` (needs `GAME_SERVICE__CACHE_TYPE=DISTRIBUTED`;
+      not run).
 
 **Done when:** the controller tests pass, the endpoints are documented in
 `docs/match-analysis.md`, and the build is clean.
@@ -464,3 +500,11 @@ Decisions taken while writing this plan; confirm or adjust them.
 | 29 | The listing cursor is 48 hex digits (end-time ticks + match id) | URL-safe without encoding, and it sorts like the listing order, so the next page is a plain string comparison |
 | 30 | `GET /matches/{id}/history` returns `Found = false` instead of `null` for a missing history | the Lambda API maps a null handler result to 500 |
 | 31 | The game server has no match listing route; the client reads `GET /players/{id}/matches` directly from the Lambda. `GET /matches/{id}/history` is `AWS_IAM` only (game server) | user decision; the client already reads its games this way. A client-readable history would let anyone with a match id download its full move record and bypass the participant check. The listing shows no analysis state; the client learns it from the analysis route (`200`, `202` or `404 NO_HISTORY`) |
+| 32 | `GET /matches/{id}/history` also returns the match context: variant, match modus, match type and both players with their rating change (Ranked only), read from the match items and the rating periods of the match | the MAT holds neither the match length nor the type, the participant check needs the players, and one game-service-only call serves the analysis. The rating change is read fresh on every request, so a rating calculated after the analysis still shows |
+| 33 | The analysis routes identify the caller with a `playerId` query parameter checked against the token claim | same rule as `MatchesController`; the development policy accepts anonymous callers |
+| 34 | The game server runs an analysis in the background and answers `202` with `Retry-After: 2`. Running analyses are tracked per instance by match and version. A finished run keeps answering for one minute, so both players are served even if caching failed. A failed run is reported to the next poll once (`422 INVALID_HISTORY` or `503 ANALYSIS_UNAVAILABLE`), and the poll after that starts a new run | a 7-point match takes several seconds even at 1-ply, more on the production Mars host. Two instances may analyse the same match twice; the cache keeps that rare |
+| 35 | Mars publishes its analysis version at `GET /api/analysis/version` (the versions of all game modi, joined); the game server keeps it for 5 minutes | the version depends on the deployed nets and Mars settings, which the game server cannot know. The cache key needs it before the analysis runs |
+| 36 | The cache holds the full Mars match analysis of both players; visibility is applied per response. DISTRIBUTED: GZip JSON in a binary attribute, `PK = ANALYSIS#{matchId:N}`, `SK = VERSION#{sha256(version)}`, TTL 24 h; an analysis above 350 KB compressed is not cached. LOCAL: in-memory, 24 h, at most 100 matches | one cached result serves both players. Its own partition keeps the analysis items away from session queries on `MATCH#`. DynamoDB items are limited to 400 KB |
+| 37 | `GET api/analysis/matches/{matchId}` returns `MatchAnalysisViewPayload` (both players' aggregates, rating changes, per-game aggregates without decisions); `.../games/{gameId}` returns the `GameAnalysisPayload` with the caller's decisions only | the opponent is shown as aggregates only; the game view needs the caller's decisions, board and candidates |
+| 38 | The game server signs all storage requests with SigV4 when `REPOSITORY__REGION` is set | `GET /matches/{id}/history` is `AWS_IAM` (decision #31); routes without IAM authorization ignore the signature, so one signed client serves all storage routes |
+| 39 | The game server reaches the analysis service through `IMatchAnalysisClient`; `MarsAnalysisClient` is the only implementation | user decision: another neural net service could analyse the matches. The interface keeps the Mars contracts (`AnalyzeMatchRequestContract`, `MatchAnalysisPayload`) as the exchange format, and an implementation must change its version whenever its grading changes, because the cache is keyed by it |
