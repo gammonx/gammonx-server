@@ -72,7 +72,7 @@ public class AnalysisControllerTests : IClassFixture<WebApplicationFactory<Progr
         var versions = payload.Version.Split(';');
         Assert.Equal(["Backgammon", "Tavla", "Portes", "Plakoto", "Fevga"], versions.Select(version => version.Split(':')[0]));
         Assert.All(versions, version => Assert.Contains("/1ply/", version));
-        Assert.All(versions, version => Assert.EndsWith("/v2", version));
+        Assert.All(versions, version => Assert.EndsWith("/v3", version));
     }
 
     [Fact]
@@ -137,6 +137,11 @@ public class AnalysisControllerTests : IClassFixture<WebApplicationFactory<Progr
         var played = Assert.Single(checker.Candidates!, candidate => candidate.Played);
         Assert.Equal([(from1, to1), (from2, to2)], played.Moves.Select(move => (move.From, move.To)));
         Assert.Equal(checker.Loss, played.Loss);
+        Assert.All(checker.Candidates!, candidate =>
+        {
+            Assert.NotNull(candidate.GameWinProbability);
+            Assert.InRange(candidate.GameWinProbability.Value, 0d, 1d);
+        });
         Assert.Contains(checker.Candidates!, candidate => !candidate.Played && candidate.Loss < played.Loss);
     }
 

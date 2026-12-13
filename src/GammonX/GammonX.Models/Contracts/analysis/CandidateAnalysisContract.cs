@@ -21,6 +21,12 @@ public sealed class CandidateAnalysisContract
     public double Value { get; set; }
 
     /// <summary>
+    /// Gets or sets the moving player's probability (0 to 1) of winning the game, including gammons and backgammons.
+    /// </summary>
+    [DataMember(Name = "gameWinProbability", EmitDefaultValue = false)]
+    public double? GameWinProbability { get; set; }
+
+    /// <summary>
     /// Gets or sets the equity lost against the best candidate (EMG in matches, money equity in cash games).
     /// </summary>
     [DataMember(Name = "loss")]

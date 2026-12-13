@@ -78,6 +78,7 @@ internal static class GameAnalysisMapping
         {
             Moves = ToContract(moves),
             Value = candidate.Value,
+            GameWinProbability = candidate.GameWinProbability,
             Loss = candidate.Loss,
             Played = candidate.IsPlayed,
         };

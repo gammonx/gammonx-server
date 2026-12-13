@@ -19,6 +19,11 @@ public sealed class CandidateAnalysis
     public required double Value { get; init; }
 
     /// <summary>
+    /// Gets the moving player's chance of winning this game, or null for an equity-only evaluation.
+    /// </summary>
+    public required double? GameWinProbability { get; init; }
+
+    /// <summary>
     /// Gets the equity the candidate loses against the best candidate (EMG in matches, money equity in cash games).
     /// </summary>
     public required double Loss { get; init; }

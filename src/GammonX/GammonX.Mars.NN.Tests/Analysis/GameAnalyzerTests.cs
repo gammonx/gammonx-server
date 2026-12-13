@@ -45,6 +45,12 @@ public class GameAnalyzerTests
         Assert.Equal(0d, noHitAnalysis.Candidates[0].Loss, 10);
         var played = Assert.Single(noHitAnalysis.Candidates, candidate => candidate.IsPlayed);
         Assert.Equal(noHitAnalysis.Loss, played.Loss, 10);
+        // The pip-count test evaluator predicts singles only.
+        Assert.All(noHitAnalysis.Candidates, candidate =>
+        {
+            Assert.NotNull(candidate.GameWinProbability);
+            Assert.Equal(candidate.Value, 2 * candidate.GameWinProbability.Value - 1, 6);
+        });
     }
 
     [Fact]
