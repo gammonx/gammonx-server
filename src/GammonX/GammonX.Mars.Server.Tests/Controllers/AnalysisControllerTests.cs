@@ -72,6 +72,7 @@ public class AnalysisControllerTests : IClassFixture<WebApplicationFactory<Progr
         var versions = payload.Version.Split(';');
         Assert.Equal(["Backgammon", "Tavla", "Portes", "Plakoto", "Fevga"], versions.Select(version => version.Split(':')[0]));
         Assert.All(versions, version => Assert.Contains("/1ply/", version));
+        Assert.All(versions, version => Assert.EndsWith("/v2", version));
     }
 
     [Fact]
@@ -98,6 +99,45 @@ public class AnalysisControllerTests : IClassFixture<WebApplicationFactory<Progr
         Assert.Equal(Guid.Parse("7b717dc4-11d3-4a9e-b102-d62f23f03af8"), payload.White.PlayerId);
         Assert.Equal(payload.White.Luck, payload.Black.OpponentLuck, 10);
         Assert.NotNull(payload.White.MwcLoss);
+        foreach (var decision in payload.Decisions)
+        {
+            var replayable = decision.Kind == DecisionKind.Checker && decision.Counted
+                && decision.Class is DecisionClass.Error or DecisionClass.Blunder;
+            Assert.Equal(replayable, decision.BoardBefore != null);
+        }
+    }
+
+    [Theory]
+    [InlineData(11, 14, 0, 1)]
+    [InlineData(0, 1, 11, 14)]
+    public async Task ACheckerMistakeIncludesTheStartingBoardAndTheRecordedMoveOrder(int from1, int to1, int from2, int to2)
+    {
+        // Arrange: both sequences reach the same position, so the evaluator ranks only one of them.
+        using var client = _factory.CreateClient();
+        var header = OpeningHistory[..OpeningHistory.IndexOf("White Roll", StringComparison.Ordinal)];
+        var history = header + $"""
+            White Roll 3 1
+            White Move {from1}/{to1}
+            White Move {from2}/{to2}
+            """;
+        var request = CreateRequest(history, matchLength: 7);
+
+        // Act
+        using var response = await client.PostAsJsonAsync(GameRoute, request, TestContext.Current.CancellationToken);
+
+        // Assert
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var json = await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
+        var game = JsonConvert.DeserializeObject<ResponseContract<GameAnalysisPayload>>(json)!.Payload;
+        var checker = Assert.Single(game.Decisions, decision => decision.Kind == DecisionKind.Checker);
+        Assert.True(checker.Class is DecisionClass.Error or DecisionClass.Blunder);
+        Assert.NotNull(checker.BoardBefore);
+        var fields = checker.BoardBefore.Fields;
+        Assert.Equal((-2, 0, -5, 0), (fields[0], fields[1], fields[11], fields[14]));
+        var played = Assert.Single(checker.Candidates!, candidate => candidate.Played);
+        Assert.Equal([(from1, to1), (from2, to2)], played.Moves.Select(move => (move.From, move.To)));
+        Assert.Equal(checker.Loss, played.Loss);
+        Assert.Contains(checker.Candidates!, candidate => !candidate.Played && candidate.Loss < played.Loss);
     }
 
     [Theory]

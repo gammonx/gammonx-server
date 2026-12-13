@@ -1,4 +1,5 @@
 using GammonX.Models.Contracts;
+using GammonX.Models.Enums;
 
 using GammonX.Server.Analysis;
 using GammonX.Server.Http;
@@ -22,11 +23,18 @@ namespace GammonX.Server.Tests.Analysis
             var cache = CreateCache(api);
             var matchId = Guid.NewGuid();
             var playerId = Guid.NewGuid();
+            var decision = new DecisionAnalysisContract
+            {
+                TurnIndex = 3,
+                Counted = true,
+                Class = DecisionClass.Blunder,
+                BoardBefore = new BoardModelContract { Fields = new int[24], HomeBarCountBlack = 1 },
+            };
             var analysis = new MatchAnalysisPayload
             {
                 MatchId = matchId,
                 White = new PlayerAnalysisSummaryContract { PlayerId = playerId, CheckerEquityLoss = 0.125 },
-                Games = [new GameAnalysisPayload { GameId = Guid.NewGuid(), Decisions = [new DecisionAnalysisContract { TurnIndex = 3 }] }],
+                Games = [new GameAnalysisPayload { GameId = Guid.NewGuid(), Decisions = [decision] }],
             };
 
             // Act
@@ -39,7 +47,9 @@ namespace GammonX.Server.Tests.Analysis
             Assert.Equal(["analysis/get", "analysis/put", "analysis/get"], api.Paths);
             Assert.NotNull(hit);
             Assert.Equal((matchId, playerId, 0.125), (hit.MatchId, hit.White.PlayerId, hit.White.CheckerEquityLoss));
-            Assert.Equal(3, Assert.Single(Assert.Single(hit.Games).Decisions).TurnIndex);
+            var restored = Assert.Single(Assert.Single(hit.Games).Decisions);
+            Assert.Equal(3, restored.TurnIndex);
+            Assert.Equal(1, restored.BoardBefore?.HomeBarCountBlack);
         }
 
         [Fact]

@@ -9,8 +9,8 @@ namespace GammonX.Models.Contracts;
 /// Represents the grade of one decision of a game.
 /// </summary>
 /// <remarks>
-/// The position of a decision is not included; it is reproduced by replaying the game history up to
-/// <see cref="TurnIndex"/>. Fields of the other decision kind are left out.
+/// Only counted checker errors and blunders include a position for replay.
+/// Fields of the other decision kind are left out.
 /// </remarks>
 [DataContract]
 public sealed class DecisionAnalysisContract
@@ -60,6 +60,14 @@ public sealed class DecisionAnalysisContract
     [DataMember(Name = "mwcLoss", EmitDefaultValue = false)]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public double? MwcLoss { get; set; }
+
+    /// <summary>
+    /// Gets or sets the non-inverted board before the first move of a checker error or blunder.
+    /// The played candidate uses the recorded move order on this board.
+    /// </summary>
+    [DataMember(Name = "boardBefore", EmitDefaultValue = false)]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public BoardModelContract? BoardBefore { get; set; }
 
     /// <summary>
     /// Gets or sets the rolled dice of a checker decision; doubles hold four values.
