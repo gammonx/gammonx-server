@@ -288,6 +288,9 @@ services:
     environment:
       - SERVICES=sqs,lambda,apigateway
       # Lets the Expo web app (Metro on 8081) call the API Gateway routes from the browser.
+      # LocalStack leaves CORS on execute-api calls to API Gateway, which has no OPTIONS
+      # methods here; this applies LocalStack's own CORS handling to them instead.
+      - DISABLE_CUSTOM_CORS_APIGATEWAY=1
       - EXTRA_CORS_ALLOWED_ORIGINS=http://localhost:8081
       - DOTNET_RUNNING_IN_CONTAINER=true
       - LAMBDA_RUNTIME_ENVIRONMENT_TIMEOUT=120
