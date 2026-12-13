@@ -18,7 +18,7 @@ services:
       - DOTNET_ENVIRONMENT=Development
       - DOTNET_RUNNING_IN_CONTAINER=true
       - GAME_SERVICE__BASEPATH=/game
-      - GAME_SERVICE__CACHE_TYPE=DISTRIBUTED
+      - GAME_SERVICE__CACHE_TYPE=LOCAL
       - GAME_SERVICE__CACHE_TIMEOUT_SECONDS=10
       - GAME_SERVICE__CACHE_MAX_RETRY_ATTEMPTS=3
       - GAME_SERVICE__CACHE_RETRY_BASE_DELAY_MILLISECONDS=100
@@ -135,7 +135,7 @@ services:
       - AWS__AWS_SECRET_ACCESS_KEY=local
       - AWS__DYNAMODB_TABLENAME=GammonX
       - AWS__DYNAMODB_CACHE_TABLENAME=GammonX-Cache
-      - AWS__CACHE_TYPE=DISTRIBUTED
+      - AWS__CACHE_TYPE=LOCAL
       - AWS__REGION=
     depends_on:
       - dynamodb-local
@@ -163,7 +163,7 @@ services:
       - AWS__AWS_SECRET_ACCESS_KEY=local
       - AWS__DYNAMODB_TABLENAME=GammonX
       - AWS__DYNAMODB_CACHE_TABLENAME=GammonX-Cache
-      - AWS__CACHE_TYPE=DISTRIBUTED
+      - AWS__CACHE_TYPE=LOCAL
       - AWS__REGION=
     depends_on:
       - dynamodb-local
@@ -191,7 +191,7 @@ services:
       - AWS__AWS_SECRET_ACCESS_KEY=local
       - AWS__DYNAMODB_TABLENAME=GammonX
       - AWS__DYNAMODB_CACHE_TABLENAME=GammonX-Cache
-      - AWS__CACHE_TYPE=DISTRIBUTED
+      - AWS__CACHE_TYPE=LOCAL
       - AWS__REGION=
     depends_on:
       - dynamodb-local
@@ -219,7 +219,7 @@ services:
       - AWS__AWS_SECRET_ACCESS_KEY=local
       - AWS__DYNAMODB_TABLENAME=GammonX
       - AWS__DYNAMODB_CACHE_TABLENAME=GammonX-Cache
-      - AWS__CACHE_TYPE=DISTRIBUTED
+      - AWS__CACHE_TYPE=LOCAL
       - AWS__REGION=
     depends_on:
       - dynamodb-local
@@ -247,7 +247,7 @@ services:
       - AWS__AWS_SECRET_ACCESS_KEY=local
       - AWS__DYNAMODB_TABLENAME=GammonX
       - AWS__DYNAMODB_CACHE_TABLENAME=GammonX-Cache
-      - AWS__CACHE_TYPE=DISTRIBUTED
+      - AWS__CACHE_TYPE=LOCAL
       - AWS__REGION=
     depends_on:
       - dynamodb-local
@@ -275,7 +275,7 @@ services:
       - AWS__AWS_SECRET_ACCESS_KEY=local
       - AWS__DYNAMODB_TABLENAME=GammonX
       - AWS__DYNAMODB_CACHE_TABLENAME=GammonX-Cache
-      - AWS__CACHE_TYPE=DISTRIBUTED
+      - AWS__CACHE_TYPE=LOCAL
       - AWS__REGION=
     depends_on:
       - dynamodb-local
@@ -287,6 +287,8 @@ services:
     image: localstack/localstack:4.4.0
     environment:
       - SERVICES=sqs,lambda,apigateway
+      # Lets the Expo web app (Metro on 8081) call the API Gateway routes from the browser.
+      - EXTRA_CORS_ALLOWED_ORIGINS=http://localhost:8081
       - DOTNET_RUNNING_IN_CONTAINER=true
       - LAMBDA_RUNTIME_ENVIRONMENT_TIMEOUT=120
       - DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=true,
@@ -295,7 +297,7 @@ services:
       - AWS__AWS_SECRET_ACCESS_KEY=local
       - AWS__DYNAMODB_TABLENAME=GammonX
       - AWS__DYNAMODB_CACHE_TABLENAME=GammonX-Cache
-      - AWS__CACHE_TYPE=DISTRIBUTED
+      - AWS__CACHE_TYPE=LOCAL
       - AWS__REGION=
     ports:
       - "4566:4566"
