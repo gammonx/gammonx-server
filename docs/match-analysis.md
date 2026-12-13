@@ -199,8 +199,8 @@ checker and cube error rates are also reported separately
 
 Every analysis result carries a version string. It is made of the net name per
 game modus (from `training_net.dat.meta.json`), the reference ply, the
-thresholds version and the result format. Example: `Backgammon:td070.gen13-4-run3/2ply/t1/v2`.
-The `v2` suffix separates replay results from cached entries without boards.
+thresholds version and the result format. Example: `Backgammon:td070.gen13-4-run3/2ply/t1/v3`.
+The `v3` suffix separates results from cached entries without game win probabilities.
 
 - Cached results are keyed by match and version.
 - Persisted summaries store the version.
@@ -285,7 +285,11 @@ Response: `ResponseContract<GameAnalysisPayload>` with:
 - `decisions` in chronological order. Each decision has `kind`, `turnIndex`,
   `isWhite`, `counted`, `class`, `loss` and `mwcLoss`.
   - Checker decisions add `dice`, `luck` and `candidates`, where each
-    candidate has `moves`, `value`, `loss` and `played`.
+    candidate has `moves`, `value`, `loss` and `played`. When the evaluator
+    supplies outcome probabilities, `gameWinProbability` is the moving player's
+    chance of winning this game (0 to 1), including gammons and backgammons.
+    The opponent's chance is its complement. In point matches `value` is the
+    chance of winning the match. Cash `value` is money equity.
   - Cube decisions add `action`, `bestAction` and the `cube` equities.
   - Only counted checker errors and blunders include `boardBefore`, the
     non-inverted `BoardModelContract` immediately before the first move of the

@@ -385,6 +385,9 @@ public sealed class GameAnalyzer
                 {
                     Moves = eval.MoveSequence,
                     Value = value,
+                    GameWinProbability = eval.Prediction is { } prediction
+                        ? GameOutcomeConstraintValidator.Project(GameOutcomeModel.ToCanonical(prediction)).WinP
+                        : null,
                     Loss = ToEquityLoss(bestValue - value, decision),
                     IsPlayed = isPlayed,
                 });
