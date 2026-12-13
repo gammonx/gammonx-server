@@ -198,8 +198,9 @@ checker and cube error rates are also reported separately
 ### Analysis version
 
 Every analysis result carries a version string. It is made of the net name per
-game modus (from `training_net.dat.meta.json`), the reference ply and the
-thresholds version. Example: `Backgammon:td070.gen13-4-run3/2ply/t1`.
+game modus (from `training_net.dat.meta.json`), the reference ply, the
+thresholds version and the result format. Example: `Backgammon:td070.gen13-4-run3/2ply/t1/v2`.
+The `v2` suffix separates replay results from cached entries without boards.
 
 - Cached results are keyed by match and version.
 - Persisted summaries store the version.
@@ -286,8 +287,11 @@ Response: `ResponseContract<GameAnalysisPayload>` with:
   - Checker decisions add `dice`, `luck` and `candidates`, where each
     candidate has `moves`, `value`, `loss` and `played`.
   - Cube decisions add `action`, `bestAction` and the `cube` equities.
-  - Positions are not included; they are reproduced by replaying the history
-    up to `turnIndex`.
+  - Only counted checker errors and blunders include `boardBefore`, the
+    non-inverted `BoardModelContract` immediately before the first move of the
+    roll. The candidate marked `played` then uses the recorded step order.
+    Draw each alternative from the same position. A smaller `loss` than the
+    played candidate's indicates a better line.
 
 `POST /api/analysis/match` analyses every game of a match (implemented).
 
@@ -380,7 +384,7 @@ the storage API (`GET /players/{id}/matches`) and opens one here.
 | Route | Answer |
 | --- | --- |
 | `GET api/analysis/matches/{matchId}?playerId=` | `MatchAnalysisViewPayload`: both players' summaries, their rating changes (Ranked only, `null` until the rating is calculated) and the summaries of every game, without decisions |
-| `GET api/analysis/matches/{matchId}/games/{gameId}?playerId=` | `GameAnalysisPayload` of the game with both players' summaries and the caller's decisions only |
+| `GET api/analysis/matches/{matchId}/games/{gameId}?playerId=` | `GameAnalysisPayload` with both summaries and only the caller's decisions, including `boardBefore` for their checker errors and blunders |
 
 - `playerId` names the caller. It must match the signed-in player (the
   development policy accepts anonymous callers), and the player must have

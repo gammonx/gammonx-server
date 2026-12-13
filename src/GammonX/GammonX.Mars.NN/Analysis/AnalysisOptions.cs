@@ -54,15 +54,16 @@ public sealed class AnalysisOptions
     }
 
     /// <summary>
-    /// Creates the analysis version of a game modus from its net, the reference depth and the thresholds version.
+    /// Creates the analysis version from the net, reference depth, thresholds and result format.
     /// </summary>
     /// <param name="modus">The game modus.</param>
-    /// <returns>A version such as <c>Backgammon:training_net.dat/2ply/t1</c>.</returns>
+    /// <returns>A version such as <c>Backgammon:training_net.dat/2ply/t1/v2</c>.</returns>
     public string CreateVersion(GameModus modus)
     {
         var netName = NetNames.TryGetValue(modus, out var name) ? name : "unknown";
         var ply = ReferenceDepth == SearchDepth.TwoPly ? "2ply" : "1ply";
-        return $"{modus}:{netName}/{ply}/{ThresholdsVersion}";
+        // Separate replay-capable results from cached analyses without pre-move boards.
+        return $"{modus}:{netName}/{ply}/{ThresholdsVersion}/v2";
     }
 
     /// <summary>

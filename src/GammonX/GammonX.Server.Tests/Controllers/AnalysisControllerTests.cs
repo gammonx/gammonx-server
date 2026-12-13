@@ -110,6 +110,7 @@ namespace GammonX.Server.Tests.Controllers
 
             // Act
             using var response = await client.GetAsync(GameRoute(_firstGame, _black), TestContext.Current.CancellationToken);
+            using var whiteResponse = await client.GetAsync(GameRoute(_firstGame, _white), TestContext.Current.CancellationToken);
             using var unknownGame = await client.GetAsync(GameRoute(Guid.NewGuid(), _black), TestContext.Current.CancellationToken);
 
             // Assert
@@ -117,6 +118,11 @@ namespace GammonX.Server.Tests.Controllers
             var game = await ReadAsync<GameAnalysisPayload>(response);
             Assert.Equal(2, game.Decisions.Length);
             Assert.All(game.Decisions, decision => Assert.False(decision.IsWhite));
+            Assert.DoesNotContain(game.Decisions, decision => decision.BoardBefore != null);
+            var whiteGame = await ReadAsync<GameAnalysisPayload>(whiteResponse);
+            var mistake = Assert.Single(whiteGame.Decisions, decision => decision.BoardBefore != null);
+            Assert.True(mistake.IsWhite);
+            Assert.Equal(0, mistake.TurnIndex);
             Assert.Equal(0.05, game.White.CheckerEquityLoss);
             Assert.Equal(HttpStatusCode.NotFound, unknownGame.StatusCode);
             Assert.Equal(0, mars.AnalysisCount);
@@ -202,7 +208,11 @@ namespace GammonX.Server.Tests.Controllers
                 Black = black,
                 Decisions =
                 [
-                    new DecisionAnalysisContract { Kind = DecisionKind.Checker, TurnIndex = 0, IsWhite = true },
+                    new DecisionAnalysisContract
+                    {
+                        Kind = DecisionKind.Checker, TurnIndex = 0, IsWhite = true, Counted = true,
+                        Class = DecisionClass.Error, BoardBefore = new BoardModelContract { Fields = new int[24] },
+                    },
                     new DecisionAnalysisContract { Kind = DecisionKind.Checker, TurnIndex = 1, IsWhite = false },
                     new DecisionAnalysisContract { Kind = DecisionKind.Checker, TurnIndex = 2, IsWhite = true },
                     new DecisionAnalysisContract { Kind = DecisionKind.Cube, TurnIndex = 3, IsWhite = false },

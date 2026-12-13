@@ -6,7 +6,7 @@ namespace GammonX.Models.Contracts
 	public sealed class BoardModelContract
 	{
 		[DataMember(Name = "fields", IsRequired = true)]
-		public int[] Fields { get; set; }
+		public int[] Fields { get; set; } = Array.Empty<int>();
 
 		[DataMember(Name = "bearOffCountWhite", IsRequired = true)]
 		public int BearOffCountWhite { get; set; }
@@ -34,10 +34,5 @@ namespace GammonX.Models.Contracts
 
 		[DataMember(Name = "doublingCubeOwner", IsRequired = false, EmitDefaultValue = false)]
 		public bool? DoublingCubeOwner { get; set; }
-
-		public BoardModelContract()
-		{
-			Fields = Array.Empty<int>();
-		}
-    }
+	}
 }

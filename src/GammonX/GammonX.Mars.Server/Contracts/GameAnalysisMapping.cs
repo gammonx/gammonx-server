@@ -47,7 +47,10 @@ internal static class GameAnalysisMapping
             contract.Kind = DecisionKind.Checker;
             contract.Dice = checker.Decision.Dice;
             contract.Luck = checker.Luck;
-            contract.Candidates = checker.Candidates.Select(ToContract).ToArray();
+            var includeReplay = checker.IsCounted && checker.Class is DecisionClass.Error or DecisionClass.Blunder;
+            contract.BoardBefore = includeReplay ? checker.Decision.Board : null;
+            var playedSequence = includeReplay ? checker.Decision.PlayedSequence : null;
+            contract.Candidates = checker.Candidates.Select(candidate => ToContract(candidate, playedSequence)).ToArray();
         }
         else if (decision is CubeDecisionAnalysis cube)
         {
@@ -67,11 +70,13 @@ internal static class GameAnalysisMapping
         return contract;
     }
 
-    private static CandidateAnalysisContract ToContract(CandidateAnalysis candidate)
+    private static CandidateAnalysisContract ToContract(CandidateAnalysis candidate, MoveSequenceModel? playedSequence)
     {
+        // Ranking deduplicates by final position, so an equivalent candidate can have a different move order.
+        var moves = candidate.IsPlayed && playedSequence != null ? playedSequence : candidate.Moves;
         return new CandidateAnalysisContract
         {
-            Moves = ToContract(candidate.Moves),
+            Moves = ToContract(moves),
             Value = candidate.Value,
             Loss = candidate.Loss,
             Played = candidate.IsPlayed,
