@@ -1,0 +1,253 @@
+using GammonX.Models.Contracts;
+using GammonX.Models.Enums;
+
+using GammonX.Server.Analysis;
+using GammonX.Server.Repository;
+using GammonX.Server.Tests.Stubs;
+
+using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.Extensions.DependencyInjection;
+
+using Moq;
+
+using Newtonsoft.Json;
+
+using System.Net;
+
+using MatchType = GammonX.Models.Enums.MatchType;
+
+namespace GammonX.Server.Tests.Controllers
+{
+    [Collection(MatchServerCollection.Name)]
+    public class AnalysisControllerTests : IClassFixture<WebApplicationFactory<Program>>
+    {
+        private readonly WebApplicationFactory<Program> _factory;
+        private readonly Guid _matchId = Guid.NewGuid();
+        private readonly Guid _white = Guid.NewGuid();
+        private readonly Guid _black = Guid.NewGuid();
+        private readonly Guid _firstGame = Guid.NewGuid();
+        private readonly Guid _secondGame = Guid.NewGuid();
+        private readonly LocalAnalysisCache _cache = new();
+
+        public AnalysisControllerTests(WebApplicationFactory<Program> factory)
+        {
+            _factory = factory;
+        }
+
+        [Fact]
+        public async Task AStrangerIsForbiddenAndNothingIsAnalysed()
+        {
+            // Arrange
+            var mars = new MarsAnalysisStub();
+            await using var factory = CreateFactory(mars, CreateHistory(found: true));
+            using var client = factory.CreateClient();
+
+            // Act
+            using var response = await client.GetAsync(MatchRoute(Guid.NewGuid()), TestContext.Current.CancellationToken);
+
+            // Assert
+            Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+            Assert.Equal(0, mars.AnalysisCount);
+        }
+
+        [Fact]
+        public async Task AMatchWithoutHistoryIsNotFound()
+        {
+            // Arrange
+            var mars = new MarsAnalysisStub();
+            await using var factory = CreateFactory(mars, CreateHistory(found: false));
+            using var client = factory.CreateClient();
+
+            // Act
+            using var response = await client.GetAsync(MatchRoute(_white), TestContext.Current.CancellationToken);
+
+            // Assert
+            Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+            Assert.Equal("NO_HISTORY", (await ReadAsync<RequestErrorPayload>(response)).Code);
+        }
+
+        [Fact]
+        public async Task TheAnalysisRunsInTheBackgroundUntilItIsReadyAndIsThenCached()
+        {
+            // Arrange
+            var mars = new MarsAnalysisStub(holdAnalyses: true);
+            mars.EnqueueAnalysis(CreateAnalysis());
+            await using var factory = CreateFactory(mars, CreateHistory(found: true));
+            using var client = factory.CreateClient();
+
+            // Act
+            using var pending = await client.GetAsync(MatchRoute(_white), TestContext.Current.CancellationToken);
+            using var stillPending = await client.GetAsync(MatchRoute(_black), TestContext.Current.CancellationToken);
+            mars.Release();
+            using var ready = await PollUntilReadyAsync(client, MatchRoute(_white));
+            using var cached = await client.GetAsync(MatchRoute(_black), TestContext.Current.CancellationToken);
+
+            // Assert
+            Assert.Equal(HttpStatusCode.Accepted, pending.StatusCode);
+            Assert.Equal(TimeSpan.FromSeconds(2), pending.Headers.RetryAfter?.Delta);
+            Assert.Equal(HttpStatusCode.Accepted, stillPending.StatusCode);
+            Assert.Equal(HttpStatusCode.OK, ready.StatusCode);
+            Assert.Equal(HttpStatusCode.OK, cached.StatusCode);
+            Assert.Equal(1, mars.AnalysisCount);
+
+            var view = await ReadAsync<MatchAnalysisViewPayload>(ready);
+            Assert.Equal((MatchVariant.Backgammon, MatchModus.Ranked, MatchType.SevenPointGame), (view.Variant, view.Modus, view.Type));
+            Assert.Equal(mars.Version, view.Version);
+            Assert.Equal((_white, _black), (view.White.PlayerId, view.Black.PlayerId));
+            Assert.Equal((8.5, -8.5), (view.WhiteRatingChange, view.BlackRatingChange));
+            Assert.Equal([_firstGame, _secondGame], view.Games.Select(game => game.GameId));
+            Assert.All(view.Games, game => Assert.Empty(game.Decisions));
+        }
+
+        [Fact]
+        public async Task AGameShowsTheCallersDecisionsAndTheOpponentsAggregatesOnly()
+        {
+            // Arrange
+            var mars = new MarsAnalysisStub();
+            await _cache.SetAsync(_matchId, mars.Version, CreateAnalysis(), TestContext.Current.CancellationToken);
+            await using var factory = CreateFactory(mars, CreateHistory(found: true));
+            using var client = factory.CreateClient();
+
+            // Act
+            using var response = await client.GetAsync(GameRoute(_firstGame, _black), TestContext.Current.CancellationToken);
+            using var unknownGame = await client.GetAsync(GameRoute(Guid.NewGuid(), _black), TestContext.Current.CancellationToken);
+
+            // Assert
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            var game = await ReadAsync<GameAnalysisPayload>(response);
+            Assert.Equal(2, game.Decisions.Length);
+            Assert.All(game.Decisions, decision => Assert.False(decision.IsWhite));
+            Assert.Equal(0.05, game.White.CheckerEquityLoss);
+            Assert.Equal(HttpStatusCode.NotFound, unknownGame.StatusCode);
+            Assert.Equal(0, mars.AnalysisCount);
+        }
+
+        [Theory]
+        [InlineData(HttpStatusCode.BadRequest, null, HttpStatusCode.UnprocessableEntity, "INVALID_HISTORY")]
+        [InlineData(HttpStatusCode.ServiceUnavailable, 7, HttpStatusCode.ServiceUnavailable, "ANALYSIS_UNAVAILABLE")]
+        public async Task AFailedAnalysisIsReportedOnceAndThenRunsAgain(HttpStatusCode marsStatus, int? retryAfter, HttpStatusCode expectedStatus, string expectedCode)
+        {
+            // Arrange
+            var mars = new MarsAnalysisStub();
+            mars.EnqueueError(marsStatus, retryAfter);
+            mars.EnqueueAnalysis(CreateAnalysis());
+            await using var factory = CreateFactory(mars, CreateHistory(found: true));
+            using var client = factory.CreateClient();
+
+            // Act
+            using var started = await client.GetAsync(MatchRoute(_white), TestContext.Current.CancellationToken);
+            using var failed = await PollWhilePendingAsync(client, MatchRoute(_white));
+            using var restarted = await client.GetAsync(MatchRoute(_white), TestContext.Current.CancellationToken);
+
+            // Assert
+            Assert.Equal(HttpStatusCode.Accepted, started.StatusCode);
+            Assert.Equal(expectedStatus, failed.StatusCode);
+            Assert.Equal(expectedCode, (await ReadAsync<RequestErrorPayload>(failed)).Code);
+            Assert.Equal(retryAfter, (int?)failed.Headers.RetryAfter?.Delta?.TotalSeconds);
+            Assert.Equal(HttpStatusCode.Accepted, restarted.StatusCode);
+        }
+
+        private WebApplicationFactory<Program> CreateFactory(MarsAnalysisStub mars, MatchHistoryResponseContract history)
+        {
+            var repository = new Mock<IRepositoryClient>();
+            repository.Setup(client => client.GetMatchHistoryAsync(_matchId, It.IsAny<CancellationToken>())).ReturnsAsync(history);
+            return _factory.WithWebHostBuilder(builder => builder.ConfigureServices(services =>
+            {
+                services.AddSingleton(repository.Object);
+                services.AddSingleton<IAnalysisCache>(_cache);
+                services.AddHttpClient(MarsAnalysisClient.HttpClientName).ConfigurePrimaryHttpMessageHandler(() => mars);
+            }));
+        }
+
+        private MatchHistoryResponseContract CreateHistory(bool found)
+        {
+            return new MatchHistoryResponseContract
+            {
+                MatchId = _matchId,
+                Found = found,
+                Format = HistoryFormat.MAT,
+                Data = found ? "H4sI" : null,
+                Variant = MatchVariant.Backgammon,
+                Modus = MatchModus.Ranked,
+                Type = MatchType.SevenPointGame,
+                Players =
+                [
+                    new MatchParticipantContract { PlayerId = _white, RatingChange = 8.5 },
+                    new MatchParticipantContract { PlayerId = _black, RatingChange = -8.5 },
+                ],
+            };
+        }
+
+        private MatchAnalysisPayload CreateAnalysis()
+        {
+            var white = new PlayerAnalysisSummaryContract { PlayerId = _white, CheckerEquityLoss = 0.05 };
+            var black = new PlayerAnalysisSummaryContract { PlayerId = _black, CheckerEquityLoss = 0.02 };
+            return new MatchAnalysisPayload
+            {
+                MatchId = _matchId,
+                White = white,
+                Black = black,
+                Games = [CreateGame(_firstGame, white, black), CreateGame(_secondGame, white, black)],
+            };
+        }
+
+        private static GameAnalysisPayload CreateGame(Guid gameId, PlayerAnalysisSummaryContract white, PlayerAnalysisSummaryContract black)
+        {
+            return new GameAnalysisPayload
+            {
+                GameId = gameId,
+                Modus = GameModus.Backgammon,
+                Version = "Backgammon:net/1ply/t1",
+                White = white,
+                Black = black,
+                Decisions =
+                [
+                    new DecisionAnalysisContract { Kind = DecisionKind.Checker, TurnIndex = 0, IsWhite = true },
+                    new DecisionAnalysisContract { Kind = DecisionKind.Checker, TurnIndex = 1, IsWhite = false },
+                    new DecisionAnalysisContract { Kind = DecisionKind.Checker, TurnIndex = 2, IsWhite = true },
+                    new DecisionAnalysisContract { Kind = DecisionKind.Cube, TurnIndex = 3, IsWhite = false },
+                ],
+            };
+        }
+
+        private string MatchRoute(Guid playerId)
+        {
+            return $"/game/api/analysis/matches/{_matchId}?playerId={playerId}";
+        }
+
+        private string GameRoute(Guid gameId, Guid playerId)
+        {
+            return $"/game/api/analysis/matches/{_matchId}/games/{gameId}?playerId={playerId}";
+        }
+
+        private static async Task<HttpResponseMessage> PollUntilReadyAsync(HttpClient client, string route)
+        {
+            var response = await PollWhilePendingAsync(client, route);
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            return response;
+        }
+
+        private static async Task<HttpResponseMessage> PollWhilePendingAsync(HttpClient client, string route)
+        {
+            var deadline = DateTime.UtcNow.AddSeconds(10);
+            while (true)
+            {
+                var response = await client.GetAsync(route, TestContext.Current.CancellationToken);
+                var isPending = response.StatusCode == HttpStatusCode.Accepted && DateTime.UtcNow < deadline;
+                if (!isPending)
+                {
+                    return response;
+                }
+
+                response.Dispose();
+                await Task.Delay(TimeSpan.FromMilliseconds(20), TestContext.Current.CancellationToken);
+            }
+        }
+
+        private static async Task<T> ReadAsync<T>(HttpResponseMessage response) where T : ResponsePayload
+        {
+            var json = await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
+            return JsonConvert.DeserializeObject<ResponseContract<T>>(json)!.Payload;
+        }
+    }
+}

@@ -59,5 +59,26 @@ namespace GammonX.Lambda.Tests.Services
             Assert.IsType(expectedHandler, handler);
             Assert.Equal("11111111-1111-1111-1111-111111111111", request.PathParameters["id"]);
         }
+
+        [Theory]
+        [InlineData(AnalysisCommands.Get)]
+        [InlineData(AnalysisCommands.Put)]
+        public void AnalysisCacheRoutesResolveToTheAnalysisHandler(string command)
+        {
+            // Arrange
+            var context = new TestLambdaContext { Logger = new TestLambdaLogger() };
+            var request = new APIGatewayProxyRequest { HttpMethod = "POST", Path = $"/analysis/{command}" };
+            var serviceCollection = new ServiceCollection();
+            var repository = new Mock<ICacheRepository>();
+            serviceCollection.AddKeyedSingleton<ICacheRepository>(typeof(AnalysisCommands), repository.Object);
+            serviceCollection.AddKeyedTransient<IApiLambdaHandler, AnalysisHandler>(typeof(AnalysisHandler));
+            using var services = serviceCollection.BuildServiceProvider();
+
+            // Act
+            var handler = LambdaFunctionFactory.CreateApiHandler(request, services, context);
+
+            // Assert
+            Assert.IsType<AnalysisHandler>(handler);
+        }
     }
 }

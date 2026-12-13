@@ -64,4 +64,14 @@ public sealed class AnalysisOptions
         var ply = ReferenceDepth == SearchDepth.TwoPly ? "2ply" : "1ply";
         return $"{modus}:{netName}/{ply}/{ThresholdsVersion}";
     }
+
+    /// <summary>
+    /// Creates the analysis version of every game modus with a net in <see cref="NetNames"/>.
+    /// </summary>
+    /// <returns>The versions of <see cref="CreateVersion(GameModus)"/>, ordered by game modus and joined with <c>;</c>.</returns>
+    public string CreateVersion()
+    {
+        var versions = NetNames.Keys.Order().Select(CreateVersion);
+        return string.Join(';', versions);
+    }
 }

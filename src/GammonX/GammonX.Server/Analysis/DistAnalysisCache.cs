@@ -1,0 +1,95 @@
+using GammonX.Models.Contracts;
+
+using GammonX.Server.Services;
+
+using Newtonsoft.Json;
+
+using System.IO.Compression;
+using System.Net;
+using System.Text;
+
+namespace GammonX.Server.Analysis;
+
+/// <summary>
+/// Caches match analyses in the cache table through the <c>/analysis/{get|put}</c> routes of the cache API, for the
+/// DISTRIBUTED cache type.
+/// </summary>
+/// <remarks>
+/// An entry is the GZip-compressed analysis JSON. Lambda keeps it for 24 hours and rejects entries above
+/// <see cref="MaxDataBytes"/>, so larger analyses are not cached.
+/// </remarks>
+internal sealed class DistAnalysisCache(CacheHttpClient http) : IAnalysisCache
+{
+    /// <summary>
+    /// Gets the largest compressed analysis the cache API accepts.
+    /// </summary>
+    internal const int MaxDataBytes = 350 * 1024;
+
+    /// <inheritdoc />
+    public async Task<MatchAnalysisPayload?> GetAsync(Guid matchId, string version, CancellationToken cancellationToken)
+    {
+        try
+        {
+            var command = new DistAnalysisCommand(matchId, version);
+            var result = await http.SendAsync<DistAnalysisCommand, DistAnalysisResult>(
+                $"analysis/{AnalysisCommands.Get}", command, null, Accepts, cancellationToken);
+
+            var isHit = result.Outcome == CacheOperationOutcome.Ok && result.Data != null;
+            return isHit ? Decompress(result.Data!) : null;
+        }
+        catch (Exception exception) when (!cancellationToken.IsCancellationRequested)
+        {
+            Serilog.Log.Warning(exception, "Reading the cached analysis of match {MatchId} failed.", matchId);
+            return null;
+        }
+    }
+
+    /// <inheritdoc />
+    public async Task SetAsync(Guid matchId, string version, MatchAnalysisPayload analysis, CancellationToken cancellationToken)
+    {
+        var data = Compress(analysis);
+        if (data.Length > MaxDataBytes)
+        {
+            Serilog.Log.Warning("The analysis of match {MatchId} has {Bytes} bytes compressed and is not cached.", matchId, data.Length);
+            return;
+        }
+
+        try
+        {
+            var command = new DistAnalysisCommand(matchId, version, Convert.ToBase64String(data));
+            await http.SendAsync<DistAnalysisCommand, DistAnalysisResult>(
+                $"analysis/{AnalysisCommands.Put}", command, null, Accepts, cancellationToken);
+        }
+        catch (Exception exception) when (!cancellationToken.IsCancellationRequested)
+        {
+            Serilog.Log.Warning(exception, "Caching the analysis of match {MatchId} failed.", matchId);
+        }
+    }
+
+    private static bool Accepts(HttpStatusCode status, DistAnalysisResult result)
+    {
+        return (status, result.Outcome) is (HttpStatusCode.OK, CacheOperationOutcome.Ok) or (HttpStatusCode.NotFound, CacheOperationOutcome.Missing);
+    }
+
+    private static byte[] Compress(MatchAnalysisPayload analysis)
+    {
+        var json = JsonConvert.SerializeObject(analysis);
+        var bytes = Encoding.UTF8.GetBytes(json);
+        using var output = new MemoryStream();
+        using (var gzip = new GZipStream(output, CompressionLevel.Optimal))
+        {
+            gzip.Write(bytes);
+        }
+
+        return output.ToArray();
+    }
+
+    private static MatchAnalysisPayload? Decompress(string data)
+    {
+        using var input = new MemoryStream(Convert.FromBase64String(data));
+        using var gzip = new GZipStream(input, CompressionMode.Decompress);
+        using var reader = new StreamReader(gzip, Encoding.UTF8);
+        var json = reader.ReadToEnd();
+        return JsonConvert.DeserializeObject<MatchAnalysisPayload>(json);
+    }
+}

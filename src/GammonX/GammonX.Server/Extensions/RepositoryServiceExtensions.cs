@@ -1,5 +1,10 @@
-﻿using GammonX.Server.Repository;
+﻿using Amazon.Runtime;
+using Amazon.Runtime.Credentials;
 
+using GammonX.Server.Repository;
+using GammonX.Server.Services;
+
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
 
 using System.Net.Http.Headers;
@@ -23,9 +28,8 @@ namespace GammonX.Server.Extensions
 
             Serilog.Log.Information("RepositoryClient: '{ApiGatewayClientName}' BaseUrl '{BaseUrl}'", nameof(ApiGatewayClient), baseUrl);
 
-            services.AddHttpClient<IRepositoryClient, ApiGatewayClient>((sp, client) =>
+            var repositoryClient = services.AddHttpClient<IRepositoryClient, ApiGatewayClient>((sp, client) =>
             {
-                var config = sp.GetRequiredService<IConfiguration>();
                 var options = sp.GetRequiredService<IOptions<RepositoryOptions>>().Value;
 
                 client.BaseAddress = new Uri(options.BASEURL);
@@ -34,6 +38,22 @@ namespace GammonX.Server.Extensions
                 client.DefaultRequestHeaders.Accept.Clear();
                 client.DefaultRequestHeaders.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
             }).SetHandlerLifetime(TimeSpan.FromMinutes(5));
+
+            // API Gateway authorizes the match history route with IAM, so the game service signs its storage requests
+            // like its cache requests. Routes without IAM authorization ignore the signature.
+            var signingRegion = repositoryOptions["REGION"];
+            var signRequests = !string.IsNullOrWhiteSpace(signingRegion);
+            if (signRequests)
+            {
+                // The default chain resolves environment credentials locally and the task role on ECS.
+                services.TryAddKeyedSingleton<AWSCredentials>(nameof(ApiGatewayClient), (_, _) => DefaultAWSCredentialsIdentityResolver.GetCredentials());
+                repositoryClient.AddHttpMessageHandler(provider =>
+                {
+                    var credentials = provider.GetRequiredKeyedService<AWSCredentials>(nameof(ApiGatewayClient));
+                    var clock = provider.GetService<TimeProvider>() ?? TimeProvider.System;
+                    return new AwsSigV4Handler(credentials, signingRegion!.Trim(), clock);
+                });
+            }
         }
     }
 }

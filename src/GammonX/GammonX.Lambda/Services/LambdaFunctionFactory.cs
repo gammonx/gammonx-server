@@ -58,7 +58,7 @@ namespace GammonX.Lambda.Services
 						context.Logger.LogInformation($"Extracted path parameters: {string.Join(", ", pathParameters.Select(kvp => $"{kvp.Key}={kvp.Value}"))}");
 					}
 
-					// The lobby and session handlers are only registered with the DISTRIBUTED cache type.
+					// The lobby, session and analysis cache handlers are only registered with the DISTRIBUTED cache type.
 					var handler = services.GetKeyedService<IApiLambdaHandler>(route.Value);
 					if (handler == null)
 					{
@@ -136,6 +136,11 @@ namespace GammonX.Lambda.Services
             {
                 routes.Add(("POST", $"/session/{command}"), typeof(SessionHandler));
             }
+
+			foreach (var command in AnalysisCommands.All)
+			{
+				routes.Add(("POST", $"/analysis/{command}"), typeof(AnalysisHandler));
+			}
 
 			return routes;
 		}

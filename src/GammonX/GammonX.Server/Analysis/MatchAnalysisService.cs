@@ -1,0 +1,296 @@
+using GammonX.Models.Contracts;
+
+using System.Collections.Concurrent;
+
+using MatchType = GammonX.Models.Enums.MatchType;
+
+namespace GammonX.Server.Analysis;
+
+/// <summary>
+/// Provides match analyses on demand: from the cache, or by running the match analysis of the
+/// <see cref="IMatchAnalysisClient"/> in the background.
+/// </summary>
+/// <remarks>
+/// <para>A request that finds no cached analysis starts a run and is answered <see cref="MatchAnalysisState.Pending"/>;
+/// later requests for the same match and version join that run. Runs are tracked per game server instance.</para>
+/// <para>A finished run answers its requests for <see cref="CompletedRetention"/>, so both players are served even
+/// if the analysis could not be cached. A failed run is reported to one request and then forgotten, so the next
+/// request starts a new run.</para>
+/// </remarks>
+public sealed class MatchAnalysisService
+{
+    private static readonly TimeSpan VersionLifetime = TimeSpan.FromMinutes(5);
+
+    private static readonly TimeSpan UnavailableRetryAfter = TimeSpan.FromSeconds(5);
+
+    private readonly IMatchAnalysisClient _analysisClient;
+    private readonly IAnalysisCache _cache;
+    private readonly TimeProvider _clock;
+    private readonly CancellationToken _stopping;
+    private readonly ConcurrentDictionary<(Guid MatchId, string Version), AnalysisRun> _runs = new();
+    private CachedVersion? _version;
+
+    /// <summary>
+    /// Gets how long a client waits before it asks again for a running analysis.
+    /// </summary>
+    public static TimeSpan PendingRetryAfter { get; } = TimeSpan.FromSeconds(2);
+
+    /// <summary>
+    /// Gets how long a finished run keeps answering requests after it completed.
+    /// </summary>
+    public static TimeSpan CompletedRetention { get; } = TimeSpan.FromMinutes(1);
+
+    /// <summary>
+    /// Initializes a new instance of the <see cref="MatchAnalysisService"/> class.
+    /// </summary>
+    /// <param name="analysisClient">Runs the analyses and provides their version.</param>
+    /// <param name="cache">Caches the analyses.</param>
+    /// <param name="clock">Provides the current time.</param>
+    /// <param name="lifetime">Cancels running analyses when the host stops.</param>
+    public MatchAnalysisService(IMatchAnalysisClient analysisClient, IAnalysisCache cache, TimeProvider clock, IHostApplicationLifetime lifetime)
+    {
+        _analysisClient = analysisClient;
+        _cache = cache;
+        _clock = clock;
+        _stopping = lifetime.ApplicationStopping;
+    }
+
+    /// <summary>
+    /// Gets the analysis of a match, or starts it.
+    /// </summary>
+    /// <param name="history">The stored history and context of the match; <see cref="MatchHistoryResponseContract.Found"/> must be set.</param>
+    /// <param name="cancellationToken">Cancels the lookup; a started run continues.</param>
+    /// <returns>The analysis, or the state of its run.</returns>
+    public async Task<MatchAnalysisLookup> GetAsync(MatchHistoryResponseContract history, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(history);
+
+        RemoveExpiredRuns();
+
+        string version;
+        try
+        {
+            version = await GetVersionAsync(cancellationToken);
+        }
+        catch (AnalysisUnavailableException exception)
+        {
+            Serilog.Log.Warning(exception, "The analysis version could not be read.");
+            return MatchAnalysisLookup.Unavailable(exception.RetryAfter);
+        }
+
+        var key = (history.MatchId, version);
+        if (_runs.TryGetValue(key, out var run))
+        {
+            return Observe(key, run, version);
+        }
+
+        var cached = await _cache.GetAsync(history.MatchId, version, cancellationToken);
+        if (cached != null)
+        {
+            return MatchAnalysisLookup.Ready(cached, version);
+        }
+
+        var created = new AnalysisRun();
+        run = _runs.GetOrAdd(key, created);
+        var isNewRun = ReferenceEquals(run, created);
+        if (isNewRun)
+        {
+            _ = Task.Run(() => RunAsync(history, version, created), CancellationToken.None);
+        }
+
+        return MatchAnalysisLookup.Pending(PendingRetryAfter);
+    }
+
+    private MatchAnalysisLookup Observe((Guid MatchId, string Version) key, AnalysisRun run, string version)
+    {
+        var completion = run.Completion;
+        if (!completion.IsCompleted)
+        {
+            return MatchAnalysisLookup.Pending(PendingRetryAfter);
+        }
+
+        if (completion.IsCompletedSuccessfully)
+        {
+            return MatchAnalysisLookup.Ready(completion.Result, version);
+        }
+
+        // a failure is reported once; the next request starts a new run
+        _runs.TryRemove(KeyValuePair.Create(key, run));
+        var failure = completion.Exception?.GetBaseException();
+        return failure switch
+        {
+            InvalidDataException invalid => MatchAnalysisLookup.Invalid(invalid.Message),
+            AnalysisUnavailableException unavailable => MatchAnalysisLookup.Unavailable(unavailable.RetryAfter),
+            _ => MatchAnalysisLookup.Unavailable(UnavailableRetryAfter)
+        };
+    }
+
+    private async Task RunAsync(MatchHistoryResponseContract history, string version, AnalysisRun run)
+    {
+        try
+        {
+            var request = new AnalyzeMatchRequestContract
+            {
+                History = history.Data ?? string.Empty,
+                Format = history.Format,
+                MatchLength = GetMatchLength(history.Type),
+            };
+            var analysis = await _analysisClient.AnalyzeMatchAsync(request, _stopping);
+
+            // the run completes after the write, so a request that sees it completed also finds the cache entry
+            await _cache.SetAsync(history.MatchId, version, analysis, _stopping);
+            run.Complete(analysis, _clock.GetUtcNow());
+        }
+        catch (Exception exception)
+        {
+            Serilog.Log.Warning(exception, "The analysis of match {MatchId} failed.", history.MatchId);
+            run.Fail(exception, _clock.GetUtcNow());
+        }
+    }
+
+    private async Task<string> GetVersionAsync(CancellationToken cancellationToken)
+    {
+        var now = _clock.GetUtcNow();
+        var current = Volatile.Read(ref _version);
+        var isCurrent = current != null && now - current.ReadAt < VersionLifetime;
+        if (isCurrent)
+        {
+            return current!.Version;
+        }
+
+        var version = await _analysisClient.GetVersionAsync(cancellationToken);
+        Volatile.Write(ref _version, new CachedVersion(version, now));
+        return version;
+    }
+
+    private void RemoveExpiredRuns()
+    {
+        var now = _clock.GetUtcNow();
+        foreach (var (key, run) in _runs)
+        {
+            // the completion time is written before the run completes, so it is valid once the run is completed
+            var isExpired = run.Completion.IsCompleted && run.CompletedAt + CompletedRetention <= now;
+            if (isExpired)
+            {
+                _runs.TryRemove(KeyValuePair.Create(key, run));
+            }
+        }
+    }
+
+    private static int? GetMatchLength(MatchType type)
+    {
+        // a cash game is analysed as money play
+        return type switch
+        {
+            MatchType.FivePointGame => 5,
+            MatchType.SevenPointGame => 7,
+            _ => null
+        };
+    }
+
+    private sealed record CachedVersion(string Version, DateTimeOffset ReadAt);
+
+    private sealed class AnalysisRun
+    {
+        private readonly TaskCompletionSource<MatchAnalysisPayload> _completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public Task<MatchAnalysisPayload> Completion => _completion.Task;
+
+        public DateTimeOffset CompletedAt { get; private set; }
+
+        public void Complete(MatchAnalysisPayload analysis, DateTimeOffset now)
+        {
+            CompletedAt = now;
+            _completion.TrySetResult(analysis);
+        }
+
+        public void Fail(Exception exception, DateTimeOffset now)
+        {
+            CompletedAt = now;
+            _completion.TrySetException(exception);
+        }
+    }
+}
+
+/// <summary>
+/// Describes the states of an on-demand match analysis.
+/// </summary>
+public enum MatchAnalysisState
+{
+    /// <summary>
+    /// The analysis is available.
+    /// </summary>
+    Ready,
+
+    /// <summary>
+    /// The analysis is running.
+    /// </summary>
+    Pending,
+
+    /// <summary>
+    /// The stored history cannot be analysed.
+    /// </summary>
+    Invalid,
+
+    /// <summary>
+    /// The analysis failed for a transient reason; asking again later can succeed.
+    /// </summary>
+    Unavailable
+}
+
+/// <summary>
+/// Represents the answer of <see cref="MatchAnalysisService.GetAsync"/>.
+/// </summary>
+/// <param name="State">The state of the analysis.</param>
+/// <param name="Analysis">The analysis of both players if <paramref name="State"/> is <see cref="MatchAnalysisState.Ready"/>.</param>
+/// <param name="Version">The analysis version if <paramref name="State"/> is <see cref="MatchAnalysisState.Ready"/>.</param>
+/// <param name="RetryAfter">How long to wait before asking again if the analysis is pending or unavailable.</param>
+/// <param name="Error">Why the history cannot be analysed if <paramref name="State"/> is <see cref="MatchAnalysisState.Invalid"/>.</param>
+public sealed record MatchAnalysisLookup(
+    MatchAnalysisState State,
+    MatchAnalysisPayload? Analysis = null,
+    string? Version = null,
+    TimeSpan? RetryAfter = null,
+    string? Error = null)
+{
+    /// <summary>
+    /// Creates the answer of an available analysis.
+    /// </summary>
+    /// <param name="analysis">The analysis of both players.</param>
+    /// <param name="version">The analysis version.</param>
+    /// <returns>A <see cref="MatchAnalysisState.Ready"/> answer.</returns>
+    public static MatchAnalysisLookup Ready(MatchAnalysisPayload analysis, string version)
+    {
+        return new(MatchAnalysisState.Ready, analysis, version);
+    }
+
+    /// <summary>
+    /// Creates the answer of a running analysis.
+    /// </summary>
+    /// <param name="retryAfter">How long to wait before asking again.</param>
+    /// <returns>A <see cref="MatchAnalysisState.Pending"/> answer.</returns>
+    public static MatchAnalysisLookup Pending(TimeSpan retryAfter)
+    {
+        return new(MatchAnalysisState.Pending, RetryAfter: retryAfter);
+    }
+
+    /// <summary>
+    /// Creates the answer of a history that cannot be analysed.
+    /// </summary>
+    /// <param name="error">Why the history cannot be analysed.</param>
+    /// <returns>An <see cref="MatchAnalysisState.Invalid"/> answer.</returns>
+    public static MatchAnalysisLookup Invalid(string error)
+    {
+        return new(MatchAnalysisState.Invalid, Error: error);
+    }
+
+    /// <summary>
+    /// Creates the answer of a transient failure.
+    /// </summary>
+    /// <param name="retryAfter">How long to wait before asking again.</param>
+    /// <returns>An <see cref="MatchAnalysisState.Unavailable"/> answer.</returns>
+    public static MatchAnalysisLookup Unavailable(TimeSpan retryAfter)
+    {
+        return new(MatchAnalysisState.Unavailable, RetryAfter: retryAfter);
+    }
+}

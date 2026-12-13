@@ -41,6 +41,17 @@ public class AnalysisController : ControllerBase
     }
 
     /// <summary>
+    /// Gets the analysis version the server currently grades with.
+    /// </summary>
+    /// <returns>200 with an <see cref="AnalysisVersionPayload"/>; callers key cached analyses with it.</returns>
+    [HttpGet("version")]
+    public IActionResult GetVersion()
+    {
+        var payload = new AnalysisVersionPayload { Version = _analyzer.Version };
+        return Ok(new ResponseContract<AnalysisVersionPayload>("OK", payload));
+    }
+
+    /// <summary>
     /// Analyses one game.
     /// </summary>
     /// <param name="request">The compressed game history and the match state before the game.</param>
