@@ -394,6 +394,11 @@ build is clean.
 **Done when:** the controller tests pass, the endpoints are documented in
 `docs/match-analysis.md`, and the build is clean.
 
+> **Paused after Phase 6 (2026-12-13).** A client proof of concept comes
+> next: it opens a match from the history and runs the on-demand analysis
+> (`GET api/analysis/matches/{matchId}` and `.../games/{gameId}`). Phase 7
+> starts only after that.
+
 ## Phase 7: Iteration 2, after-game and after-match analysis
 
 - [ ] `AnalysisWorker`: a hosted background service with a bounded channel.
