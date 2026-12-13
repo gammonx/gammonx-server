@@ -131,16 +131,14 @@ builder.Services.AddAuthenticationConfig();
 // -------------------------------------------------------------------------------
 // CORS SETUP
 // -------------------------------------------------------------------------------
-builder.Services.AddCors(options =>
+if (isDevelopment)
 {
-    options.AddDefaultPolicy(policy =>
-    {
-        policy
-            .AllowAnyOrigin()
-            .AllowAnyMethod()
-            .AllowAnyHeader();
-    });
-});
+    builder.Services.AddCors(options => options.AddDefaultPolicy(policy => policy
+        .WithOrigins("http://localhost:8081", "http://127.0.0.1:8081")
+        .WithMethods("GET", "POST")
+        .WithHeaders("Content-Type", "Authorization")
+        .WithExposedHeaders("Retry-After")));
+}
 // -------------------------------------------------------------------------------
 // CORE SETUP
 // -------------------------------------------------------------------------------
@@ -207,6 +205,11 @@ app.Use((context, next) =>
 // APP CONFIGURATION
 // -------------------------------------------------------------------------------
 app.UseHttpsRedirection();
+if (app.Environment.IsDevelopment())
+{
+    // Expo Web sends an OPTIONS preflight before JSON requests, without a player token.
+    app.UseCors();
+}
 app.UseAuthentication();
 app.UseAuthorization();
 app.MapHub<MatchLobbyHub>("/matchhub");
