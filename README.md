@@ -43,21 +43,15 @@ Self-trained neural net AI for supported game modi. Feature extraction converts 
 
 ## How to Setup and Run
 
-### Start up Game + Bot Service
-- run `git clone gammonx-server`
-- run `cd gammonx-server`
-- run `docker compose up game-service --build`
-- use GammonX API `http://localhost:8080/game/matches/join`
-- mars bot API `http://localhost:8083/bot/mars/`
-
 ### Start up Game + Bot + SQS + Lambda Services
-- run `git clone gammonx-server`
-- run `cd gammonx-server`
-- enable `WORK_QUEUE__*` env variables for `game-service` container
+The local game service uses LocalStack for matchmaking and SQS result processing. HTTP and SignalR share port 8080. Port 8081 stays free for the app's Metro server. In Development, the game API accepts browser requests from `http://localhost:8081` and `http://127.0.0.1:8081`.
+
+- From the `gammonx-server` repository root, build the local Lambda package and start the stack.
 - run `./scripts/lambda-zip.sh` in WSL/git bash shell (uses `zip`, or `python` when `zip` is unavailable)
 - run `docker compose up game-service aws-stack-local --build`
 - run `docker compose up dynamodb-admin` for db access
-- use GammonX API `http://localhost:8080/game/matches/join`
+- Game API base URL `http://localhost:8080/game` (join at `/api/matches/join`)
+- Lambda API base URL `http://localhost:4566/restapis/gammonx/dev/_user_request_` (history at `/players/{id}/matches`)
 - mars bot API `http://localhost:8083/bot/mars/`
 - `GAME_SERVICE__CACHE_TYPE=DISTRIBUTED` uses the LocalStack API Gateway configured in `REPOSITORY__BASEURL`; see [matchmaking and lobby lifecycle](docs/matchmaking-lobby.md) for the URL rules
 - the Lambda functions run with `AWS__CACHE_TYPE=DISTRIBUTED` in Docker Compose and `scripts/stack-init.sh`; see the [Lambda configuration](src/GammonX/GammonX.Lambda/Readme.md#configuration)
