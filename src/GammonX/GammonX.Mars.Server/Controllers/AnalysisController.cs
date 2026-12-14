@@ -92,12 +92,12 @@ public class AnalysisController : ControllerBase
     }
 
     /// <summary>
-    /// Analyses every game of a match.
+    /// Analyses the requested games of a match.
     /// </summary>
     /// <remarks>
     /// Each game takes its own analysis slot, so a single-game request can run between the games of a match.
     /// </remarks>
-    /// <param name="request">The compressed match history and the match length.</param>
+    /// <param name="request">The compressed match history, the match length and the optional game selection.</param>
     /// <param name="cancellationToken">Cancels the analysis when the client disconnects.</param>
     /// <returns>
     /// 200 with a <see cref="MatchAnalysisPayload"/>; 400 if the history cannot be decoded or replayed; 503 with
@@ -110,7 +110,13 @@ public class AnalysisController : ControllerBase
         try
         {
             var history = DecodeMatch(request.History, request.Format);
-            replay = _replayService.ReplayMatch(history, request.MatchLength, cancellationToken);
+            var gameIds = request.GameIds?.ToHashSet();
+            if (gameIds != null && (gameIds.Count == 0 || !gameIds.IsSubsetOf(history.Games.Select(game => game.Id))))
+            {
+                throw new FormatException("Select at least one game from this match.");
+            }
+
+            replay = _replayService.ReplayMatch(history, request.MatchLength, cancellationToken, gameIds);
         }
         catch (Exception exception) when (exception is FormatException or InvalidDataException or ArgumentException)
         {
@@ -130,13 +136,7 @@ public class AnalysisController : ControllerBase
             games.Add(analysis.ToPayload());
         }
 
-        var payload = new MatchAnalysisPayload
-        {
-            MatchId = replay.MatchId,
-            White = PlayerAnalysisSummaryContract.Combine(games.Select(game => game.White).ToArray()),
-            Black = PlayerAnalysisSummaryContract.Combine(games.Select(game => game.Black).ToArray()),
-            Games = games.ToArray(),
-        };
+        var payload = MatchAnalysisPayload.FromGames(replay.MatchId, games.ToArray());
         return Ok(new ResponseContract<MatchAnalysisPayload>("OK", payload));
     }
 

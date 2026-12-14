@@ -1,4 +1,7 @@
 using GammonX.Models.Contracts;
+using GammonX.Models.Enums;
+using GammonX.Models.History;
+using GammonX.Models.History.MAT;
 
 using System.Collections.Concurrent;
 
@@ -7,8 +10,7 @@ using MatchType = GammonX.Models.Enums.MatchType;
 namespace GammonX.Server.Analysis;
 
 /// <summary>
-/// Provides match analyses on demand: from the cache, or by running the match analysis of the
-/// <see cref="IMatchAnalysisClient"/> in the background.
+/// Provides match analyses on demand, reusing cached game analyses and analysing missing games in the background.
 /// </summary>
 /// <remarks>
 /// <para>A request that finds no cached analysis starts a run and is answered <see cref="MatchAnalysisState.Pending"/>;
@@ -129,13 +131,7 @@ public sealed class MatchAnalysisService
     {
         try
         {
-            var request = new AnalyzeMatchRequestContract
-            {
-                History = history.Data ?? string.Empty,
-                Format = history.Format,
-                MatchLength = GetMatchLength(history.Type),
-            };
-            var analysis = await _analysisClient.AnalyzeMatchAsync(request, _stopping);
+            var analysis = await AnalyzeMatchAsync(history, version);
 
             // the run completes after the write, so a request that sees it completed also finds the cache entry
             await _cache.SetMatchAsync(history.MatchId, version, analysis, _stopping);
@@ -146,6 +142,82 @@ public sealed class MatchAnalysisService
             Serilog.Log.Warning(exception, "The analysis of match {MatchId} failed.", history.MatchId);
             run.Fail(exception, _clock.GetUtcNow());
         }
+    }
+
+    private async Task<MatchAnalysisPayload> AnalyzeMatchAsync(MatchHistoryResponseContract history, string version)
+    {
+        var match = ParseHistory(history);
+        var games = new Dictionary<Guid, GameAnalysisPayload>();
+        foreach (var game in match.Games)
+        {
+            var cached = await _cache.GetGameAsync(history.MatchId, game.Id, version, _stopping);
+            var matchesHistory = cached != null && cached.GameId == game.Id && cached.Modus == game.Modus
+                && cached.White.PlayerId == game.Player1Id && cached.Black.PlayerId == game.Player2Id;
+            if (matchesHistory)
+            {
+                games.Add(game.Id, cached!);
+            }
+        }
+
+        var missingGameIds = match.Games.Where(game => !games.ContainsKey(game.Id)).Select(game => game.Id).ToArray();
+        if (missingGameIds.Length > 0)
+        {
+            var request = new AnalyzeMatchRequestContract
+            {
+                History = history.Data!,
+                Format = history.Format,
+                MatchLength = GetMatchLength(history.Type),
+                GameIds = missingGameIds,
+            };
+            var result = await _analysisClient.AnalyzeMatchAsync(request, _stopping);
+            var returnedGameIds = result.Games.Select(game => game.GameId).ToHashSet();
+            var isComplete = result.MatchId == history.MatchId && result.Games.Length == missingGameIds.Length
+                && returnedGameIds.SetEquals(missingGameIds);
+            if (!isComplete)
+            {
+                throw new AnalysisUnavailableException("The analysis service did not return the requested games.", UnavailableRetryAfter);
+            }
+
+            foreach (var game in result.Games)
+            {
+                games.Add(game.GameId, game);
+            }
+        }
+
+        var orderedGames = match.Games.Select(game => games[game.Id]).ToArray();
+        return MatchAnalysisPayload.FromGames(history.MatchId, orderedGames);
+    }
+
+    private static IParsedMatchHistory ParseHistory(MatchHistoryResponseContract history)
+    {
+        if (history.Format != HistoryFormat.MAT || string.IsNullOrEmpty(history.Data))
+        {
+            throw new InvalidDataException("The match has no MAT history to analyse.");
+        }
+
+        IParsedMatchHistory match;
+        try
+        {
+            var parser = new MATParser();
+            var text = parser.DecodeBinary(Convert.FromBase64String(history.Data));
+            match = parser.ParseMatch(text);
+        }
+        catch (Exception exception) when (exception is FormatException or ArgumentException or InvalidOperationException or OverflowException)
+        {
+            throw new InvalidDataException("The stored MAT history could not be parsed.", exception);
+        }
+
+        var validGames = match.Games.All(game => game.Id != Guid.Empty && game.Modus != GameModus.Unknown
+            && game.Player1Id == match.Player1Id && game.Player2Id == match.Player2Id);
+        var gameCount = match.Games.Count;
+        var validMatch = match.Id == history.MatchId && match.Player1Id != Guid.Empty && match.Player2Id != Guid.Empty
+            && gameCount > 0 && match.Games.Select(game => game.Id).Distinct().Count() == gameCount;
+        if (!validMatch || !validGames)
+        {
+            throw new InvalidDataException("The stored MAT history has invalid match, game or player IDs.");
+        }
+
+        return match;
     }
 
     internal async Task<string> GetVersionAsync(CancellationToken cancellationToken)

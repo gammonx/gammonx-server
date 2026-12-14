@@ -28,11 +28,11 @@ public interface IMatchAnalysisClient
     Task<GameAnalysisPayload> AnalyzeGameAsync(AnalyzeGameRequestContract request, CancellationToken cancellationToken);
 
     /// <summary>
-    /// Analyses every game of a match.
+    /// Analyses the requested games of a match.
     /// </summary>
-    /// <param name="request">The compressed match history and the match length.</param>
+    /// <param name="request">The compressed match history, the match length and the optional game selection.</param>
     /// <param name="cancellationToken">Cancels the request.</param>
-    /// <returns>The analysis of every game and the summaries of both players.</returns>
+    /// <returns>The requested game analyses and the combined summaries for those games.</returns>
     /// <exception cref="InvalidDataException">Thrown if the service rejects the history.</exception>
     /// <exception cref="AnalysisUnavailableException">Thrown if the service is busy, unreachable, too slow or failed.</exception>
     Task<MatchAnalysisPayload> AnalyzeMatchAsync(AnalyzeMatchRequestContract request, CancellationToken cancellationToken);

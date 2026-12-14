@@ -12,32 +12,40 @@ namespace GammonX.Engine.Analysis;
 public sealed class MatchReplayService : IMatchReplayService
 {
     // <inheritdoc />
-    public MatchReplay ReplayMatch(IParsedMatchHistory history, int? matchLength, CancellationToken cancellationToken)
+    public MatchReplay ReplayMatch(
+        IParsedMatchHistory history,
+        int? matchLength,
+        CancellationToken cancellationToken,
+        IReadOnlySet<Guid>? gameIds = null)
     {
         ArgumentNullException.ThrowIfNull(history);
 
-        var games = new List<GameReplay>(history.Games.Count);
+        var games = new List<GameReplay>(gameIds?.Count ?? history.Games.Count);
         var whitePoints = 0;
         var blackPoints = 0;
 
         foreach (var game in history.Games)
         {
-            var context = new GameReplayContext
+            cancellationToken.ThrowIfCancellationRequested();
+            if (gameIds == null || gameIds.Contains(game.Id))
             {
-                MatchLength = matchLength,
-                WhitePoints = whitePoints,
-                BlackPoints = blackPoints,
-            };
-            var replay = ReplayGame(game, context, cancellationToken);
-            games.Add(replay);
-
-            if (replay.WinnerId == replay.WhitePlayerId)
-            {
-                whitePoints += replay.Points;
+                var context = new GameReplayContext
+                {
+                    MatchLength = matchLength,
+                    WhitePoints = whitePoints,
+                    BlackPoints = blackPoints,
+                };
+                var replay = ReplayGame(game, context, cancellationToken);
+                games.Add(replay);
             }
-            else if (replay.WinnerId == replay.BlackPlayerId)
+
+            if (game.Winner != Guid.Empty && game.Winner == game.Player1Id)
             {
-                blackPoints += replay.Points;
+                whitePoints += game.Points;
+            }
+            else if (game.Winner != Guid.Empty && game.Winner == game.Player2Id)
+            {
+                blackPoints += game.Points;
             }
         }
 

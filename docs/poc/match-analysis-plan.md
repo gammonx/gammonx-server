@@ -424,6 +424,11 @@ build is clean.
       and its callers. Read missing `OpponentPoints` as `null` on the existing
       match item without an additional query. Verified with a zero-warning
       build and a sequential fast run with 3,649 passed and five skipped.
+- [x] Reuse cached game analyses when the match analysis is missing. Rebuild
+      the match totals from the games in round order and analyse any misses
+      with the original pre-game match score. Verified a fully cached match,
+      a partial cache hit and the score before a selected game. The fast
+      suite passed with 3,652 tests and five skips.
 
 **Done when:** game/match end events carry `analysisUrl`, the worker tests
 pass, and the build is clean.

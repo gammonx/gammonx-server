@@ -1,5 +1,6 @@
 using GammonX.Models.Contracts;
 using GammonX.Models.Enums;
+using GammonX.Models.History.MAT;
 using GammonX.Models;
 
 using GammonX.Server.Analysis;
@@ -70,11 +71,16 @@ namespace GammonX.Server.Tests.Controllers
         }
 
         [Fact]
-        public async Task TheAnalysisRunsInTheBackgroundUntilItIsReadyAndIsThenCached()
+        public async Task AGameCacheHitIsCombinedWithTheMissingGameAndTheMatchIsCached()
         {
             // Arrange
             var mars = new MarsAnalysisStub(holdAnalyses: true);
-            mars.EnqueueMatchAnalysis(CreateMatchAnalysis());
+            var games = CreateMatchAnalysis().Games;
+            var token = TestContext.Current.CancellationToken;
+            await _cache.SetGameAsync(_matchId, _firstGame, mars.Version, games[0], token);
+            await _cache.SetGameAsync(_matchId, _secondGame, "previous-version", games[1], token);
+            var missing = MatchAnalysisPayload.FromGames(_matchId, [games[1]]);
+            mars.EnqueueMatchAnalysis(missing);
             await using var factory = CreateFactory(mars, CreateHistory(found: true));
             using var client = factory.CreateClient();
 
@@ -92,14 +98,47 @@ namespace GammonX.Server.Tests.Controllers
             Assert.Equal(HttpStatusCode.OK, ready.StatusCode);
             Assert.Equal(HttpStatusCode.OK, cached.StatusCode);
             Assert.Equal(1, mars.AnalysisCount);
+            var requestedGames = mars.LastMatchRequest?.GameIds;
+            Assert.NotNull(requestedGames);
+            Assert.Equal(_secondGame, Assert.Single(requestedGames));
 
             var view = await ReadAsync<MatchAnalysisViewPayload>(ready);
             Assert.Equal((MatchVariant.Backgammon, MatchModus.Ranked, MatchType.SevenPointGame), (view.Variant, view.Modus, view.Type));
             Assert.Equal(mars.Version, view.Version);
             Assert.Equal((_white, _black), (view.White.PlayerId, view.Black.PlayerId));
             Assert.Equal((8.5, -8.5), (view.WhiteRatingChange, view.BlackRatingChange));
+            Assert.Equal(2, view.White.Checker.Error);
+            Assert.Equal(0.10, view.White.CheckerEquityLoss, 10);
             Assert.Equal([_firstGame, _secondGame], view.Games.Select(game => game.GameId));
             Assert.All(view.Games, game => Assert.Empty(game.Decisions));
+
+            using var detailed = await client.GetAsync(GameRoute(_firstGame, _white), token);
+            var detailedGame = await ReadAsync<GameAnalysisPayload>(detailed);
+            Assert.Contains(detailedGame.Decisions, decision => decision.Kind == DecisionKind.Checker && decision.BoardBefore != null);
+        }
+
+        [Fact]
+        public async Task AMatchWithEveryGameCachedNeedsNoNewAnalysis()
+        {
+            // Arrange
+            var mars = new MarsAnalysisStub();
+            var token = TestContext.Current.CancellationToken;
+            foreach (var game in CreateMatchAnalysis().Games)
+            {
+                await _cache.SetGameAsync(_matchId, game.GameId, mars.Version, game, token);
+            }
+
+            await using var factory = CreateFactory(mars, CreateHistory(found: true));
+            using var client = factory.CreateClient();
+
+            // Act
+            using var response = await PollUntilReadyAsync(client, MatchRoute(_white));
+
+            // Assert
+            var view = await ReadAsync<MatchAnalysisViewPayload>(response);
+            Assert.Equal([_firstGame, _secondGame], view.Games.Select(game => game.GameId));
+            Assert.Equal(2, view.White.Checker.Error);
+            Assert.Equal(0, mars.AnalysisCount);
         }
 
         [Fact]
@@ -263,7 +302,7 @@ namespace GammonX.Server.Tests.Controllers
                 MatchId = _matchId,
                 Found = found,
                 Format = HistoryFormat.MAT,
-                Data = found ? "H4sI" : null,
+                Data = found ? EncodeHistory() : null,
                 Variant = MatchVariant.Backgammon,
                 Modus = MatchModus.Ranked,
                 Type = MatchType.SevenPointGame,
@@ -275,9 +314,38 @@ namespace GammonX.Server.Tests.Controllers
             };
         }
 
+        private string EncodeHistory()
+        {
+            var text = $"""
+                ;[Match '{_matchId}']
+                ;[Player 1 White Checkers '{_white}']
+                ;[Player 2 Black Checkers '{_black}']
+                ;[Length '2']
+                ;[Game '{_firstGame}']
+                ;[Player 1 White Checkers '{_white}']
+                ;[Player 2 Black Checkers '{_black}']
+                ;[Game Modus 'Backgammon']
+                ;[Winner '{_white}']
+                ;[Points '1']
+                ;[Game '{_secondGame}']
+                ;[Player 1 White Checkers '{_white}']
+                ;[Player 2 Black Checkers '{_black}']
+                ;[Game Modus 'Backgammon']
+                ;[Winner '{_black}']
+                ;[Points '1']
+                """;
+            var parser = new MATParser();
+            return Convert.ToBase64String(parser.EncodeBinary(text));
+        }
+
         private MatchAnalysisPayload CreateMatchAnalysis()
         {
-            var white = new PlayerAnalysisSummaryContract { PlayerId = _white, CheckerEquityLoss = 0.05 };
+            var white = new PlayerAnalysisSummaryContract
+            {
+                PlayerId = _white,
+                CheckerEquityLoss = 0.05,
+                Checker = new DecisionClassCountsContract { Error = 1 },
+            };
             var black = new PlayerAnalysisSummaryContract { PlayerId = _black, CheckerEquityLoss = 0.02 };
             return new MatchAnalysisPayload
             {
