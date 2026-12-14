@@ -48,12 +48,12 @@ namespace GammonX.Server.Services
         {
             try
             {
+                var analysisRoute = PrepareAnalysis(match, serverEventName);
                 if (matchLock is not IDistributedMatchSessionLease)
                 {
                     await EnqueueResultsForProcessingAsync(match, serverEventName);
                 }
 
-                var analysisRoute = PrepareAnalysis(match, serverEventName);
                 await SendToPlayerAsync(match.Player1);
 
                 if (!match.Player2.IsBot)
@@ -97,25 +97,31 @@ namespace GammonX.Server.Services
 
         private string? PrepareAnalysis(IMatchSessionModel match, string serverEventName)
         {
-            if (serverEventName == ServerEventTypes.MatchEndedEvent)
-            {
-                return $"api/analysis/matches/{match.Id}?waitForHistory=true";
-            }
-
-            if (serverEventName != ServerEventTypes.GameEndedEvent)
+            var matchEnded = serverEventName == ServerEventTypes.MatchEndedEvent;
+            if (!matchEnded && serverEventName != ServerEventTypes.GameEndedEvent)
             {
                 return null;
             }
 
             var game = match.GetGameSession(match.GameRound);
-            if (game == null)
+            if (game != null)
             {
-                return null;
+                QueueGameAnalysis(match, game.Id);
             }
 
+            if (matchEnded)
+            {
+                return $"api/analysis/matches/{match.Id}?waitForHistory=true";
+            }
+
+            return game == null ? null : $"api/analysis/matches/{match.Id}/games/{game.Id}/summary?waitForHistory=true";
+        }
+
+        private void QueueGameAnalysis(IMatchSessionModel match, Guid gameId)
+        {
             try
             {
-                var job = GameAnalysisJob.FromSession(match, game.Id);
+                var job = GameAnalysisJob.FromSession(match, gameId);
                 if (job != null)
                 {
                     analysisWorker.TryEnqueueGame(job);
@@ -123,10 +129,8 @@ namespace GammonX.Server.Services
             }
             catch (Exception exception)
             {
-                Log.Warning(exception, "Preparing analysis for game {GameId} of match {MatchId} failed.", game.Id, match.Id);
+                Log.Warning(exception, "Preparing analysis for game {GameId} of match {MatchId} failed.", gameId, match.Id);
             }
-
-            return $"api/analysis/matches/{match.Id}/games/{game.Id}/summary?waitForHistory=true";
         }
 
         internal async Task<bool> CleanUpMatchAsync(

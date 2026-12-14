@@ -21,16 +21,14 @@ namespace GammonX.Server.Analysis;
 /// </remarks>
 public sealed class MatchAnalysisService
 {
-    private static readonly TimeSpan VersionLifetime = TimeSpan.FromMinutes(5);
-
     private static readonly TimeSpan UnavailableRetryAfter = TimeSpan.FromSeconds(5);
 
     private readonly IMatchAnalysisClient _analysisClient;
     private readonly IAnalysisCache _cache;
+    private readonly AnalysisWorker _games;
     private readonly TimeProvider _clock;
     private readonly CancellationToken _stopping;
     private readonly ConcurrentDictionary<(Guid MatchId, string Version), AnalysisRun> _runs = new();
-    private CachedVersion? _version;
 
     /// <summary>
     /// Gets how long a client waits before it asks again for a running analysis.
@@ -47,12 +45,19 @@ public sealed class MatchAnalysisService
     /// </summary>
     /// <param name="analysisClient">Runs the analyses and provides their version.</param>
     /// <param name="cache">Caches the analyses.</param>
+    /// <param name="games">Shares live game analyses with the match analysis.</param>
     /// <param name="clock">Provides the current time.</param>
     /// <param name="lifetime">Cancels running analyses when the host stops.</param>
-    public MatchAnalysisService(IMatchAnalysisClient analysisClient, IAnalysisCache cache, TimeProvider clock, IHostApplicationLifetime lifetime)
+    public MatchAnalysisService(
+        IMatchAnalysisClient analysisClient, 
+        IAnalysisCache cache, 
+        AnalysisWorker games,
+        TimeProvider clock, 
+        IHostApplicationLifetime lifetime)
     {
         _analysisClient = analysisClient;
         _cache = cache;
+        _games = games;
         _clock = clock;
         _stopping = lifetime.ApplicationStopping;
     }
@@ -72,7 +77,7 @@ public sealed class MatchAnalysisService
         string version;
         try
         {
-            version = await GetVersionAsync(cancellationToken);
+            version = await _games.GetVersionAsync(cancellationToken);
         }
         catch (AnalysisUnavailableException exception)
         {
@@ -150,7 +155,7 @@ public sealed class MatchAnalysisService
         var games = new Dictionary<Guid, GameAnalysisPayload>();
         foreach (var game in match.Games)
         {
-            var cached = await _cache.GetGameAsync(history.MatchId, game.Id, version, _stopping);
+            var cached = await _games.GetGameForMatchAsync(history.MatchId, game.Id, version, _stopping);
             var matchesHistory = cached != null && cached.GameId == game.Id && cached.Modus == game.Modus
                 && cached.White.PlayerId == game.Player1Id && cached.Black.PlayerId == game.Player2Id;
             if (matchesHistory)
@@ -220,21 +225,6 @@ public sealed class MatchAnalysisService
         return match;
     }
 
-    internal async Task<string> GetVersionAsync(CancellationToken cancellationToken)
-    {
-        var now = _clock.GetUtcNow();
-        var current = Volatile.Read(ref _version);
-        var isCurrent = current != null && now - current.ReadAt < VersionLifetime;
-        if (isCurrent)
-        {
-            return current!.Version;
-        }
-
-        var version = await _analysisClient.GetVersionAsync(cancellationToken);
-        Volatile.Write(ref _version, new CachedVersion(version, now));
-        return version;
-    }
-
     private void RemoveExpiredRuns()
     {
         var now = _clock.GetUtcNow();
@@ -259,8 +249,6 @@ public sealed class MatchAnalysisService
             _ => null
         };
     }
-
-    private sealed record CachedVersion(string Version, DateTimeOffset ReadAt);
 
     private sealed class AnalysisRun
     {

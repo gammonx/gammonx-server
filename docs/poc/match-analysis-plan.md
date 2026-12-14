@@ -402,8 +402,8 @@ build is clean.
 ## Phase 7: Iteration 2, after-game and after-match analysis
 
 - [x] `AnalysisWorker`: a hosted background service with a bounded channel.
-  - At `GameEndedEvent`, it enqueues the game's in-memory MAT and match
-    context.
+  - At `GameEndedEvent` and `MatchEndedEvent`, it enqueues the completed
+    game's in-memory MAT and match context.
   - The result goes into `IAnalysisCache`, so every instance can serve it
     (DISTRIBUTED).
 - [x] `EventMatchStatePayload` returns a player-specific `analysisUrl` for
@@ -429,6 +429,11 @@ build is clean.
       with the original pre-game match score. Verified a fully cached match,
       a partial cache hit and the score before a selected game. The fast
       suite passed with 3,652 tests and five skips.
+- [x] Queue the final game before publishing `MatchEndedEvent` and let the
+      match analysis reuse an outstanding game job on the same server. The
+      solution built with zero warnings and all 13 focused tests passed.
+- [ ] The full fast run and server rerun each failed in an existing Tavli
+      `MatchSessionReturnsProperHistory` case while starting the next round.
 
 **Done when:** game/match end events carry `analysisUrl`, the worker tests
 pass, and the build is clean.

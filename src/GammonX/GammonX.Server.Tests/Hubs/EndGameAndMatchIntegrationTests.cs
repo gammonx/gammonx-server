@@ -547,10 +547,11 @@ namespace GammonX.Server.Tests.Hubs
 			await TestHelper.WaitUntilAsync(() => player1MustDisconnect && player2MustDisconnect, "force disconnect", errors);
 			Assert.True(errors.IsEmpty, string.Join(Environment.NewLine, errors));
 
-            await TestHelper.WaitUntilAsync(() => _analysisRequests.Count == 2, "analysis for both games before polling", errors);
+            await TestHelper.WaitUntilAsync(() => _analysisRequests.Count == 3, "analysis for all three games before polling", errors);
             var analysed = _analysisRequests.ToArray();
             Assert.Equal((GameModus.Portes, 0, 0, (int?)null), (analysed[0].Modus, analysed[0].WhitePoints, analysed[0].BlackPoints, analysed[0].MatchLength));
             Assert.Equal((GameModus.Plakoto, 2, 0, (int?)null), (analysed[1].Modus, analysed[1].WhitePoints, analysed[1].BlackPoints, analysed[1].MatchLength));
+            Assert.Equal((GameModus.Fevga, 4, 0, (int?)null), (analysed[2].Modus, analysed[2].WhitePoints, analysed[2].BlackPoints, analysed[2].MatchLength));
             Assert.Equal(4, gameEvents.Count);
             Assert.All(gameEvents, entry =>
             {
