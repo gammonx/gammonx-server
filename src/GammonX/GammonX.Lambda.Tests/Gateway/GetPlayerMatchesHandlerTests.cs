@@ -68,6 +68,29 @@ public class GetPlayerMatchesHandlerTests
     }
 
     [Theory]
+    [InlineData(null)]
+    [InlineData(0)]
+    [InlineData(3)]
+    public async Task AMatchSummaryUsesTheOpponentPointsFromThePlayersRecord(int? opponentPoints)
+    {
+        // Arrange
+        var match = CreateMatch(Start);
+        match.OpponentPoints = opponentPoints;
+        match.Points = 5;
+        var repo = new Mock<IDynamoDbRepository>(MockBehavior.Strict);
+        repo.Setup(r => r.GetItemsByGSIPKAsync<MatchItem>(PlayerId)).ReturnsAsync([match]);
+        var handler = new GetPlayerMatchesHandler(repo.Object);
+
+        // Act
+        var page = await ReadPageAsync(handler, limit: 1, cursor: null);
+
+        // Assert
+        var summary = Assert.Single(page.Matches);
+        Assert.Equal(5, summary.Points);
+        Assert.Equal(opponentPoints, summary.OpponentPoints);
+    }
+
+    [Theory]
     [InlineData("0", null)]
     [InlineData("101", null)]
     [InlineData("10", "not-a-cursor")]
@@ -117,6 +140,7 @@ public class GetPlayerMatchesHandlerTests
             Modus = MatchModus.Ranked,
             Type = MatchType.SevenPointGame,
             Result = MatchResult.Won,
+            OpponentPoints = 3,
             StartedAt = endedAt.AddMinutes(-30),
             EndedAt = endedAt,
         };

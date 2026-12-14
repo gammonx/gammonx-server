@@ -1,10 +1,6 @@
 ﻿using GammonX.DynamoDb.Items;
 
-using GammonX.DynamoDb.Tests.Helper;
-
-using GammonX.Models.Enums;
-
-using MatchType = GammonX.Models.Enums.MatchType;
+using Amazon.DynamoDBv2.Model;
 
 namespace GammonX.DynamoDb.Tests.Items
 {
@@ -22,6 +18,30 @@ namespace GammonX.DynamoDb.Tests.Items
             Assert.Equal("MATCH#{0}#{1}#{2}#{3}", matchItemFactory.GSI1SKFormat);
             Assert.Equal("MATCH#", matchItemFactory.GSI1SKPrefix);
             Assert.Equal("MATCH#{0}#{1}#{2}", ((MatchItemFactory)matchItemFactory).GSI1SKAllFormat);
+        }
+
+        [Theory]
+        [InlineData(null, false)]
+        [InlineData(null, true)]
+        [InlineData(0, false)]
+        public void OpponentPointsRoundTripAsAnOptionalNumber(int? opponentPoints, bool storeNullAttribute)
+        {
+            // Arrange
+            var factory = ItemFactoryCreator.Create<MatchItem>();
+            var match = new MatchItem { OpponentPoints = opponentPoints };
+            var attributes = factory.CreateItem(match);
+            var wroteOpponentPoints = attributes.ContainsKey("OpponentPoints");
+            if (storeNullAttribute)
+            {
+                attributes["OpponentPoints"] = new AttributeValue { NULL = true };
+            }
+
+            // Act
+            var restored = factory.CreateItem(attributes);
+
+            // Assert
+            Assert.Equal(opponentPoints, restored.OpponentPoints);
+            Assert.Equal(opponentPoints.HasValue, wroteOpponentPoints);
         }
     }
 }

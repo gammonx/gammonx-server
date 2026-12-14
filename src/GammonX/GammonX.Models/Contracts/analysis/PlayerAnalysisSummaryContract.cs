@@ -19,6 +19,12 @@ public sealed class PlayerAnalysisSummaryContract
     public Guid PlayerId { get; set; }
 
     /// <summary>
+    /// Gets or sets the points awarded to this player in the game or match.
+    /// </summary>
+    [DataMember(Name = "points", EmitDefaultValue = false)]
+    public int? Points { get; set; }
+
+    /// <summary>
     /// Gets or sets the counted checker decisions per class.
     /// </summary>
     [DataMember(Name = "checker")]
@@ -119,6 +125,8 @@ public sealed class PlayerAnalysisSummaryContract
         return new PlayerAnalysisSummaryContract
         {
             PlayerId = playerId,
+            Points = summaries.All(summary => summary.Points.HasValue)
+                ? summaries.Sum(summary => summary.Points!.Value) : null,
             Checker = DecisionClassCountsContract.Combine(summaries.Select(summary => summary.Checker)),
             Cube = DecisionClassCountsContract.Combine(summaries.Select(summary => summary.Cube)),
             CheckerEquityLoss = summaries.Sum(summary => summary.CheckerEquityLoss),

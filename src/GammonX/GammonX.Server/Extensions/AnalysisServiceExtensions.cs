@@ -5,13 +5,13 @@ using Microsoft.Extensions.Options;
 namespace GammonX.Server.Extensions
 {
     /// <summary>
-    /// Registers the on-demand match analysis.
+    /// Registers the live and on-demand analyses.
     /// </summary>
     public static class AnalysisServiceExtensions
     {
         /// <summary>
         /// Registers the Mars implementation of <see cref="IMatchAnalysisClient"/>, the analysis cache selected by
-        /// <c>GAME_SERVICE:CACHE_TYPE</c> and the <see cref="MatchAnalysisService"/>.
+        /// <c>GAME_SERVICE:CACHE_TYPE</c>, the <see cref="MatchAnalysisService"/> and the <see cref="AnalysisWorker"/>.
         /// </summary>
         /// <remarks>
         /// The DISTRIBUTED cache uses the cache API client that the matchmaking services register.
@@ -40,6 +40,8 @@ namespace GammonX.Server.Extensions
             }
 
             services.AddSingleton<MatchAnalysisService>();
+            services.AddSingleton<AnalysisWorker>();
+            services.AddHostedService(provider => provider.GetRequiredService<AnalysisWorker>());
         }
     }
 }

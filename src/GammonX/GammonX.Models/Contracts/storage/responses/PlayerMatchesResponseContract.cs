@@ -74,6 +74,12 @@ public sealed class MatchSummaryContract
     public int Points { get; set; }
 
     /// <summary>
+    /// Gets or sets the opponent's recorded points, or <c>null</c> if the match item has no opponent score.
+    /// </summary>
+    [DataMember(Name = "OpponentPoints")]
+    public int? OpponentPoints { get; set; }
+
+    /// <summary>
     /// Gets or sets the number of games played.
     /// </summary>
     [DataMember(Name = "Length")]

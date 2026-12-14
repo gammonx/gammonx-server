@@ -401,22 +401,29 @@ build is clean.
 
 ## Phase 7: Iteration 2, after-game and after-match analysis
 
-- [ ] `AnalysisWorker`: a hosted background service with a bounded channel.
+- [x] `AnalysisWorker`: a hosted background service with a bounded channel.
   - At `GameEndedEvent`, it enqueues the game's in-memory MAT and match
     context.
   - The result goes into `IAnalysisCache`, so every instance can serve it
     (DISTRIBUTED).
-- [ ] `EventMatchStatePayload` gets `analysisUrl` for game- and match-ended
-      events, like `ratingUrl`. The client polls it.
-  - After a game, the quick summary (aggregates only) is shown in all modi.
-  - After the match, the match summary is shown, plus the rating change for
-    ranked matches via `ratingUrl`.
-- [ ] A lost job (shutdown, failure) falls back to the on-demand path of
-      phase 6.
-- [ ] Update `docs/matchmaking-lobby.md` / `docs/match-analysis.md` with the
+- [x] `EventMatchStatePayload` returns a player-specific `analysisUrl` for
+      game- and match-ended events.
+  - The game link returns only aggregates, in all modi.
+  - The match link returns the match summary and can wait for history to be
+    published. Ranked match-end events keep `ratingUrl` for independent
+    rating polling.
+- [x] Polling can recover a lost job from the live session, or use the Phase 6
+      stored-history path after the session retires.
+- [x] Update `docs/matchmaking-lobby.md` / `docs/match-analysis.md` with the
       event payload field and the lifecycle.
-- [ ] Tests: lifecycle tests for `analysisUrl` on game/match end, worker
-      enqueue/complete/fallback.
+- [x] Verified both end events, worker execution and recovery, and the shared
+      cache API in fast tests. The solution builds with zero warnings, and
+      the fast suite passed with 3,644 tests and five skips (2026-12-14).
+- [ ] Container-backed distributed verification was not run.
+- [x] Use explicit match and game method names throughout the analysis cache
+      and its callers. Read missing `OpponentPoints` as `null` on the existing
+      match item without an additional query. Verified with a zero-warning
+      build and a sequential fast run with 3,649 passed and five skipped.
 
 **Done when:** game/match end events carry `analysisUrl`, the worker tests
 pass, and the build is clean.

@@ -149,6 +149,7 @@ namespace GammonX.Lambda.Extensions
                 BotLevel = item.BotLevel,
                 Result = item.Result,
                 Points = item.Points,
+                OpponentPoints = item.OpponentPoints,
                 Length = item.Length,
                 StartedAt = item.StartedAt,
                 EndedAt = item.EndedAt,

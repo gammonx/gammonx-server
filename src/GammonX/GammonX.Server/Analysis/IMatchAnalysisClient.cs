@@ -20,6 +20,14 @@ public interface IMatchAnalysisClient
     Task<string> GetVersionAsync(CancellationToken cancellationToken);
 
     /// <summary>
+    /// Analyses one game in its match context.
+    /// </summary>
+    /// <param name="request">The game history, match length and points before the game.</param>
+    /// <param name="cancellationToken">Cancels the request.</param>
+    /// <returns>The analysis of both players.</returns>
+    Task<GameAnalysisPayload> AnalyzeGameAsync(AnalyzeGameRequestContract request, CancellationToken cancellationToken);
+
+    /// <summary>
     /// Analyses every game of a match.
     /// </summary>
     /// <param name="request">The compressed match history and the match length.</param>

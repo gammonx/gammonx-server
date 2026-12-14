@@ -94,6 +94,8 @@ namespace GammonX.Lambda.Handlers
 			var parsedHistory = parserFactory.ParseMatch(matchHistory.Data);
             var winnerMatch = winner.ToMatch(parsedHistory);
             var loserMatch = loser.ToMatch(parsedHistory);
+            winnerMatch.OpponentPoints = loserMatch.Points;
+            loserMatch.OpponentPoints = winnerMatch.Points;
 
             await Repo.TransactPutAsync(
             [

@@ -11,7 +11,7 @@ using System.Text;
 namespace GammonX.Server.Analysis;
 
 /// <summary>
-/// Caches match analyses in the cache table through the <c>/analysis/{get|put}</c> routes of the cache API, for the
+/// Caches match and game analyses through the <c>/analysis/{get|put}</c> routes of the cache API, for the
 /// DISTRIBUTED cache type.
 /// </summary>
 /// <remarks>
@@ -26,7 +26,30 @@ internal sealed class DistAnalysisCache(CacheHttpClient http) : IAnalysisCache
     internal const int MaxDataBytes = 350 * 1024;
 
     /// <inheritdoc />
-    public async Task<MatchAnalysisPayload?> GetAsync(Guid matchId, string version, CancellationToken cancellationToken)
+    public Task<MatchAnalysisPayload?> GetMatchAsync(Guid matchId, string version, CancellationToken cancellationToken)
+    {
+        return ReadAsync<MatchAnalysisPayload>(matchId, version, cancellationToken);
+    }
+
+    /// <inheritdoc />
+    public Task SetMatchAsync(Guid matchId, string version, MatchAnalysisPayload analysis, CancellationToken cancellationToken)
+    {
+        return WriteAsync(matchId, version, analysis, cancellationToken);
+    }
+
+    /// <inheritdoc />
+    public Task<GameAnalysisPayload?> GetGameAsync(Guid matchId, Guid gameId, string version, CancellationToken cancellationToken)
+    {
+        return ReadAsync<GameAnalysisPayload>(matchId, GameVersionKey(gameId, version), cancellationToken);
+    }
+
+    /// <inheritdoc />
+    public Task SetGameAsync(Guid matchId, Guid gameId, string version, GameAnalysisPayload analysis, CancellationToken cancellationToken)
+    {
+        return WriteAsync(matchId, GameVersionKey(gameId, version), analysis, cancellationToken);
+    }
+
+    private async Task<T?> ReadAsync<T>(Guid matchId, string version, CancellationToken cancellationToken) where T : ResponsePayload
     {
         try
         {
@@ -35,7 +58,7 @@ internal sealed class DistAnalysisCache(CacheHttpClient http) : IAnalysisCache
                 $"analysis/{AnalysisCommands.Get}", command, null, Accepts, cancellationToken);
 
             var isHit = result.Outcome == CacheOperationOutcome.Ok && result.Data != null;
-            return isHit ? Decompress(result.Data!) : null;
+            return isHit ? Decompress<T>(result.Data!) : null;
         }
         catch (Exception exception) when (!cancellationToken.IsCancellationRequested)
         {
@@ -44,8 +67,7 @@ internal sealed class DistAnalysisCache(CacheHttpClient http) : IAnalysisCache
         }
     }
 
-    /// <inheritdoc />
-    public async Task SetAsync(Guid matchId, string version, MatchAnalysisPayload analysis, CancellationToken cancellationToken)
+    private async Task WriteAsync(Guid matchId, string version, ResponsePayload analysis, CancellationToken cancellationToken)
     {
         var data = Compress(analysis);
         if (data.Length > MaxDataBytes)
@@ -66,12 +88,17 @@ internal sealed class DistAnalysisCache(CacheHttpClient http) : IAnalysisCache
         }
     }
 
+    private static string GameVersionKey(Guid gameId, string version)
+    {
+        return $"game:{gameId:N}:{version}";
+    }
+
     private static bool Accepts(HttpStatusCode status, DistAnalysisResult result)
     {
         return (status, result.Outcome) is (HttpStatusCode.OK, CacheOperationOutcome.Ok) or (HttpStatusCode.NotFound, CacheOperationOutcome.Missing);
     }
 
-    private static byte[] Compress(MatchAnalysisPayload analysis)
+    private static byte[] Compress(ResponsePayload analysis)
     {
         var json = JsonConvert.SerializeObject(analysis);
         var bytes = Encoding.UTF8.GetBytes(json);
@@ -84,12 +111,12 @@ internal sealed class DistAnalysisCache(CacheHttpClient http) : IAnalysisCache
         return output.ToArray();
     }
 
-    private static MatchAnalysisPayload? Decompress(string data)
+    private static T? Decompress<T>(string data) where T : ResponsePayload
     {
         using var input = new MemoryStream(Convert.FromBase64String(data));
         using var gzip = new GZipStream(input, CompressionMode.Decompress);
         using var reader = new StreamReader(gzip, Encoding.UTF8);
         var json = reader.ReadToEnd();
-        return JsonConvert.DeserializeObject<MatchAnalysisPayload>(json);
+        return JsonConvert.DeserializeObject<T>(json);
     }
 }

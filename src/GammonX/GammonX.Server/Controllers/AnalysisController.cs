@@ -2,7 +2,9 @@ using GammonX.Models.Contracts;
 
 using GammonX.Server.Analysis;
 using GammonX.Server.Extensions;
+using GammonX.Server.Models;
 using GammonX.Server.Repository;
+using GammonX.Server.Services;
 
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -12,11 +14,11 @@ using System.Globalization;
 namespace GammonX.Server.Controllers
 {
     /// <summary>
-    /// Serves the on-demand match analysis to the players of a match; see <c>docs/match-analysis.md</c>.
+    /// Serves live summaries and on-demand analysis to the players of a match; see <c>docs/match-analysis.md</c>.
     /// </summary>
     /// <remarks>
     /// The caller names themselves with the <c>playerId</c> query parameter, which must match the signed-in player.
-    /// Only the two players of the match get an answer. Each sees their own decisions and the opponent's aggregates.
+    /// Only the two players of the match can read an analysis. The detailed game view includes the caller's own decisions.
     /// </remarks>
     [ApiController]
     [Authorize(Policy = "AuthPolicy")]
@@ -33,16 +35,22 @@ namespace GammonX.Server.Controllers
 
         private readonly IRepositoryClient _repository;
         private readonly MatchAnalysisService _analyses;
+        private readonly IMatchSessionRepository _sessions;
+        private readonly AnalysisWorker _games;
 
         /// <summary>
         /// Initializes a new instance of the <see cref="AnalysisController"/> class.
         /// </summary>
         /// <param name="repository">Reads the stored match history and its players.</param>
         /// <param name="analyses">Provides the analyses.</param>
-        public AnalysisController(IRepositoryClient repository, MatchAnalysisService analyses)
+        /// <param name="sessions">Reads completed games from active matches.</param>
+        /// <param name="games">Queues and retrieves completed game analyses.</param>
+        public AnalysisController(IRepositoryClient repository, MatchAnalysisService analyses, IMatchSessionRepository sessions, AnalysisWorker games)
         {
             _repository = repository;
             _analyses = analyses;
+            _sessions = sessions;
+            _games = games;
         }
 
         /// <summary>
@@ -50,6 +58,7 @@ namespace GammonX.Server.Controllers
         /// </summary>
         /// <param name="matchId">The analysed match.</param>
         /// <param name="playerId">The calling player; they must have played the match.</param>
+        /// <param name="waitForHistory">Whether to keep polling while a just-ended match is being stored.</param>
         /// <returns>
         /// 200 with a <see cref="MatchAnalysisViewPayload"/>; 202 with <c>Retry-After</c> while the analysis runs;
         /// 403 if the caller is not a player of the match; 404 <c>NO_HISTORY</c> if no history is stored;
@@ -57,9 +66,9 @@ namespace GammonX.Server.Controllers
         /// <c>Retry-After</c> on a transient failure.
         /// </returns>
         [HttpGet("matches/{matchId}")]
-        public async Task<IActionResult> GetMatchAsync([FromRoute] Guid matchId, [FromQuery] Guid playerId)
+        public async Task<IActionResult> GetMatchAsync([FromRoute] Guid matchId, [FromQuery] Guid playerId, [FromQuery] bool waitForHistory = false)
         {
-            var (failure, ready, history) = await LookupAsync(matchId, playerId);
+            var (failure, ready, history) = await LookupMatchAsync(matchId, playerId, waitForHistory);
             if (failure != null)
             {
                 return failure;
@@ -82,28 +91,107 @@ namespace GammonX.Server.Controllers
         [HttpGet("matches/{matchId}/games/{gameId}")]
         public async Task<IActionResult> GetGameAsync([FromRoute] Guid matchId, [FromRoute] Guid gameId, [FromQuery] Guid playerId)
         {
-            var (failure, ready, _) = await LookupAsync(matchId, playerId);
+            return await GetStoredGameAsync(matchId, gameId, playerId, summary: false, waitForHistory: false);
+        }
+
+        /// <summary>
+        /// Gets both players' aggregates for a completed game, including between rounds of an active match.
+        /// </summary>
+        /// <param name="matchId">The owning match.</param>
+        /// <param name="gameId">The completed game.</param>
+        /// <param name="playerId">The calling player; they must have played the match.</param>
+        /// <param name="waitForHistory">Whether to keep polling while a just-ended match is being stored.</param>
+        /// <returns>
+        /// 200 with a <see cref="GameAnalysisPayload"/> containing only aggregates; 404 <c>GAME_NOT_FOUND</c>
+        /// if the game is missing or unfinished; otherwise the answers of <see cref="GetMatchAsync"/>.
+        /// </returns>
+        [HttpGet("matches/{matchId}/games/{gameId}/summary")]
+        public async Task<IActionResult> GetGameSummaryAsync([FromRoute] Guid matchId, [FromRoute] Guid gameId,
+            [FromQuery] Guid playerId, [FromQuery] bool waitForHistory = false)
+        {
+            if (playerId == Guid.Empty || !HttpContext.IsCaller(playerId))
+            {
+                return Forbid();
+            }
+
+            if (matchId == Guid.Empty || gameId == Guid.Empty)
+            {
+                return GameNotFound();
+            }
+
+            var cancellationToken = HttpContext.RequestAborted;
+            GameAnalysisPayload? cached;
+            try
+            {
+                cached = await _games.GetGameAsync(matchId, gameId, cancellationToken);
+            }
+            catch (AnalysisUnavailableException exception)
+            {
+                return Unavailable(exception.RetryAfter);
+            }
+
+            if (cached != null)
+            {
+                var isParticipant = cached.White.PlayerId == playerId || cached.Black.PlayerId == playerId;
+                return isParticipant ? GameResponse(cached, playerId, summary: true) : Forbid();
+            }
+
+            IMatchSessionModel? match;
+            try
+            {
+                match = await _sessions.GetAsync(matchId, cancellationToken);
+            }
+            catch (Exception exception) when (!cancellationToken.IsCancellationRequested)
+            {
+                Serilog.Log.Warning(exception, "Reading the live session for analysis of match {MatchId} failed.", matchId);
+                return Unavailable(RepositoryRetryAfter);
+            }
+
+            if (match == null)
+            {
+                return await GetStoredGameAsync(matchId, gameId, playerId, summary: true, waitForHistory);
+            }
+
+            if (match.Player1.Id != playerId && match.Player2.Id != playerId)
+            {
+                return Forbid();
+            }
+
+            var job = GameAnalysisJob.FromSession(match, gameId);
+            if (job == null)
+            {
+                return GameNotFound();
+            }
+
+            var failure = _games.TakeGameFailure(matchId, gameId);
+            return failure switch
+            {
+                InvalidDataException invalid => Error(StatusCodes.Status422UnprocessableEntity, InvalidHistoryCode, invalid.Message),
+                AnalysisUnavailableException unavailable => Unavailable(unavailable.RetryAfter),
+                null when _games.TryEnqueueGame(job) => Pending(MatchAnalysisService.PendingRetryAfter),
+                _ => Unavailable(RepositoryRetryAfter),
+            };
+        }
+
+        private async Task<IActionResult> GetStoredGameAsync(Guid matchId, Guid gameId, Guid playerId, bool summary, bool waitForHistory)
+        {
+            var (failure, ready, _) = await LookupMatchAsync(matchId, playerId, waitForHistory);
             if (failure != null)
             {
                 return failure;
             }
 
             var game = ready!.Analysis!.Games.FirstOrDefault(candidate => candidate.GameId == gameId);
-            if (game == null)
-            {
-                return Error(StatusCodes.Status404NotFound, GameNotFoundCode, "The match has no game with the given id.");
-            }
-
-            var view = MatchAnalysisViews.ToGameView(game, playerId);
-            return Ok(new ResponseContract<GameAnalysisPayload>("OK", view));
+            return game == null ? GameNotFound() : GameResponse(game, playerId, summary);
         }
 
-        private async Task<(IActionResult? Failure, MatchAnalysisLookup? Ready, MatchHistoryResponseContract? History)> LookupAsync(
+        private async Task<(IActionResult? Failure, MatchAnalysisLookup? Ready, MatchHistoryResponseContract? History)> LookupMatchAsync(
             Guid matchId,
-            Guid playerId)
+            Guid playerId,
+            bool waitForHistory)
         {
             var cancellationToken = HttpContext.RequestAborted;
-            if (!HttpContext.IsCaller(playerId))
+            if (playerId == Guid.Empty || !HttpContext.IsCaller(playerId))
             {
                 return (Forbid(), null, null);
             }
@@ -114,8 +202,14 @@ namespace GammonX.Server.Controllers
                 return (Unavailable(RepositoryRetryAfter), null, null);
             }
 
+            // The match-end event can arrive before both stored participant records are visible.
+            if (waitForHistory && history.Players.Count < 2)
+            {
+                return (Pending(MatchAnalysisService.PendingRetryAfter), null, null);
+            }
+
             // the stored match items name the players; nobody else may open the analysis
-            var isParticipant = playerId != Guid.Empty && history.Players.Any(player => player.PlayerId == playerId);
+            var isParticipant = history.Players.Any(player => player.PlayerId == playerId);
             if (!isParticipant)
             {
                 return (Forbid(), null, null);
@@ -123,10 +217,15 @@ namespace GammonX.Server.Controllers
 
             if (!history.Found || string.IsNullOrEmpty(history.Data))
             {
+                if (waitForHistory)
+                {
+                    return (Pending(MatchAnalysisService.PendingRetryAfter), null, null);
+                }
+
                 return (Error(StatusCodes.Status404NotFound, NoHistoryCode, "No history is stored for the match."), null, null);
             }
 
-            var lookup = await _analyses.GetAsync(history, cancellationToken);
+            var lookup = await _analyses.GetMatchAsync(history, cancellationToken);
             var failure = lookup.State switch
             {
                 MatchAnalysisState.Ready => null,
@@ -135,6 +234,17 @@ namespace GammonX.Server.Controllers
                 _ => Unavailable(lookup.RetryAfter!.Value)
             };
             return (failure, lookup, history);
+        }
+
+        private IActionResult GameResponse(GameAnalysisPayload game, Guid playerId, bool summary)
+        {
+            var view = summary ? MatchAnalysisViews.ToGameSummary(game) : MatchAnalysisViews.ToGameView(game, playerId);
+            return Ok(new ResponseContract<GameAnalysisPayload>("OK", view));
+        }
+
+        private ObjectResult GameNotFound()
+        {
+            return Error(StatusCodes.Status404NotFound, GameNotFoundCode, "The match has no game with the given id.");
         }
 
         private ObjectResult Pending(TimeSpan retryAfter)

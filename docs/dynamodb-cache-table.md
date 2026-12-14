@@ -33,7 +33,7 @@ creates it with this schema; in AWS the infrastructure provisions it.
 | `SESSIONS` | `COUNT#<Shard:D2>` | — | Session count shard (16 shards) |
 | `REQUEST#<RequestId:N>` | `RECEIPT` | `LobbyReceipt` | Matchmaking command idempotency receipt |
 | `SESSION_RESULTS#<Shard:D2>` | `<RequestId:N>` | — | Pending completed-game or match publication (16 shards) |
-| `ANALYSIS#<MatchId:N>` | `VERSION#<Sha256Hex>` | `MatchAnalysis` | Cached match analysis of one analysis version |
+| `ANALYSIS#<MatchId:N>` | `VERSION#<Sha256Hex>` | `MatchAnalysis` | Cached match or game analysis of one analysis version |
 
 `<MatchId:N>`, `<TicketId:N>`, `<PlayerId:N>`, and `<RequestId:N>` are compact
 32-character GUIDs without hyphens. GUID attributes stored on the items use
@@ -337,23 +337,24 @@ Attempts={number}               (set by the first claim)
 
 ## Match Analyses
 
-The DISTRIBUTED game server caches on-demand match analyses through
+The DISTRIBUTED game server caches match and individual game analyses through
 `POST /analysis/{get|put}` (`AnalysisCommands`, Lambda `AnalysisHandler`); see
 [match-analysis.md](match-analysis.md#analysis-api-game-server). An entry
 holds the analysis of both players for one analysis version.
 
 ```text
 PK=ANALYSIS#{MatchId:N}
-SK=VERSION#{SHA-256 hex of the analysis version}
+SK=VERSION#{SHA-256 hex of the version key}
 ItemType=MatchAnalysis
 Data={GZip-compressed analysis JSON}   (Binary, at most 350 KB)
 Ttl={epoch seconds}
 ```
 
 - A put replaces the entry; a get of an expired entry answers `Missing`.
-- The version is hashed because it names every game modus and its net and
-  can be long. A new version is a new key, so promoted nets never serve stale
-  analyses.
+- The version key is the analysis version for a match and
+  `game:{GameId:N}:{analysis version}` for a single game. The version names
+  every game modus and its net. Hashing it keeps the sort key a fixed length,
+  and a net promotion produces a new key.
 - The analyses have their own partition, so the session queries on
   `MATCH#` never read them.
 
