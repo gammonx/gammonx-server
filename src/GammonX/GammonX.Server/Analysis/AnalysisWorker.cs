@@ -14,29 +14,31 @@ namespace GammonX.Server.Analysis;
 public sealed class AnalysisWorker : BackgroundService
 {
     private const int QueueCapacity = 32;
+    private static readonly TimeSpan VersionLifetime = TimeSpan.FromMinutes(5);
 
     private readonly IMatchAnalysisClient _client;
     private readonly IAnalysisCache _cache;
-    private readonly MatchAnalysisService _matches;
+    private readonly TimeProvider _clock;
     private readonly Channel<GameAnalysisJob> _jobs = Channel.CreateBounded<GameAnalysisJob>(new BoundedChannelOptions(QueueCapacity)
     {
         SingleReader = true,
         FullMode = BoundedChannelFullMode.Wait,
     });
-    private readonly ConcurrentDictionary<(Guid MatchId, Guid GameId), byte> _pending = new();
+    private readonly ConcurrentDictionary<(Guid MatchId, Guid GameId), TaskCompletionSource> _pending = new();
     private readonly MemoryCache _recent = new(new MemoryCacheOptions { SizeLimit = LocalAnalysisCache.MaxEntries });
+    private CachedVersion? _version;
 
     /// <summary>
     /// Initializes a worker for completed game analyses.
     /// </summary>
     /// <param name="client">Analyses the game.</param>
     /// <param name="cache">Stores completed analyses.</param>
-    /// <param name="matches">Provides the current analysis version.</param>
-    public AnalysisWorker(IMatchAnalysisClient client, IAnalysisCache cache, MatchAnalysisService matches)
+    /// <param name="clock">Provides the current time for expiring the cached analysis version.</param>
+    public AnalysisWorker(IMatchAnalysisClient client, IAnalysisCache cache, TimeProvider clock)
     {
         _client = client;
         _cache = cache;
-        _matches = matches;
+        _clock = clock;
     }
 
     /// <inheritdoc />
@@ -49,7 +51,8 @@ public sealed class AnalysisWorker : BackgroundService
     internal bool TryEnqueueGame(GameAnalysisJob job)
     {
         var key = (job.MatchId, job.GameId);
-        if (!_pending.TryAdd(key, 0))
+        var completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        if (!_pending.TryAdd(key, completion))
         {
             return true;
         }
@@ -59,14 +62,42 @@ public sealed class AnalysisWorker : BackgroundService
             return true;
         }
 
-        _pending.TryRemove(key, out _);
+        CompleteGame(key);
         return false;
     }
 
     internal async Task<GameAnalysisPayload?> GetGameAsync(Guid matchId, Guid gameId, CancellationToken cancellationToken)
     {
-        var version = await _matches.GetVersionAsync(cancellationToken);
+        var version = await GetVersionAsync(cancellationToken);
         return await ReadGameAsync(matchId, gameId, version, cancellationToken);
+    }
+
+    internal async Task<GameAnalysisPayload?> GetGameForMatchAsync(Guid matchId, Guid gameId, string version, CancellationToken cancellationToken)
+    {
+        // Capture the pending job before reading the cache so its completion cannot race a cache miss.
+        _pending.TryGetValue((matchId, gameId), out var pending);
+        var cached = await ReadGameAsync(matchId, gameId, version, cancellationToken);
+        if (cached != null || pending == null)
+        {
+            return cached;
+        }
+
+        await pending.Task.WaitAsync(cancellationToken);
+        return await ReadGameAsync(matchId, gameId, version, cancellationToken);
+    }
+
+    internal async Task<string> GetVersionAsync(CancellationToken cancellationToken)
+    {
+        var now = _clock.GetUtcNow();
+        var current = Volatile.Read(ref _version);
+        if (current != null && now - current.ReadAt < VersionLifetime)
+        {
+            return current.Version;
+        }
+
+        var version = await _client.GetVersionAsync(cancellationToken);
+        Volatile.Write(ref _version, new CachedVersion(version, now));
+        return version;
     }
 
     internal Exception? TakeGameFailure(Guid matchId, Guid gameId)
@@ -84,43 +115,63 @@ public sealed class AnalysisWorker : BackgroundService
     /// <inheritdoc />
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        await foreach (var job in _jobs.Reader.ReadAllAsync(stoppingToken))
+        try
         {
-            var key = (job.MatchId, job.GameId);
-            try
+            await foreach (var job in _jobs.Reader.ReadAllAsync(stoppingToken))
             {
-                var version = await _matches.GetVersionAsync(stoppingToken);
-                var existing = await ReadGameAsync(job.MatchId, job.GameId, version, stoppingToken);
-                if (existing != null)
-                {
-                    continue;
-                }
-
-                var binary = new MATParser().EncodeBinary(job.History);
-                var request = new AnalyzeGameRequestContract
-                {
-                    History = Convert.ToBase64String(binary),
-                    MatchLength = job.MatchLength,
-                    WhitePoints = job.WhitePoints,
-                    BlackPoints = job.BlackPoints,
-                };
-                var analysis = await _client.AnalyzeGameAsync(request, stoppingToken);
-                await _cache.SetGameAsync(job.MatchId, job.GameId, version, analysis, stoppingToken);
-                Remember((key, version), analysis);
+                await AnalyzeGameAsync(job, stoppingToken);
             }
-            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+        }
+        finally
+        {
+            _jobs.Writer.TryComplete();
+            foreach (var key in _pending.Keys)
+            {
+                CompleteGame(key);
+            }
+        }
+    }
+
+    private async Task AnalyzeGameAsync(GameAnalysisJob job, CancellationToken stoppingToken)
+    {
+        var key = (job.MatchId, job.GameId);
+        try
+        {
+            var version = await GetVersionAsync(stoppingToken);
+            var existing = await ReadGameAsync(job.MatchId, job.GameId, version, stoppingToken);
+            if (existing != null)
             {
                 return;
             }
-            catch (Exception exception)
+
+            var binary = new MATParser().EncodeBinary(job.History);
+            var request = new AnalyzeGameRequestContract
             {
-                Remember(key, exception);
-                Serilog.Log.Warning(exception, "Analysing game {GameId} of match {MatchId} failed.", job.GameId, job.MatchId);
-            }
-            finally
-            {
-                _pending.TryRemove(key, out _);
-            }
+                History = Convert.ToBase64String(binary),
+                MatchLength = job.MatchLength,
+                WhitePoints = job.WhitePoints,
+                BlackPoints = job.BlackPoints,
+            };
+            var analysis = await _client.AnalyzeGameAsync(request, stoppingToken);
+            await _cache.SetGameAsync(job.MatchId, job.GameId, version, analysis, stoppingToken);
+            Remember((key, version), analysis);
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException || !stoppingToken.IsCancellationRequested)
+        {
+            Remember(key, exception);
+            Serilog.Log.Warning(exception, "Analysing game {GameId} of match {MatchId} failed.", job.GameId, job.MatchId);
+        }
+        finally
+        {
+            CompleteGame(key);
+        }
+    }
+
+    private void CompleteGame((Guid MatchId, Guid GameId) key)
+    {
+        if (_pending.TryRemove(key, out var completion))
+        {
+            completion.TrySetResult();
         }
     }
 
@@ -135,4 +186,6 @@ public sealed class AnalysisWorker : BackgroundService
         var options = new MemoryCacheEntryOptions { Size = 1, AbsoluteExpirationRelativeToNow = MatchAnalysisService.CompletedRetention };
         _recent.Set(key, value, options);
     }
+
+    private sealed record CachedVersion(string Version, DateTimeOffset ReadAt);
 }
