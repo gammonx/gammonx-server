@@ -12,6 +12,7 @@ using GammonX.Models.Contracts;
 using GammonX.Models.Enums;
 
 using GammonX.Server;
+using GammonX.Server.Analysis;
 using GammonX.Server.Bot;
 using GammonX.Server.Extensions;
 using GammonX.Server.Models;
@@ -22,6 +23,7 @@ using GammonX.Server.Services;
 using Microsoft.AspNetCore.SignalR.Client;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 
 using GammonX.DynamoDb.Items;
 using GammonX.Lambda;
@@ -691,7 +693,8 @@ public sealed partial class SessionTests
         var work = Mock.Of<IWorkQueueService>();
         var cleanup = new LobbyCleanupService(matchmaking, repository, connections, timers, events);
         botRecovery = new BotTurnRecoveryService(timers, fixture.Clock);
-        return new MatchLifecycleService(timers, registrations, matchmaking, repository, cleanup, connections, work, events, fixture.Clock, botRecovery);
+        var analysisWorker = services.GetRequiredService<AnalysisWorker>();
+        return new MatchLifecycleService(timers, registrations, matchmaking, repository, cleanup, connections, work, events, fixture.Clock, botRecovery, analysisWorker);
     }
 
     [Fact]
@@ -842,11 +845,13 @@ public sealed partial class SessionTests
         services.AddSingleton<IGameSessionFactory, GameSessionFactory>();
         services.AddSingleton<IPlayerConnectionRepository, LocalPlayerConnectionRepository>();
         services.AddMatchmakingServices(configuration, allowHttp: false, requireSignedRequests: true);
+        services.AddSingleton<TimeProvider>(fixture.Clock);
+        services.AddSingleton(Mock.Of<IHostApplicationLifetime>());
+        services.AddAnalysisServices(configuration);
         if (events != null)
         {
             services.AddSingleton(events);
             services.AddSingleton<IMatchEventDelivery>(events);
-            services.AddSingleton<TimeProvider>(fixture.Clock);
             services.AddSingleton<ICancellationTokenService, LocalCancelTokenService>();
             services.AddSingleton<IRepositoryClient, SimpleRepositoryClient>();
             services.AddSingleton(Mock.Of<IWorkQueueService>());

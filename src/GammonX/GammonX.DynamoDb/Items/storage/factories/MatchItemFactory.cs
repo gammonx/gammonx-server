@@ -47,6 +47,9 @@ namespace GammonX.DynamoDb.Items
 				Id = Guid.Parse(item["Id"].S),
 				PlayerId = Guid.Parse(item["PlayerId"].S),
 				Points = int.Parse(item["Points"].N, CultureInfo.InvariantCulture),
+				OpponentPoints = item.TryGetValue("OpponentPoints", out var opponentPoints) && opponentPoints.N is string points
+					? int.Parse(points, CultureInfo.InvariantCulture)
+					: null,
 				Length = int.Parse(item["Length"].N, CultureInfo.InvariantCulture),
 				Variant = Enum.Parse<MatchVariant>(item["Variant"].S, true),
 				Type = Enum.Parse<Models.Enums.MatchType>(item["Type"].S, true),
@@ -101,6 +104,12 @@ namespace GammonX.DynamoDb.Items
 				{ "AvgDuration", new AttributeValue { N = DateTimeHelper.FormatDurationTicks(item.AvgDuration) } },
 				{ "Result", new AttributeValue(resultStr) },
 			};
+
+			if (item.OpponentPoints is int opponentPoints)
+			{
+				itemDict["OpponentPoints"] = new AttributeValue { N = opponentPoints.ToString(CultureInfo.InvariantCulture) };
+			}
+
 			return itemDict;
 		}
 	}

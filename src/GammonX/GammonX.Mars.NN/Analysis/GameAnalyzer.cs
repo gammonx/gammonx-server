@@ -76,6 +76,8 @@ public sealed class GameAnalyzer
 
         var white = Summarize(analyses, game.WhitePlayerId, game.BlackPlayerId, game.Context.MatchLength != null);
         var black = Summarize(analyses, game.BlackPlayerId, game.WhitePlayerId, game.Context.MatchLength != null);
+        white.Points = game.WinnerId == game.WhitePlayerId ? game.Points : 0;
+        black.Points = game.WinnerId == game.BlackPlayerId ? game.Points : 0;
 
         return new GameAnalysis
         {

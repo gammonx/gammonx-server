@@ -20,6 +20,13 @@ namespace GammonX.Server.Contracts
         [DataMember(Name = "ratingUrl", IsRequired = false, EmitDefaultValue = false)]
         public string? RatingUrl { get; set; }
 
+        /// <summary>
+        /// Gets or sets the URL, relative to the game service base, to poll for the completed game's
+        /// summary or the completed match's analysis.
+        /// </summary>
+        [DataMember(Name = "analysisUrl", IsRequired = false, EmitDefaultValue = false)]
+        public string? AnalysisUrl { get; set; }
+
 		/// <summary>
 		/// Appends the rating change URL for this player when a Ranked match ends.
 		/// </summary>

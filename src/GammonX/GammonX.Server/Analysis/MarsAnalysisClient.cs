@@ -42,6 +42,14 @@ public sealed class MarsAnalysisClient : IMatchAnalysisClient
     }
 
     /// <inheritdoc />
+    public Task<GameAnalysisPayload> AnalyzeGameAsync(AnalyzeGameRequestContract request, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+
+        return SendAsync<GameAnalysisPayload>(HttpMethod.Post, "api/analysis/game", request, cancellationToken);
+    }
+
+    /// <inheritdoc />
     public Task<MatchAnalysisPayload> AnalyzeMatchAsync(AnalyzeMatchRequestContract request, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(request);

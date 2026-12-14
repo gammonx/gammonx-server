@@ -272,6 +272,14 @@ Distributed cleanup retires the lobby, releases reservations, and removes its
 durable deadlines in one transaction. The transaction checks the session
 revision to preserve a concurrently started match.
 
+### Analysis links after play
+
+The `game-ended` event carries `analysisUrl` for the completed game's summary.
+The `match-ended` event carries `analysisUrl` for the match summary, including
+the final game's aggregates. The server sends each player their own link in
+`EventMatchStatePayload`. Ranked match-end events also carry `ratingUrl` for
+independent rating polling. See the [analysis polling contract](match-analysis.md#after-a-game-or-match-ends).
+
 ## Local and Distributed Differences
 
 ### `LOCAL`

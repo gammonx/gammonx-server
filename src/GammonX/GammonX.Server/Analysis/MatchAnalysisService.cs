@@ -61,7 +61,7 @@ public sealed class MatchAnalysisService
     /// <param name="history">The stored history and context of the match; <see cref="MatchHistoryResponseContract.Found"/> must be set.</param>
     /// <param name="cancellationToken">Cancels the lookup; a started run continues.</param>
     /// <returns>The analysis, or the state of its run.</returns>
-    public async Task<MatchAnalysisLookup> GetAsync(MatchHistoryResponseContract history, CancellationToken cancellationToken)
+    public async Task<MatchAnalysisLookup> GetMatchAsync(MatchHistoryResponseContract history, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(history);
 
@@ -84,7 +84,7 @@ public sealed class MatchAnalysisService
             return Observe(key, run, version);
         }
 
-        var cached = await _cache.GetAsync(history.MatchId, version, cancellationToken);
+        var cached = await _cache.GetMatchAsync(history.MatchId, version, cancellationToken);
         if (cached != null)
         {
             return MatchAnalysisLookup.Ready(cached, version);
@@ -138,7 +138,7 @@ public sealed class MatchAnalysisService
             var analysis = await _analysisClient.AnalyzeMatchAsync(request, _stopping);
 
             // the run completes after the write, so a request that sees it completed also finds the cache entry
-            await _cache.SetAsync(history.MatchId, version, analysis, _stopping);
+            await _cache.SetMatchAsync(history.MatchId, version, analysis, _stopping);
             run.Complete(analysis, _clock.GetUtcNow());
         }
         catch (Exception exception)
@@ -148,7 +148,7 @@ public sealed class MatchAnalysisService
         }
     }
 
-    private async Task<string> GetVersionAsync(CancellationToken cancellationToken)
+    internal async Task<string> GetVersionAsync(CancellationToken cancellationToken)
     {
         var now = _clock.GetUtcNow();
         var current = Volatile.Read(ref _version);
@@ -177,7 +177,7 @@ public sealed class MatchAnalysisService
         }
     }
 
-    private static int? GetMatchLength(MatchType type)
+    internal static int? GetMatchLength(MatchType type)
     {
         // a cash game is analysed as money play
         return type switch
@@ -239,7 +239,7 @@ public enum MatchAnalysisState
 }
 
 /// <summary>
-/// Represents the answer of <see cref="MatchAnalysisService.GetAsync"/>.
+/// Represents the answer of <see cref="MatchAnalysisService.GetMatchAsync"/>.
 /// </summary>
 /// <param name="State">The state of the analysis.</param>
 /// <param name="Analysis">The analysis of both players if <paramref name="State"/> is <see cref="MatchAnalysisState.Ready"/>.</param>

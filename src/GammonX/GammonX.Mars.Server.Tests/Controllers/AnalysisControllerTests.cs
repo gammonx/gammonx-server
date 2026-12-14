@@ -72,7 +72,7 @@ public class AnalysisControllerTests : IClassFixture<WebApplicationFactory<Progr
         var versions = payload.Version.Split(';');
         Assert.Equal(["Backgammon", "Tavla", "Portes", "Plakoto", "Fevga"], versions.Select(version => version.Split(':')[0]));
         Assert.All(versions, version => Assert.Contains("/1ply/", version));
-        Assert.All(versions, version => Assert.EndsWith("/v3", version));
+        Assert.All(versions, version => Assert.EndsWith("/v4", version));
     }
 
     [Fact]
@@ -99,6 +99,8 @@ public class AnalysisControllerTests : IClassFixture<WebApplicationFactory<Progr
         Assert.Equal(Guid.Parse("7b717dc4-11d3-4a9e-b102-d62f23f03af8"), payload.White.PlayerId);
         Assert.Equal(payload.White.Luck, payload.Black.OpponentLuck, 10);
         Assert.NotNull(payload.White.MwcLoss);
+        Assert.Equal(1, payload.White.Points);
+        Assert.Equal(0, payload.Black.Points);
         foreach (var decision in payload.Decisions)
         {
             var replayable = decision.Kind == DecisionKind.Checker && decision.Counted

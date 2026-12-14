@@ -31,7 +31,7 @@ public static class MatchAnalysisViews
             Black = analysis.Black,
             WhiteRatingChange = GetRatingChange(history, analysis.White.PlayerId),
             BlackRatingChange = GetRatingChange(history, analysis.Black.PlayerId),
-            Games = analysis.Games.Select(game => CopyGame(game, [])).ToArray()
+            Games = analysis.Games.Select(ToGameSummary).ToArray()
         };
     }
 
@@ -49,6 +49,11 @@ public static class MatchAnalysisViews
         var isBlack = game.Black.PlayerId == playerId;
         var decisions = game.Decisions.Where(decision => (decision.IsWhite && isWhite) || (!decision.IsWhite && isBlack));
         return CopyGame(game, decisions.ToArray());
+    }
+
+    internal static GameAnalysisPayload ToGameSummary(GameAnalysisPayload game)
+    {
+        return CopyGame(game, []);
     }
 
     private static GameAnalysisPayload CopyGame(GameAnalysisPayload game, DecisionAnalysisContract[] decisions)

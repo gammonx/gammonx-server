@@ -17,7 +17,9 @@ using GammonX.Server.Tests.Utils;
 
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.SignalR;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 
 using Moq;
 
@@ -3344,6 +3346,9 @@ namespace GammonX.Server.Tests.Hubs
             services.AddSingleton(_cancellationTokenService);
             services.AddSingleton(_botRecovery);
             services.AddSingleton<TimeProvider>(_deadlineClock);
+            services.AddSingleton(Mock.Of<IHostApplicationLifetime>());
+            var configuration = new ConfigurationBuilder().Build();
+            services.AddAnalysisServices(configuration);
             var background = new Mock<IHubClients>();
             if (clients != null)
             {

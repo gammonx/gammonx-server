@@ -39,13 +39,13 @@ namespace GammonX.Server.Services
                 var callingPlayerGameSession = matchSession.GetGameState(offeringPlayerId);
                 var callingPlayerContract = new EventResponseContract<EventGameStatePayload>(ServerEventTypes.DoubleOfferedEvent, callingPlayerGameSession);
                 var callingConnectionId = matchLock.GetPlayerConnectionId(offeringPlayerId);
-                await _events.SendToClientAsync(callingConnectionId, ServerEventTypes.DoubleOfferedEvent, callingPlayerContract, cancellationToken);
+                await events.SendToClientAsync(callingConnectionId, ServerEventTypes.DoubleOfferedEvent, callingPlayerContract, cancellationToken);
 
                 // the player who got the double offered has to accept or decline it
                 var otherPlayerGameSession = matchSession.GetGameState(offeredPlayerId);
                 var otherPlayerContract = new EventResponseContract<EventGameStatePayload>(ServerEventTypes.DoubleOfferedEvent, otherPlayerGameSession);
                 var otherPlayerConnectionId = matchLock.GetPlayerConnectionId(offeredPlayerId);
-                await _events.SendToClientAsync(otherPlayerConnectionId, ServerEventTypes.DoubleOfferedEvent, otherPlayerContract, cancellationToken);
+                await events.SendToClientAsync(otherPlayerConnectionId, ServerEventTypes.DoubleOfferedEvent, otherPlayerContract, cancellationToken);
             }
         }
 
@@ -150,7 +150,7 @@ namespace GammonX.Server.Services
             var turn = new BotTurnIdentity(matchSession.Id, botPlayerId, game.Id, game.TurnNumber);
             CancelTimersFor(turn.MatchId, turn.BotId, CancellationTokenCategory.BotRecovery);
 
-            using var operation = CancellationTokenSource.CreateLinkedTokenSource(disconnected, _botRecovery.Stopping);
+            using var operation = CancellationTokenSource.CreateLinkedTokenSource(disconnected, botRecovery.Stopping);
 
             try
             {
@@ -169,10 +169,10 @@ namespace GammonX.Server.Services
             }
             catch (Exception ex)
             {
-                if (GetActiveBotGame(await _matchRepository.GetAsync(turn.MatchId, _shutdown.Token), turn) != null)
+                if (GetActiveBotGame(await matchRepository.GetAsync(turn.MatchId, _shutdown.Token), turn) != null)
                 {
                     // we schedule a bot retry once, if this fails to we close the match as inconclusive (no rating change)
-                    _botRecovery.Schedule(turn, disconnected, RecoverBotTurnAsync);
+                    botRecovery.Schedule(turn, disconnected, RecoverBotTurnAsync);
                 }
 
                 Log.Error(ex, "Bot turn failed for match {MatchId}, game {GameId}, turn {TurnNumber}.", turn.MatchId, turn.GameId, turn.TurnNumber);
@@ -356,14 +356,14 @@ namespace GammonX.Server.Services
         {
             var turn = deadline.Turn;
             using var wait = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, deadline.Generation.Token);
-            await using var matchLock = await _matchRepository.AcquireStateAsync(turn.MatchId, wait.Token);
+            await using var matchLock = await matchRepository.AcquireStateAsync(turn.MatchId, wait.Token);
 
             cancellationToken.ThrowIfCancellationRequested();
 
             var match = matchLock.Get();
             if (match == null || GetActiveBotGame(match, turn) == null ||
                 IsDisconnectPending(turn.MatchId, matchLock.GetOtherPlayerId(turn.BotId)) ||
-                !_cancellationTokenService.TryCancel(deadline.Key, deadline.Generation))
+                !cancellationTokenService.TryCancel(deadline.Key, deadline.Generation))
             {
                 return;
             }
@@ -382,7 +382,7 @@ namespace GammonX.Server.Services
             {
                 Log.Error(ex, "Automatic bot turn recovery failed for match {MatchId}, game {GameId}, turn {TurnNumber}.", turn.MatchId, turn.GameId, turn.TurnNumber);
 
-                var committed = await _matchRepository.GetAsync(turn.MatchId, _shutdown.Token);
+                var committed = await matchRepository.GetAsync(turn.MatchId, _shutdown.Token);
                 if (committed == null || GetActiveBotGame(committed, turn) == null)
                 {
                     return;

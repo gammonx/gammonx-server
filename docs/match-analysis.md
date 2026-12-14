@@ -199,8 +199,8 @@ checker and cube error rates are also reported separately
 
 Every analysis result carries a version string. It is made of the net name per
 game modus (from `training_net.dat.meta.json`), the reference ply, the
-thresholds version and the result format. Example: `Backgammon:td070.gen13-4-run3/2ply/t1/v3`.
-The `v3` suffix separates results from cached entries without game win probabilities.
+thresholds version and the result format. Example: `Backgammon:td070.gen13-4-run3/2ply/t1/v4`.
+The `v4` suffix separates results from cached entries without scores.
 
 - Cached results are keyed by match and version.
 - Persisted summaries store the version.
@@ -282,6 +282,7 @@ Response: `ResponseContract<GameAnalysisPayload>` with:
 
 - `gameId`, `modus`, `version`;
 - `white` and `black`: `PlayerAnalysisSummaryContract`;
+- Each player summary includes `points` awarded to that player.
 - `decisions` in chronological order. Each decision has `kind`, `turnIndex`,
   `isWhite`, `counted`, `class`, `loss` and `mwcLoss`.
   - Checker decisions add `dice`, `luck` and `candidates`, where each
@@ -381,19 +382,20 @@ Whole matches (`nn analysis-match`, same setup, 7-point matches):
 
 ## Analysis API (game server)
 
-The game server serves the on-demand analysis (iteration 1, implemented) to
-the two players of a match. The app client lists its matches directly from
-the storage API (`GET /players/{id}/matches`) and opens one here.
+The game server serves analysis to the two players of a match. They can open
+a match from the storage API's match list (`GET /players/{id}/matches`) or poll
+the link from a game-end or match-end event.
 
 | Route | Answer |
 | --- | --- |
 | `GET api/analysis/matches/{matchId}?playerId=` | `MatchAnalysisViewPayload`: both players' summaries, their rating changes (Ranked only, `null` until the rating is calculated) and the summaries of every game, without decisions |
 | `GET api/analysis/matches/{matchId}/games/{gameId}?playerId=` | `GameAnalysisPayload` with both summaries and only the caller's decisions, including `boardBefore` for their checker errors and blunders |
+| `GET api/analysis/matches/{matchId}/games/{gameId}/summary?playerId=` | `GameAnalysisPayload` with both players' aggregates and an empty `decisions` array, available after the game in all modes |
 
 - `playerId` names the caller. It must match the signed-in player (the
   development policy accepts anonymous callers), and the player must have
   played the match.
-- **Flow:**
+- **Stored match flow:**
   1. the game server reads the stored history and the match context
      (`GET /matches/{id}/history`), and checks the players before anything
      else;
@@ -404,34 +406,55 @@ the storage API (`GET /players/{id}/matches`) and opens one here.
      answers `202`. Further requests for the match join that run.
 - The analysis service is reached through `IMatchAnalysisClient`;
   `MarsAnalysisClient` implements it with the Mars endpoints above. Another
-  neural net service can replace it if it returns `MatchAnalysisPayload` and
-  changes its version whenever its grading changes.
+  neural net service can replace it if it returns `GameAnalysisPayload` and
+  `MatchAnalysisPayload` and changes its version whenever its grading changes.
 - A finished run keeps answering for one minute, so both players are served
   even if the analysis could not be cached. A failed run is reported to one
   request; the next request starts a new run.
-- **Cache:** one entry per match and version holds the analysis of both
-  players; the visibility rules are applied per answer. It is kept for 24
-  hours:
-  - `LOCAL`: in process memory, at most 100 matches;
+- **Cache:** a completed match or individual game has its own entry per
+  analysis version. The entry holds both players' analyses, and visibility
+  is applied to each response. Entries are kept for 24 hours:
+  - `LOCAL`: in process memory, at most 100 entries in total;
   - `DISTRIBUTED`: in the cache table through `POST /analysis/{get|put}`, as
     GZip JSON. An analysis above 350 KB compressed is not cached.
 
 | Status | Code | When |
 | --- | --- | --- |
 | 200 | `OK` | the analysis is ready |
-| 202 | `ANALYSIS_PENDING` | the analysis is running; `Retry-After: 2` |
+| 202 | `ANALYSIS_PENDING` | analysis is queued or running, or an event link is waiting for match history; `Retry-After: 2` |
 | 403 | | the caller is not the signed-in player or did not play the match |
 | 404 | `NO_HISTORY` | no history is stored for the match |
-| 404 | `GAME_NOT_FOUND` | the match has no game with the given id (game route) |
-| 422 | `INVALID_HISTORY` | Mars cannot replay the stored history |
-| 503 | `ANALYSIS_UNAVAILABLE` | the storage API or Mars failed, is busy or timed out; `Retry-After` gives the wait in seconds |
+| 404 | `GAME_NOT_FOUND` | the requested game is missing or unfinished |
+| 422 | `INVALID_HISTORY` | Mars cannot replay the history |
+| 503 | `ANALYSIS_UNAVAILABLE` | the game analysis queue is full, or the storage API or Mars failed, is busy or timed out; `Retry-After` gives the wait in seconds |
 
 Configuration (section `BOT_SERVICE`):
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `BOT_SERVICE__ANALYSIS_TIMEOUT_SECONDS` | `120` | timeout of one Mars match analysis, separate from the bot move timeout `BOT_SERVICE__TIMEOUT_SECONDS` |
+| `BOT_SERVICE__ANALYSIS_TIMEOUT_SECONDS` | `120` | timeout of one Mars game or match analysis request, separate from the bot move timeout `BOT_SERVICE__TIMEOUT_SECONDS` |
 | `REPOSITORY__REGION` | none | signs the storage requests with SigV4; required where API Gateway authorizes `GET /matches/{id}/history` with `AWS_IAM` |
+
+### After a game or match ends
+
+Resolve `analysisUrl` from the [SignalR end event](matchmaking-lobby.md#analysis-links-after-play)
+against the game service base URL, with its configured path prefix and a
+trailing slash. The URL identifies the recipient with `playerId`. Poll it
+using `Retry-After` while the response is `202`, and allow a bounded retry
+window for an unavailable service or delayed history publication.
+
+- **After a game:** the game server snapshots its MAT history, match length
+  and pre-game scores and offers the job to a background worker. Each server
+  instance processes one game at a time with up to 32 queued jobs. The worker
+  writes the result to the cache, which other instances share in `DISTRIBUTED`
+  mode. If the job is dropped or fails, a poll can queue it from the active
+  match. Once the session is retired, a cache miss uses the stored match
+  analysis path and returns just the requested game's aggregates.
+- **After a match:** the link opens the match analysis. Event URLs include
+  `waitForHistory=true` so the early polls can receive `202` while the match
+  and its participants are still being published. When history is available,
+  a poll starts the normal stored match analysis if needed. Ranked match-end
+  events also carry an independent [`ratingUrl`](dynamodb-storage-table.md#rating-change-url).
 
 ## Known limitations
 

@@ -9,7 +9,7 @@ using System.Text;
 namespace GammonX.Server.Tests.Stubs;
 
 /// <summary>
-/// Answers the Mars analysis routes in process: the version route always, the match route with the next scripted
+/// Answers the Mars analysis routes in process: the version route always, analysis routes with the next scripted
 /// response, optionally held back until <see cref="Release"/> is called.
 /// </summary>
 internal sealed class MarsAnalysisStub : HttpMessageHandler
@@ -30,11 +30,19 @@ internal sealed class MarsAnalysisStub : HttpMessageHandler
 
     public int AnalysisCount => Volatile.Read(ref _analysisCount);
 
-    public void EnqueueAnalysis(MatchAnalysisPayload analysis)
+    public void EnqueueMatchAnalysis(MatchAnalysisPayload analysis)
     {
         lock (_analyses)
         {
             _analyses.Enqueue(() => Json(HttpStatusCode.OK, new ResponseContract<MatchAnalysisPayload>("OK", analysis)));
+        }
+    }
+
+    public void EnqueueGameAnalysis(GameAnalysisPayload analysis)
+    {
+        lock (_analyses)
+        {
+            _analyses.Enqueue(() => Json(HttpStatusCode.OK, new ResponseContract<GameAnalysisPayload>("OK", analysis)));
         }
     }
 
@@ -70,7 +78,7 @@ internal sealed class MarsAnalysisStub : HttpMessageHandler
             return Json(HttpStatusCode.OK, new ResponseContract<AnalysisVersionPayload>("OK", new AnalysisVersionPayload { Version = Version }));
         }
 
-        if (!path.EndsWith("api/analysis/match", StringComparison.Ordinal))
+        if (!path.EndsWith("api/analysis/match", StringComparison.Ordinal) && !path.EndsWith("api/analysis/game", StringComparison.Ordinal))
         {
             return new HttpResponseMessage(HttpStatusCode.NotFound);
         }

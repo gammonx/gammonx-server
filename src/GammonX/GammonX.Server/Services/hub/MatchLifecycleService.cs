@@ -1,6 +1,7 @@
 using GammonX.Models.Enums;
 using GammonX.Models.Contracts;
 
+using GammonX.Server.Analysis;
 using GammonX.Server.Contracts;
 using GammonX.Server.Extensions;
 using GammonX.Server.Models;
@@ -15,16 +16,17 @@ namespace GammonX.Server.Services
     /// Runs match transitions and publishes their results for hub commands and host-owned deadlines.
     /// </summary>
     internal sealed partial class MatchLifecycleService(
-        ICancellationTokenService _cancellationTokenService,
-        ITurnDeadlineRegistration _turnRegistrations,
-        IMatchmakingService _matchmakingService,
-        IMatchSessionRepository _matchRepository,
-        LobbyCleanupService _lobbyCleanup,
-        IPlayerConnectionRepository _playerConnectionRepository,
-        IWorkQueueService _workQueue,
-        IMatchEventDelivery _events,
-        TimeProvider _timeProvider,
-        BotTurnRecoveryService _botRecovery,
+        ICancellationTokenService cancellationTokenService,
+        ITurnDeadlineRegistration turnRegistrations,
+        IMatchmakingService matchmakingService,
+        IMatchSessionRepository matchRepository,
+        LobbyCleanupService lobbyCleanup,
+        IPlayerConnectionRepository playerConnectionRepository,
+        IWorkQueueService workQueue,
+        IMatchEventDelivery events,
+        TimeProvider timeProvider,
+        BotTurnRecoveryService botRecovery,
+        AnalysisWorker analysisWorker,
         [FromKeyedServices(WellKnownBotServices.Mars)] IBotService? botService = null,
         IHostApplicationLifetime? lifetime = null) : IHostedService, IDisposable
     {
@@ -32,13 +34,13 @@ namespace GammonX.Server.Services
         {
             var gameSessionPlayer1 = matchSession.GetGameState(matchSession.Player1.Id);
             var player1Contract = new EventResponseContract<EventGameStatePayload>(serverEventName, gameSessionPlayer1);
-            await _events.SendToClientAsync(matchSession.Player1.ConnectionId, serverEventName, player1Contract, cancellationToken);
+            await events.SendToClientAsync(matchSession.Player1.ConnectionId, serverEventName, player1Contract, cancellationToken);
 
             if (!matchSession.Player2.IsBot)
             {
                 var gameSessionPlayer2 = matchSession.GetGameState(matchSession.Player2.Id);
                 var player2Contract = new EventResponseContract<EventGameStatePayload>(serverEventName, gameSessionPlayer2);
-                await _events.SendToClientAsync(matchSession.Player2.ConnectionId, serverEventName, player2Contract, cancellationToken);
+                await events.SendToClientAsync(matchSession.Player2.ConnectionId, serverEventName, player2Contract, cancellationToken);
             }
         }
 
@@ -51,17 +53,25 @@ namespace GammonX.Server.Services
                     await EnqueueResultsForProcessingAsync(match, serverEventName);
                 }
 
-                var payloadPlayer1 = match.ToPayload(match.Player1.Id);
-                payloadPlayer1.AppendRatingUrl(match.Player1.Id, serverEventName);
-                var contractPlayer1 = new EventResponseContract<EventMatchStatePayload>(serverEventName, payloadPlayer1);
-                await _events.SendToClientAsync(match.Player1.ConnectionId, serverEventName, contractPlayer1, _shutdown.Token);
+                var analysisRoute = PrepareAnalysis(match, serverEventName);
+                await SendToPlayerAsync(match.Player1);
 
                 if (!match.Player2.IsBot)
                 {
-                    var payloadPlayer2 = match.ToPayload(match.Player2.Id);
-                    payloadPlayer2.AppendRatingUrl(match.Player2.Id, serverEventName);
-                    var contractPlayer2 = new EventResponseContract<EventMatchStatePayload>(serverEventName, payloadPlayer2);
-                    await _events.SendToClientAsync(match.Player2.ConnectionId, serverEventName, contractPlayer2, _shutdown.Token);
+                    await SendToPlayerAsync(match.Player2);
+                }
+
+                async Task SendToPlayerAsync(MatchPlayerModel player)
+                {
+                    var payload = match.ToPayload(player.Id);
+                    payload.AppendRatingUrl(player.Id, serverEventName);
+                    if (analysisRoute != null)
+                    {
+                        payload.AnalysisUrl = $"{analysisRoute}&playerId={player.Id}";
+                    }
+
+                    var contract = new EventResponseContract<EventMatchStatePayload>(serverEventName, payload);
+                    await events.SendToClientAsync(player.ConnectionId, serverEventName, contract, _shutdown.Token);
                 }
             }
             finally
@@ -85,6 +95,40 @@ namespace GammonX.Server.Services
             }
         }
 
+        private string? PrepareAnalysis(IMatchSessionModel match, string serverEventName)
+        {
+            if (serverEventName == ServerEventTypes.MatchEndedEvent)
+            {
+                return $"api/analysis/matches/{match.Id}?waitForHistory=true";
+            }
+
+            if (serverEventName != ServerEventTypes.GameEndedEvent)
+            {
+                return null;
+            }
+
+            var game = match.GetGameSession(match.GameRound);
+            if (game == null)
+            {
+                return null;
+            }
+
+            try
+            {
+                var job = GameAnalysisJob.FromSession(match, game.Id);
+                if (job != null)
+                {
+                    analysisWorker.TryEnqueueGame(job);
+                }
+            }
+            catch (Exception exception)
+            {
+                Log.Warning(exception, "Preparing analysis for game {GameId} of match {MatchId} failed.", game.Id, match.Id);
+            }
+
+            return $"api/analysis/matches/{match.Id}/games/{game.Id}/summary?waitForHistory=true";
+        }
+
         internal async Task<bool> CleanUpMatchAsync(
             IMatchSessionLease matchLock,
             IMatchSessionModel match,
@@ -98,7 +142,7 @@ namespace GammonX.Server.Services
             {
                 if (match.StartedAt == null)
                 {
-                    return await _lobbyCleanup.TryCleanupUnstartedAsync(match.Id, matchLock, cancellationToken);
+                    return await lobbyCleanup.TryCleanupUnstartedAsync(match.Id, matchLock, cancellationToken);
                 }
 
                 if (durable && !await matchLock.TryRemoveAsync())
@@ -126,7 +170,7 @@ namespace GammonX.Server.Services
                 try
                 {
                     var response = new EventResponseContract<EmptyEventPayload>(ServerEventTypes.ForceDisconnectEvent, new EmptyEventPayload());
-                    await _events.SendToGroupAsync(groupName, ServerEventTypes.ForceDisconnectEvent, response, cancellationToken);
+                    await events.SendToGroupAsync(groupName, ServerEventTypes.ForceDisconnectEvent, response, cancellationToken);
                 }
                 catch (Exception ex)
                 {
@@ -139,7 +183,7 @@ namespace GammonX.Server.Services
                     {
                         try
                         {
-                            await _events.RemoveFromGroupAsync(player.ConnectionId, groupName, cancellationToken);
+                            await events.RemoveFromGroupAsync(player.ConnectionId, groupName, cancellationToken);
                         }
                         catch (Exception ex)
                         {
@@ -154,15 +198,15 @@ namespace GammonX.Server.Services
                 CancelTimersFor(match.Id, CancellationTokenCategory.Disconnect);
                 if (!durable)
                 {
-                    await _matchmakingService.RemoveLobbyAsync(match.Id);
+                    await matchmakingService.RemoveLobbyAsync(match.Id);
                     await matchLock.TryRemoveAsync();
 
                     foreach (var player in new[] { match.Player1, match.Player2 })
                     {
                         if (!player.IsBot)
                         {
-                            _playerConnectionRepository.TryRemove(player.Id);
-                            await _matchmakingService.ReleaseParticipationAsync(player.Id, match.Id);
+                            playerConnectionRepository.TryRemove(player.Id);
+                            await matchmakingService.ReleaseParticipationAsync(player.Id, match.Id);
                         }
                     }
                 }
@@ -182,7 +226,7 @@ namespace GammonX.Server.Services
                     {
                         var gameRound = GetLastConcludedGameRoundIndex(match);
                         var gameRecords = match.ToRecords(gameRound);
-                        await _workQueue.EnqueueGameResultAsync(gameRecords, _shutdown.Token);
+                        await workQueue.EnqueueGameResultAsync(gameRecords, _shutdown.Token);
                     }
                     catch (Exception e)
                     {
@@ -197,7 +241,7 @@ namespace GammonX.Server.Services
                         // we have to enqueue the last game of the match as well
                         var gameRound = GetLastConcludedGameRoundIndex(match);
                         var gameRecords = match.ToRecords(gameRound);
-                        await _workQueue.EnqueueGameResultAsync(gameRecords, _shutdown.Token);
+                        await workQueue.EnqueueGameResultAsync(gameRecords, _shutdown.Token);
                     }
                     catch (Exception e)
                     {
@@ -211,7 +255,7 @@ namespace GammonX.Server.Services
                     try
                     {
                         // we process the match result
-                        await _workQueue.EnqueueMatchResultAsync(matchRecords, _shutdown.Token);
+                        await workQueue.EnqueueMatchResultAsync(matchRecords, _shutdown.Token);
                     }
                     catch (Exception e)
                     {
@@ -221,7 +265,7 @@ namespace GammonX.Server.Services
                     try
                     {
                         // we update the player stats based on the match result
-                        await _workQueue.EnqueueStatProcessingAsync(matchRecords, _shutdown.Token);
+                        await workQueue.EnqueueStatProcessingAsync(matchRecords, _shutdown.Token);
                     }
                     catch (Exception e)
                     {
@@ -233,7 +277,7 @@ namespace GammonX.Server.Services
                     {
                         try
                         {
-                            await _workQueue.EnqueueRatingProcessingAsync(matchRecords, _shutdown.Token);
+                            await workQueue.EnqueueRatingProcessingAsync(matchRecords, _shutdown.Token);
                         }
                         catch (Exception e)
                         {
@@ -255,7 +299,7 @@ namespace GammonX.Server.Services
             catch (Exception e)
             {
                 // TODO: Failed publication can permanently lose a rating update.
-                // TODO: Implement a peristent outbox pattern for guaranteed delivery
+                // TODO: Implement a persistent outbox pattern for guaranteed delivery
                 var groupName = ConstructGroupName(match.Id);
                 await SendErrorEventToGroupAsync("PROCESS_MATCH_RESULT_ERROR", "An error occurred while processing the match result. Some match data may be lost.", groupName, e, _shutdown.Token);
             }
@@ -279,7 +323,7 @@ namespace GammonX.Server.Services
             var unWrappedException = UnWrapAggregateException(exception);
             var payload = new EventErrorPayload(errorCode, message, unWrappedException, ServerCommands.GameStateCommand, ServerCommands.MatchStateCommand);
             var contract = new EventResponseContract<EventErrorPayload>(ServerEventTypes.ErrorEvent, payload);
-            await _events.SendToGroupAsync(groupName, ServerEventTypes.ErrorEvent, contract, cancellationToken);
+            await events.SendToGroupAsync(groupName, ServerEventTypes.ErrorEvent, contract, cancellationToken);
             Log.Logger.Error(unWrappedException, "Code {errorCode} :: Message {errorMessage}", errorCode, message);
         }
 

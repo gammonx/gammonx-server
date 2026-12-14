@@ -16,7 +16,7 @@ namespace GammonX.Server.Tests.Analysis
     public class DistAnalysisCacheTests
     {
         [Fact]
-        public async Task AnAnalysisIsWrittenCompressedAndReadBack()
+        public async Task AMatchAnalysisIsWrittenCompressedAndReadBack()
         {
             // Arrange
             var api = new CacheApiStub();
@@ -38,9 +38,9 @@ namespace GammonX.Server.Tests.Analysis
             };
 
             // Act
-            var miss = await cache.GetAsync(matchId, "v1", TestContext.Current.CancellationToken);
-            await cache.SetAsync(matchId, "v1", analysis, TestContext.Current.CancellationToken);
-            var hit = await cache.GetAsync(matchId, "v1", TestContext.Current.CancellationToken);
+            var miss = await cache.GetMatchAsync(matchId, "v1", TestContext.Current.CancellationToken);
+            await cache.SetMatchAsync(matchId, "v1", analysis, TestContext.Current.CancellationToken);
+            var hit = await cache.GetMatchAsync(matchId, "v1", TestContext.Current.CancellationToken);
 
             // Assert
             Assert.Null(miss);
@@ -60,10 +60,35 @@ namespace GammonX.Server.Tests.Analysis
             var cache = CreateCache(api);
 
             // Act
-            var result = await cache.GetAsync(Guid.NewGuid(), "v1", TestContext.Current.CancellationToken);
+            var result = await cache.GetMatchAsync(Guid.NewGuid(), "v1", TestContext.Current.CancellationToken);
 
             // Assert
             Assert.Null(result);
+        }
+
+        [Fact]
+        public async Task AGameAnalysisIsSharedAcrossInstancesUnderItsOwnVersionKey()
+        {
+            // Arrange
+            var api = new CacheApiStub();
+            var writer = CreateCache(api);
+            var reader = CreateCache(api);
+            var matchId = Guid.NewGuid();
+            var gameId = Guid.NewGuid();
+            var game = new GameAnalysisPayload { GameId = gameId, Modus = GameModus.Fevga };
+            var token = TestContext.Current.CancellationToken;
+
+            // Act
+            await writer.SetGameAsync(matchId, gameId, "v1", game, token);
+            var cached = await reader.GetGameAsync(matchId, gameId, "v1", token);
+            var otherVersion = await reader.GetGameAsync(matchId, gameId, "v2", token);
+            var match = await reader.GetMatchAsync(matchId, "v1", token);
+
+            // Assert
+            Assert.NotNull(cached);
+            Assert.Equal((gameId, GameModus.Fevga), (cached.GameId, cached.Modus));
+            Assert.Null(otherVersion);
+            Assert.Null(match);
         }
 
         private static DistAnalysisCache CreateCache(CacheApiStub api)
