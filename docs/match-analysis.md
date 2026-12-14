@@ -298,16 +298,17 @@ Response: `ResponseContract<GameAnalysisPayload>` with:
     Draw each alternative from the same position. A smaller `loss` than the
     played candidate's indicates a better line.
 
-`POST /api/analysis/match` analyses every game of a match (implemented).
+`POST /api/analysis/match` analyses all games or a selected set of games from a match.
 
 - Request (`AnalyzeMatchRequestContract`): `history` holds the base64 GZip MAT
   of the whole match, the binary encoding of the stored match history item,
-  plus `format` and `matchLength` (`null` for cash games).
-- The score before each game is derived from the preceding games.
+  plus `format` and `matchLength` (`null` for cash games). Optional `gameIds`
+  selects which games to replay and analyse. Omit it to analyse the entire match.
+- The score before each selected game is derived from all preceding games.
 - Response (`MatchAnalysisPayload`):
   - `matchId`;
-  - `white` and `black`: the player summaries combined over all games;
-  - `games`: one `GameAnalysisPayload` per game, in the order played.
+  - `white` and `black`: the player summaries combined over the returned games;
+  - `games`: one `GameAnalysisPayload` per selected game, in the order played.
 - Each game takes its own analysis slot. A single-game request, such as the
   quick analysis after a game, can therefore run between the games of a
   match analysis. If no slot becomes free for one of the games, the whole
@@ -316,7 +317,7 @@ Response: `ResponseContract<GameAnalysisPayload>` with:
 | Status | Code | When |
 | --- | --- | --- |
 | 200 | `OK` | analysed |
-| 400 | `INVALID_HISTORY` | the history cannot be decoded or replayed (illegal move, unused dice, cube action without access) |
+| 400 | `INVALID_HISTORY` | the history cannot be decoded or replayed, or `gameIds` is empty or contains a game outside the match |
 | 503 | `ANALYSIS_BUSY` | no analysis slot became free within the queue timeout; `Retry-After` gives the timeout in seconds |
 
 Configuration (section `ANALYSIS`, environment variables `ANALYSIS__*`;
@@ -402,8 +403,13 @@ the link from a game-end or match-end event.
   2. it reads the [analysis version](#analysis-version) of the analysis
      service, kept for 5 minutes;
   3. it returns the cached analysis of that match and version;
-  4. otherwise it starts `POST /api/analysis/match` in the background and
-     answers `202`. Further requests for the match join that run.
+  4. on a match-cache miss, it starts a background run and answers `202`.
+     The run reuses the full game analyses it finds for that version and asks
+     `POST /api/analysis/match` to analyse only the missing games. It combines
+     the checker, cube and luck totals from every game in round order and
+     caches the completed match. Further requests for the match join that run.
+- When deploying the services separately, deploy Mars with `gameIds` support
+  before deploying the game server that sends game selections.
 - The analysis service is reached through `IMatchAnalysisClient`;
   `MarsAnalysisClient` implements it with the Mars endpoints above. Another
   neural net service can replace it if it returns `GameAnalysisPayload` and
@@ -453,8 +459,8 @@ window for an unavailable service or delayed history publication.
 - **After a match:** the link opens the match analysis. Event URLs include
   `waitForHistory=true` so the early polls can receive `202` while the match
   and its participants are still being published. When history is available,
-  a poll starts the normal stored match analysis if needed. Ranked match-end
-  events also carry an independent [`ratingUrl`](dynamodb-storage-table.md#rating-change-url).
+  the stored match flow reuses the cached results from earlier rounds. Ranked
+  match-end events also carry an independent [`ratingUrl`](dynamodb-storage-table.md#rating-change-url).
 
 ## Known limitations
 

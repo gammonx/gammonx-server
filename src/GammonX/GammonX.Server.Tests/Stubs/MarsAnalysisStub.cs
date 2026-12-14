@@ -4,6 +4,7 @@ using Newtonsoft.Json;
 
 using System.Net;
 using System.Net.Http.Headers;
+using System.Net.Http.Json;
 using System.Text;
 
 namespace GammonX.Server.Tests.Stubs;
@@ -16,6 +17,7 @@ internal sealed class MarsAnalysisStub : HttpMessageHandler
 {
     private readonly Queue<Func<HttpResponseMessage>> _analyses = new();
     private readonly TaskCompletionSource _gate = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private AnalyzeMatchRequestContract? _lastMatchRequest;
     private int _analysisCount;
 
     public MarsAnalysisStub(bool holdAnalyses = false)
@@ -29,6 +31,8 @@ internal sealed class MarsAnalysisStub : HttpMessageHandler
     public string Version { get; set; } = "Backgammon:net/1ply/t1";
 
     public int AnalysisCount => Volatile.Read(ref _analysisCount);
+
+    public AnalyzeMatchRequestContract? LastMatchRequest => Volatile.Read(ref _lastMatchRequest);
 
     public void EnqueueMatchAnalysis(MatchAnalysisPayload analysis)
     {
@@ -78,7 +82,12 @@ internal sealed class MarsAnalysisStub : HttpMessageHandler
             return Json(HttpStatusCode.OK, new ResponseContract<AnalysisVersionPayload>("OK", new AnalysisVersionPayload { Version = Version }));
         }
 
-        if (!path.EndsWith("api/analysis/match", StringComparison.Ordinal) && !path.EndsWith("api/analysis/game", StringComparison.Ordinal))
+        if (path.EndsWith("api/analysis/match", StringComparison.Ordinal))
+        {
+            var matchRequest = await request.Content!.ReadFromJsonAsync<AnalyzeMatchRequestContract>(cancellationToken);
+            Volatile.Write(ref _lastMatchRequest, matchRequest);
+        }
+        else if (!path.EndsWith("api/analysis/game", StringComparison.Ordinal))
         {
             return new HttpResponseMessage(HttpStatusCode.NotFound);
         }

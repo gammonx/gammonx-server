@@ -232,6 +232,35 @@ public class AnalysisControllerTests : IClassFixture<WebApplicationFactory<Progr
     }
 
     [Fact]
+    public async Task ASelectedGameIsAnalysedWithoutReplayingEarlierGames()
+    {
+        // Arrange
+        using var client = _factory.CreateClient();
+        var secondGameId = Guid.NewGuid();
+        var secondGame = OpeningHistory.Replace("e65aee5c-80ed-4494-99e7-340991d100be", secondGameId.ToString());
+        var firstGame = OpeningHistory.Replace("White Move 16/21", "White Move 16/23");
+        var history = string.Join('\n', MatchHeader, firstGame, secondGame);
+        var parser = new MATParser();
+        var request = new AnalyzeMatchRequestContract
+        {
+            History = Convert.ToBase64String(parser.EncodeBinary(history)),
+            MatchLength = 7,
+            GameIds = [secondGameId],
+        };
+
+        // Act
+        using var response = await client.PostAsJsonAsync(MatchRoute, request, TestContext.Current.CancellationToken);
+
+        // Assert
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var json = await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
+        var payload = JsonConvert.DeserializeObject<ResponseContract<MatchAnalysisPayload>>(json)!.Payload;
+        var game = Assert.Single(payload.Games);
+        Assert.Equal(secondGameId, game.GameId);
+        Assert.Equal(game.White.Checker.Total, payload.White.Checker.Total);
+    }
+
+    [Fact]
     public async Task AMatchHistoryWithoutGamesIsRejected()
     {
         // Arrange

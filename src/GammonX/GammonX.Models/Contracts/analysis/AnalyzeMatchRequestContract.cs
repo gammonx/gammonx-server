@@ -5,7 +5,7 @@ using System.Runtime.Serialization;
 namespace GammonX.Models.Contracts;
 
 /// <summary>
-/// Requests the analysis of every game of a match.
+/// Requests the analysis of the selected games of a match.
 /// </summary>
 /// <remarks>
 /// The history uses the binary encoding of the stored match history items (GZip-compressed UTF-8 MAT text of the
@@ -31,4 +31,10 @@ public sealed class AnalyzeMatchRequestContract
     /// </summary>
     [DataMember(Name = "matchLength", IsRequired = false)]
     public int? MatchLength { get; set; }
+
+    /// <summary>
+    /// Gets or sets the game IDs to analyse, or <c>null</c> to analyse the entire match.
+    /// </summary>
+    [DataMember(Name = "gameIds", EmitDefaultValue = false)]
+    public Guid[]? GameIds { get; set; }
 }

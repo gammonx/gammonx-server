@@ -150,6 +150,27 @@ public class MatchReplayServiceTests
     }
 
     [Fact]
+    public void ASelectedGameKeepsTheScoresFromEarlierGames()
+    {
+        // Arrange
+        const int matchLength = 5;
+        var history = new MATParser().ParseMatch(ReadHistory("TavliMatchHistory.txt"));
+        var lastGame = history.Games[^1];
+        var selected = new HashSet<Guid> { lastGame.Id };
+        var service = new MatchReplayService();
+        var earlierGames = history.Games.SkipLast(1).ToArray();
+
+        // Act
+        var replay = service.ReplayMatch(history, matchLength, TestContext.Current.CancellationToken, selected);
+
+        // Assert
+        var game = Assert.Single(replay.Games);
+        Assert.Equal(lastGame.Id, game.GameId);
+        Assert.Equal(earlierGames.Where(round => round.Winner == history.Player1Id).Sum(round => round.Points), game.Context.WhitePoints);
+        Assert.Equal(earlierGames.Where(round => round.Winner == history.Player2Id).Sum(round => round.Points), game.Context.BlackPoints);
+    }
+
+    [Fact]
     public void MoneyPlayDecisionsHaveNoScore()
     {
         // Arrange
