@@ -23,6 +23,9 @@ namespace GammonX.Models.History.MAT
 		// <inheritdoc />
 		public int Points { get; set; } = 0;
 
+		/// <inheritdoc />
+		public bool InterruptedTurn { get; set; }
+
 		// <inheritdoc />
 		public DateTime StartedAt { get; set; }
 

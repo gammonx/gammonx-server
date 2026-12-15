@@ -39,6 +39,11 @@ namespace GammonX.Models.History
 		int Points { get; }
 
 		/// <summary>
+		/// Gets whether play ended while the final roll still had legal moves.
+		/// </summary>
+		bool InterruptedTurn { get; }
+
+		/// <summary>
 		/// Gets the date time when the game started.
 		/// </summary>
 		DateTime StartedAt { get; }

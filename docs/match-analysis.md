@@ -381,6 +381,12 @@ Whole matches (`nn analysis-match`, same setup, 7-point matches):
 - Backgammon and Tavla played the same games: same seeds, the same starting
   position, and the same net (`td070.gen13-4-run3`) for both modi.
 
+A resignation or turn timeout with legal moves remaining marks the game
+with `;[Interrupted Turn 'true']` in MAT. Replay validates the final moves
+as a proper prefix of a legal turn, preserves the resulting board and
+excludes that unfinished checker decision. Completed turns still require
+a legal final position.
+
 ## Analysis API (game server)
 
 The game server serves analysis to the two players of a match. They can open

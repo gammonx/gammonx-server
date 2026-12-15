@@ -2930,8 +2930,10 @@ namespace GammonX.Server.Tests.Hubs
             _cancellationTokenService.Cancel(original.Key);
         }
 
-        [Fact]
-        public async Task TurnDeadlineSurvivesRollAndMoveAndOnlyPublishesOnce()
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public async Task TurnDeadlineSurvivesRollAndMoveAndOnlyPublishesOnce(bool moveOnce)
         {
             // Arrange
             var (match, hub, _) = await CreatePersistenceFixture();
@@ -2942,8 +2944,11 @@ namespace GammonX.Server.Tests.Hubs
             using var generation = deadline.Token;
             var game = current.GetGameSession(1)!;
             game.SetDiceRolls([2, 1], true);
-            var move = game.GetLegalMoveSequences(true).First().Moves.First();
-            current.MoveCheckers(player, move.From, move.To);
+            if (moveOnce)
+            {
+                var move = game.GetLegalMoveSequences(true).First().Moves.First();
+                current.MoveCheckers(player, move.From, move.To);
+            }
             Assert.True(lease.Commit());
             await lease.DisposeAsync();
 
@@ -2960,7 +2965,10 @@ namespace GammonX.Server.Tests.Hubs
             await Task.WhenAll(first, duplicate);
 
             // Assert
-            Assert.Equal(GameResult.Resign, _matchRepo.Get(match.Id)!.GetGameSession(1)!.Result.WinnerResult);
+            var concluded = _matchRepo.Get(match.Id)!.GetGameSession(1)!;
+            Assert.Equal(GameResult.Resign, concluded.Result.WinnerResult);
+            var history = concluded.GetHistory(player, match.Player2.Id).ToString();
+            Assert.Contains(";[Interrupted Turn 'true']", history);
             _workQueueService.Verify(queue => queue.EnqueueGameResultAsync(It.IsAny<GameRecordContracts>(), It.IsAny<CancellationToken>()), Times.Once);
             _cancellationTokenService.CancelForMatch(match.Id, CancellationTokenCategory.Turn);
         }

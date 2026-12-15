@@ -98,7 +98,8 @@ public sealed class MatchReplayService : IMatchReplayService
                     index++;
                 }
 
-                replay.ApplyTurn(rollEvent.Dice, moves, isWhite, cancellationToken);
+                var interrupted = history.InterruptedTurn && index == events.Count;
+                replay.ApplyTurn(rollEvent.Dice, moves, isWhite, interrupted, cancellationToken);
             }
             else
             {
@@ -201,7 +202,7 @@ public sealed class MatchReplayService : IMatchReplayService
             }
         }
 
-        public void ApplyTurn(int[] dice, List<MoveModel> moves, bool isWhite, CancellationToken cancellationToken)
+        public void ApplyTurn(int[] dice, List<MoveModel> moves, bool isWhite, bool interrupted, CancellationToken cancellationToken)
         {
             EnsureGameNotEnded();
 
@@ -214,6 +215,26 @@ public sealed class MatchReplayService : IMatchReplayService
             if (mayDouble)
             {
                 AddCubeDecision(CubeAction.NoDouble, isWhite);
+            }
+
+            if (interrupted)
+            {
+                // A resignation can leave a legal prefix in the history. Preserve the position
+                // and any pre-roll cube decision without grading an unfinished checker play.
+                var sequences = _boardService.GetLegalMoveSequences(_board, isWhite, dice);
+                var validPrefix = sequences.Any(sequence => sequence.Moves.Count > moves.Count
+                    && sequence.Moves.Take(moves.Count).SequenceEqual(moves));
+                if (!validPrefix)
+                {
+                    throw Invalid($"invalid interrupted turn {_turnIndex}");
+                }
+
+                foreach (var move in moves)
+                {
+                    ApplyMove(_board, move, isWhite);
+                }
+
+                return;
             }
 
             var before = Snapshot(_board);

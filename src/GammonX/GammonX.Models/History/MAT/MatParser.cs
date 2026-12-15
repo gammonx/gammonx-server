@@ -183,6 +183,7 @@ namespace GammonX.Models.History.MAT
 				case "Game Modus": game.Modus = Enum.Parse<GameModus>(value); break;
 				case "Winner": game.Winner = Guid.Parse(value); break;
 				case "Points": game.Points = int.Parse(value); break;
+				case "Interrupted Turn": game.InterruptedTurn = bool.Parse(value); break;
 				case "Started At": game.StartedAt = DateTimeHelper.ParseMatUtc(value); break;
 				case "Ended At": game.EndedAt = DateTimeHelper.ParseMatUtc(value); break;
 				case "Player 1 White Checkers": game.Player1Id = Guid.Parse(value); break;
