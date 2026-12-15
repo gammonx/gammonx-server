@@ -421,7 +421,8 @@ the link from a game-end or match-end event.
   4. on a match-cache miss, it starts a background run and answers `202`.
      The run reuses game analyses for that version, including results from
      jobs already queued or running on this server. It asks
-     `POST /api/analysis/match` to analyse games still missing. It combines
+     `POST /api/analysis/match` to analyse games still missing. It caches each
+     recovered game individually, then combines
      the checker, cube and luck totals from every game in round order and
      caches the completed match. Further requests for the match join that run.
 - When deploying the services separately, deploy Mars with `gameIds` support
@@ -468,16 +469,22 @@ window for an unavailable service or delayed history publication.
 - **After a game:** the game server snapshots its MAT history, match length
   and pre-game scores and offers the job to a background worker, including
   for the final game when the match ends. Each server instance processes one
-  game at a time with up to 32 queued jobs. The worker
-  writes the result to the cache, which other instances share in `DISTRIBUTED`
-  mode. If the job is dropped or fails, a poll can queue it from the active
-  match. Once the session is retired, a cache miss uses the stored match
+  game at a time with up to 32 queued jobs. Up to 32 more jobs can wait
+  asynchronously for space outside the match lease. Further offers are
+  rejected and logged. The worker writes the result to the cache, which
+  other instances share in `DISTRIBUTED` mode. If a job is rejected or fails,
+  a poll can queue it from the active match. Once the session is retired, a cache miss uses the stored match
   analysis path and returns just the requested game's aggregates.
 - **After a match:** the link opens the match analysis. Event URLs include
   `waitForHistory=true` so the early polls can receive `202` while the match
   and its participants are still being published. When history is available,
   the stored match flow reuses game results from all rounds as they become
   available. Ranked match-end events also carry an independent [`ratingUrl`](dynamodb-storage-table.md#rating-change-url).
+
+The `GammonX.Server` meter reports `gammonx.server.analysis.queue.wait`
+in milliseconds from first offer to processing, plus game counts under
+`gammonx.server.analysis.deferred`, `gammonx.server.analysis.rejected`
+and `gammonx.server.analysis.missing` (games requested during match recovery).
 
 ## Known limitations
 

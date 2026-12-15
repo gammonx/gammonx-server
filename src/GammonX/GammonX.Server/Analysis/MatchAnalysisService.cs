@@ -1,3 +1,4 @@
+using GammonX.Diagnostics.Server;
 using GammonX.Models.Contracts;
 using GammonX.Models.Enums;
 using GammonX.Models.History;
@@ -165,6 +166,7 @@ public sealed class MatchAnalysisService
         var missingGameIds = match.Games.Where(game => !games.ContainsKey(game.Id)).Select(game => game.Id).ToArray();
         if (missingGameIds.Length > 0)
         {
+            ServerMetrics.AnalysisMisses.Add(missingGameIds.Length);
             var request = new AnalyzeMatchRequestContract
             {
                 History = history.Data!,
@@ -185,6 +187,7 @@ public sealed class MatchAnalysisService
             foreach (var game in result.Games)
             {
                 games.Add(game.GameId, game);
+                await _cache.SetGameAsync(history.MatchId, game.GameId, version, game, _stopping);
             }
         }
 
