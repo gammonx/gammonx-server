@@ -50,10 +50,10 @@ public sealed class MatchAnalysisService
     /// <param name="clock">Provides the current time.</param>
     /// <param name="lifetime">Cancels running analyses when the host stops.</param>
     public MatchAnalysisService(
-        IMatchAnalysisClient analysisClient, 
-        IAnalysisCache cache, 
+        IMatchAnalysisClient analysisClient,
+        IAnalysisCache cache,
         AnalysisWorker games,
-        TimeProvider clock, 
+        TimeProvider clock,
         IHostApplicationLifetime lifetime)
     {
         _analysisClient = analysisClient;
@@ -107,6 +107,17 @@ public sealed class MatchAnalysisService
         }
 
         return MatchAnalysisLookup.Pending(PendingRetryAfter);
+    }
+
+    internal static int? GetMatchLength(MatchType type)
+    {
+        // a cash game is analysed as money play
+        return type switch
+        {
+            MatchType.FivePointGame => 5,
+            MatchType.SevenPointGame => 7,
+            _ => null
+        };
     }
 
     private MatchAnalysisLookup Observe((Guid MatchId, string Version) key, AnalysisRun run, string version)
@@ -249,17 +260,6 @@ public sealed class MatchAnalysisService
                 _runs.TryRemove(KeyValuePair.Create(key, run));
             }
         }
-    }
-
-    internal static int? GetMatchLength(MatchType type)
-    {
-        // a cash game is analysed as money play
-        return type switch
-        {
-            MatchType.FivePointGame => 5,
-            MatchType.SevenPointGame => 7,
-            _ => null
-        };
     }
 
     private sealed class AnalysisRun

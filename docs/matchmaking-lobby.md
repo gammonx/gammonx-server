@@ -7,11 +7,9 @@ the handoff to the SignalR match hub. It describes both matchmaking providers:
 
 The distributed provider stores tickets, player reservations, and pre-start
 lobbies in the DynamoDB cache table through the Lambda API. Ratings still come
-from the existing storage repository. Selecting distributed matchmaking does
-not make SignalR connections or group delivery distributed; see the
-[connection and disconnect guide](./disconnect.md), the
-[cache-table schema](./dynamodb-cache-table.md), and the
-[stateless implementation notes](./poc/stateless-implementation.md).
+from the existing storage repository. SignalR connections and group delivery
+remain local to each server. See the [connection and disconnect guide](./disconnect.md)
+and the [cache-table schema](./dynamodb-cache-table.md).
 
 `DISTRIBUTED` requires `REPOSITORY__BASEURL` to point at the API Gateway stage
 that serves the `lobby` and `session` routes. That Lambda only serves them with
