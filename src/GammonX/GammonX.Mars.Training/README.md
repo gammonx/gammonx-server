@@ -141,3 +141,17 @@ Publishing a generated dataset removes earlier exploration and search sidecars f
 **Train Mode** builds row-order arrays in memory and has a separate dataset size limit.
 
 Choose a number at the `Select mode:` prompt and follow the prompts for paths, model settings, and other options. Most modes read or write CSV files in the current working directory unless another path is provided.
+
+### Recover interrupted Backgammon generation
+
+If the process exited during self-play, keep the entire hidden scratch directory. The [recovery script](../../../scripts/recover-mars.py) reads `dataset.games.csv` and the original `rows/0-*.run` files. It supports 216-feature Backgammon self-play before the merge starts. Run it with Python 3.9 or newer after the generator has stopped. It uses only the standard library.
+
+From the repository root, substitute the actual scratch path and a new output directory outside it.
+
+```bash
+python3 scripts/recover-mars.py /data/.mars-dataset-REPLACE_WITH_ID /data/recovered
+```
+
+Recovery preserves the stored training and validation split, row order and labels. It writes `recovered.csv`, `recovered.val.csv`, both matching trajectory files and `recovered.games.csv`. It excludes incomplete games and rows without complete metadata. Rows held only in memory and optional diagnostic sidecars cannot be recovered by this script. Keep the scratch directory until you have verified the results.
+
+To finish a larger run, generate the remaining games under a fresh basename. In mode 3 include both partitions of each dataset, use the original validation seed and choose a new output basename.
