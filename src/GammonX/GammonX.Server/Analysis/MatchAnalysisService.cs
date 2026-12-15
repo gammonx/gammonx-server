@@ -154,10 +154,13 @@ public sealed class MatchAnalysisService
     {
         var match = ParseHistory(history);
         var games = new Dictionary<Guid, GameAnalysisPayload>();
-        foreach (var game in match.Games)
+        var reads = match.Games.Select(game => _games.GetGameForMatchAsync(history.MatchId, game.Id, version, _stopping));
+        var cachedGames = await Task.WhenAll(reads);
+        for (var index = 0; index < cachedGames.Length; index++)
         {
-            var cached = await _games.GetGameForMatchAsync(history.MatchId, game.Id, version, _stopping);
-            if (cached != null && MatchesHistory(game, cached))
+            var game = match.Games[index];
+            var cached = cachedGames[index];
+            if (cached != null && RoundResult.MatchesHistory(game, cached))
             {
                 games.Add(game.Id, cached);
             }
@@ -168,7 +171,7 @@ public sealed class MatchAnalysisService
         {
             var rounds = match.Games.ToDictionary(game => game.Id);
             var recovered = await _games.Coordinator.ResolveAsync(history.MatchId, version, missingGameIds,
-                game => MatchesHistory(rounds[game.GameId], game),
+                game => RoundResult.MatchesHistory(rounds[game.GameId], game),
                 (ids, token) => RequestGamesAsync(history, ids, token), _stopping);
             foreach (var game in recovered)
             {
@@ -200,15 +203,6 @@ public sealed class MatchAnalysisService
         }
 
         return result.Games;
-    }
-
-    private static bool MatchesHistory(IParsedGameHistory game, GameAnalysisPayload analysis)
-    {
-        var whitePoints = game.Winner == game.Player1Id ? game.Points : 0;
-        var blackPoints = game.Winner == game.Player2Id ? game.Points : 0;
-        return analysis.GameId == game.Id && analysis.Modus == game.Modus
-            && analysis.White.PlayerId == game.Player1Id && analysis.White.Points == whitePoints
-            && analysis.Black.PlayerId == game.Player2Id && analysis.Black.Points == blackPoints;
     }
 
     private static IParsedMatchHistory ParseHistory(MatchHistoryResponseContract history)

@@ -27,6 +27,12 @@ public static class AnalysisCommands
     /// <summary>Releases a claim only if the owner still matches.</summary>
     public const string Release = "release";
 
+    /// <summary>Identifies the short-lived, decision-free result of a match-end event.</summary>
+    public const string EventSummaryKey = "event-summary";
+
+    /// <summary>Gets the lifetime of a match-end summary.</summary>
+    public static TimeSpan EventSummaryLifetime { get; } = TimeSpan.FromMinutes(5);
+
     /// <summary>Gets the command identifiers registered by the analysis cache API.</summary>
     public static IReadOnlyList<string> All { get; } = Array.AsReadOnly([Get, Put, Claim, Release]);
 }

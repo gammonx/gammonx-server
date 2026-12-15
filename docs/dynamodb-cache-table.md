@@ -355,6 +355,9 @@ Ttl={epoch seconds}
   `game:{GameId:N}:{analysis version}` for a single game. The version names
   every game modus and its net. Hashing it keeps the sort key a fixed length,
   and a net promotion produces a new key.
+- The `event-summary` key contains a five-minute match-end view shared
+  by the two participants. Its payload carries the analysis version and
+  contains no decisions. Full game and match entries remain separate.
 - The analyses have their own partition, so the session queries on
   `MATCH#` never read them.
 

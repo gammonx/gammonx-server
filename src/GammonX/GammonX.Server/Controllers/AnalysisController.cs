@@ -58,7 +58,7 @@ namespace GammonX.Server.Controllers
         /// </summary>
         /// <param name="matchId">The analysed match.</param>
         /// <param name="playerId">The calling player; they must have played the match.</param>
-        /// <param name="waitForHistory">Whether to keep polling while a just-ended match is being stored.</param>
+        /// <param name="waitForHistory">Whether to use the event summary and wait for publication on a miss.</param>
         /// <returns>
         /// 200 with a <see cref="MatchAnalysisViewPayload"/>; 202 with <c>Retry-After</c> while the analysis runs;
         /// 403 if the caller is not a player of the match; 404 <c>NO_HISTORY</c> if no history is stored;
@@ -68,6 +68,34 @@ namespace GammonX.Server.Controllers
         [HttpGet("matches/{matchId}")]
         public async Task<IActionResult> GetMatchAsync([FromRoute] Guid matchId, [FromQuery] Guid playerId, [FromQuery] bool waitForHistory = false)
         {
+            if (waitForHistory)
+            {
+                if (playerId == Guid.Empty || !HttpContext.IsCaller(playerId))
+                {
+                    return Forbid();
+                }
+
+                var pending = _games.GetPendingMatch(matchId);
+                if (pending != null)
+                {
+                    return playerId == pending.WhiteId || playerId == pending.BlackId
+                        ? Pending(MatchAnalysisService.PendingRetryAfter) : Forbid();
+                }
+
+                var summary = await _games.GetEventSummaryAsync(matchId, HttpContext.RequestAborted);
+                if (summary != null)
+                {
+                    var participant = playerId == summary.White.PlayerId || playerId == summary.Black.PlayerId;
+                    if (!participant || summary.MatchId != matchId)
+                    {
+                        return Forbid();
+                    }
+
+                    var response = new ResponseContract<MatchAnalysisViewPayload>("OK", summary);
+                    return Ok(response);
+                }
+            }
+
             var (failure, ready, history) = await LookupMatchAsync(matchId, playerId, waitForHistory);
             if (failure != null)
             {
@@ -155,6 +183,11 @@ namespace GammonX.Server.Controllers
             if (match.Player1.Id != playerId && match.Player2.Id != playerId)
             {
                 return Forbid();
+            }
+
+            if (_games.IsPending(matchId, gameId))
+            {
+                return Pending(MatchAnalysisService.PendingRetryAfter);
             }
 
             var job = GameAnalysisJob.FromSession(match, gameId);

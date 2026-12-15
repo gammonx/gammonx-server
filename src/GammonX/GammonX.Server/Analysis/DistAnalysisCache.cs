@@ -26,6 +26,18 @@ internal sealed class DistAnalysisCache(CacheHttpClient http) : IAnalysisCache
     internal const int MaxDataBytes = 350 * 1024;
 
     /// <inheritdoc />
+    public Task<MatchAnalysisViewPayload?> GetEventSummaryAsync(Guid matchId, CancellationToken cancellationToken)
+    {
+        return ReadAsync<MatchAnalysisViewPayload>(matchId, AnalysisCommands.EventSummaryKey, cancellationToken);
+    }
+
+    /// <inheritdoc />
+    public Task SetEventSummaryAsync(MatchAnalysisViewPayload summary, CancellationToken cancellationToken)
+    {
+        return WriteAsync(summary.MatchId, AnalysisCommands.EventSummaryKey, summary, cancellationToken);
+    }
+
+    /// <inheritdoc />
     public async Task<bool> TryClaimGameAsync(GameAnalysisClaim claim, CancellationToken cancellationToken)
     {
         var key = GameVersionKey(claim.GameId, claim.Version);

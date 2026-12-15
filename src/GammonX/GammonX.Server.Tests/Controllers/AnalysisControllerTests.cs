@@ -228,6 +228,38 @@ namespace GammonX.Server.Tests.Controllers
         }
 
         [Fact]
+        public async Task ColdHostServesBothPlayersFromTheEventCacheAndRejectsStrangers()
+        {
+            // Arrange
+            var token = TestContext.Current.CancellationToken;
+            var mars = new MarsAnalysisStub();
+            var history = new MatchHistoryResponseContract { MatchId = _matchId };
+            var summary = MatchAnalysisViews.ToMatchView(CreateMatchAnalysis(), mars.Version, history);
+            await _cache.SetEventSummaryAsync(summary, token);
+            await using var factory = CreateFactory(mars, history);
+            using var client = factory.CreateClient();
+
+            // Act
+            var routes = new[] { _white, _black }.Select(player => $"{MatchRoute(player)}&waitForHistory=true");
+            var responses = await Task.WhenAll(routes.Select(route => client.GetAsync(route, token)));
+            using var stranger = await client.GetAsync($"{MatchRoute(Guid.NewGuid())}&waitForHistory=true", token);
+
+            // Assert
+            foreach (var response in responses)
+            {
+                using (response)
+                {
+                    Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+                    var view = await ReadAsync<MatchAnalysisViewPayload>(response);
+                    Assert.Equal(_matchId, view.MatchId);
+                    Assert.All(view.Games, game => Assert.Empty(game.Decisions));
+                }
+            }
+            Assert.Equal(HttpStatusCode.Forbidden, stranger.StatusCode);
+            Assert.Equal(0, mars.AnalysisCount);
+        }
+
+        [Fact]
         public async Task EventLinksCanWaitForPublicationAndThenUseTheStoredAnalysis()
         {
             // Arrange

@@ -27,6 +27,7 @@ public sealed class AnalysisWorker : BackgroundService
         FullMode = BoundedChannelFullMode.Wait,
     });
     private readonly ConcurrentDictionary<(Guid MatchId, Guid GameId), TaskCompletionSource> _pending = new();
+    private readonly ConcurrentDictionary<Guid, MatchEndSnapshot> _ending = new();
     private readonly MemoryCache _recent = new(new MemoryCacheOptions { SizeLimit = LocalAnalysisCache.MaxEntries });
     private int _deferred;
     private CachedVersion? _version;
@@ -55,8 +56,14 @@ public sealed class AnalysisWorker : BackgroundService
         _recent.Dispose();
     }
 
-    internal bool TryEnqueueGame(GameAnalysisJob job)
+    internal bool TryEnqueueGame(GameAnalysisJob job, MatchEndSnapshot? snapshot = null)
     {
+        // A between-round match resignation can attach to a job that is already running.
+        if (snapshot != null)
+        {
+            _ending[job.MatchId] = snapshot;
+        }
+
         var key = (job.MatchId, job.GameId);
         var completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         if (!_pending.TryAdd(key, completion))
@@ -82,7 +89,27 @@ public sealed class AnalysisWorker : BackgroundService
         ServerMetrics.AnalysisRejected.Add(1);
         Serilog.Log.Warning("Analysis queue saturated for game {GameId} of match {MatchId}.", job.GameId, job.MatchId);
         CompleteGame(key);
+        if (snapshot != null)
+        {
+            _ending.TryRemove(KeyValuePair.Create(job.MatchId, snapshot));
+        }
         return false;
+    }
+
+    internal bool IsPending(Guid matchId, Guid gameId)
+    {
+        return _pending.ContainsKey((matchId, gameId));
+    }
+
+    internal MatchEndSnapshot? GetPendingMatch(Guid matchId)
+    {
+        return _ending.GetValueOrDefault(matchId);
+    }
+
+    internal Task<MatchAnalysisViewPayload?> GetEventSummaryAsync(Guid matchId, CancellationToken token)
+    {
+        var recent = _recent.Get<MatchAnalysisViewPayload>(matchId);
+        return recent == null ? _cache.GetEventSummaryAsync(matchId, token) : Task.FromResult<MatchAnalysisViewPayload?>(recent);
     }
 
     internal async Task<GameAnalysisPayload?> GetGameAsync(Guid matchId, Guid gameId, CancellationToken cancellationToken)
@@ -141,11 +168,13 @@ public sealed class AnalysisWorker : BackgroundService
                 stoppingToken.ThrowIfCancellationRequested();
                 ServerMetrics.AnalysisQueueWait.Record(_clock.GetElapsedTime(queued.EnqueuedAt).TotalMilliseconds);
                 await AnalyzeGameAsync(queued.Job, stoppingToken);
+                await PublishSummaryAsync(queued.Job, stoppingToken);
             }
         }
         finally
         {
             _jobs.Writer.TryComplete();
+            _ending.Clear();
             foreach (var key in _pending.Keys)
             {
                 CompleteGame(key);
@@ -193,6 +222,35 @@ public sealed class AnalysisWorker : BackgroundService
         finally
         {
             CompleteGame(key);
+        }
+    }
+
+    private async Task PublishSummaryAsync(GameAnalysisJob job, CancellationToken token)
+    {
+        if (!_ending.TryGetValue(job.MatchId, out var snapshot) || snapshot.LastGameId != job.GameId)
+        {
+            return;
+        }
+
+        try
+        {
+            var version = await GetVersionAsync(token);
+            // A single reader must never wait for its own queue. Missing games use stored recovery.
+            var summary = await snapshot.BuildAsync(version, id => ReadGameAsync(job.MatchId, id, version, token));
+            if (summary != null)
+            {
+                Remember(job.MatchId, summary);
+                _ending.TryRemove(KeyValuePair.Create(job.MatchId, snapshot));
+                await _cache.SetEventSummaryAsync(summary, token);
+            }
+        }
+        catch (Exception exception) when (!token.IsCancellationRequested)
+        {
+            Serilog.Log.Warning(exception, "Preparing the event summary for match {MatchId} failed.", job.MatchId);
+        }
+        finally
+        {
+            _ending.TryRemove(KeyValuePair.Create(job.MatchId, snapshot));
         }
     }
 

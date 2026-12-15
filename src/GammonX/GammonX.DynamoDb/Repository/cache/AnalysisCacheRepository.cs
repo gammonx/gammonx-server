@@ -140,7 +140,9 @@ public sealed class AnalysisCacheRepository(
         var item = CacheKeyFactory.AnalysisKey(command.MatchId, command.Version);
         item["ItemType"] = new AttributeValue(ItemTypes.MatchAnalysisItemType);
         item[DataAttribute] = new AttributeValue { B = new MemoryStream(data!) };
-        CacheRetention.ExpireAfter(item, clock.GetUtcNow(), CacheRetention.Analyses);
+        var retention = command.Version == AnalysisCommands.EventSummaryKey
+            ? AnalysisCommands.EventSummaryLifetime : CacheRetention.Analyses;
+        CacheRetention.ExpireAfter(item, clock.GetUtcNow(), retention);
 
         var request = new PutItemRequest { TableName = _table, Item = item };
         await db.PutItemAsync(request, token);

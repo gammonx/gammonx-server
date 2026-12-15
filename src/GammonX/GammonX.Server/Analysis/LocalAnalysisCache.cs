@@ -28,6 +28,20 @@ public sealed class LocalAnalysisCache : IAnalysisCache, IDisposable
     public static TimeSpan Retention { get; } = TimeSpan.FromHours(24);
 
     /// <inheritdoc />
+    public Task<MatchAnalysisViewPayload?> GetEventSummaryAsync(Guid matchId, CancellationToken cancellationToken)
+    {
+        return Task.FromResult(_cache.Get<MatchAnalysisViewPayload>(matchId));
+    }
+
+    /// <inheritdoc />
+    public Task SetEventSummaryAsync(MatchAnalysisViewPayload summary, CancellationToken cancellationToken)
+    {
+        var options = new MemoryCacheEntryOptions { Size = 1, AbsoluteExpirationRelativeToNow = AnalysisCommands.EventSummaryLifetime };
+        _cache.Set(summary.MatchId, summary, options);
+        return Task.CompletedTask;
+    }
+
+    /// <inheritdoc />
     public Task<bool> TryClaimGameAsync(GameAnalysisClaim claim, CancellationToken cancellationToken)
     {
         var key = (claim.MatchId, claim.GameId, claim.Version);
