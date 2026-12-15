@@ -11,7 +11,7 @@ using System.Text;
 namespace GammonX.Server.Analysis;
 
 /// <summary>
-/// Caches match and game analyses through the <c>/analysis/{get|put}</c> routes of the cache API, for the
+/// Caches match and game analyses through the <c>/analysis/{get|put|claim|release}</c> routes of the cache API, for the
 /// DISTRIBUTED cache type.
 /// </summary>
 /// <remarks>
@@ -24,6 +24,34 @@ internal sealed class DistAnalysisCache(CacheHttpClient http) : IAnalysisCache
     /// Gets the largest compressed analysis the cache API accepts.
     /// </summary>
     internal const int MaxDataBytes = 350 * 1024;
+
+    /// <inheritdoc />
+    public async Task<bool> TryClaimGameAsync(GameAnalysisClaim claim, CancellationToken cancellationToken)
+    {
+        var key = GameVersionKey(claim.GameId, claim.Version);
+        var command = new DistAnalysisCommand(claim.MatchId, key, OwnerId: claim.OwnerId, LeaseSeconds: claim.LeaseSeconds);
+        var result = await http.SendAsync<DistAnalysisCommand, DistAnalysisResult>(
+            $"analysis/{AnalysisCommands.Claim}", command, null,
+            (status, response) => (status, response.Outcome) is (HttpStatusCode.OK, CacheOperationOutcome.Ok)
+                or (HttpStatusCode.Conflict, CacheOperationOutcome.Conflict), cancellationToken);
+        return result.Outcome == CacheOperationOutcome.Ok;
+    }
+
+    /// <inheritdoc />
+    public async Task ReleaseGameAsync(GameAnalysisClaim claim, CancellationToken cancellationToken)
+    {
+        var key = GameVersionKey(claim.GameId, claim.Version);
+        var command = new DistAnalysisCommand(claim.MatchId, key, OwnerId: claim.OwnerId);
+        try
+        {
+            await http.SendAsync<DistAnalysisCommand, DistAnalysisResult>(
+                $"analysis/{AnalysisCommands.Release}", command, null, Accepts, cancellationToken);
+        }
+        catch (Exception exception) when (!cancellationToken.IsCancellationRequested)
+        {
+            Serilog.Log.Warning(exception, "Analysis claim for game {GameId} will expire.", claim.GameId);
+        }
+    }
 
     /// <inheritdoc />
     public Task<MatchAnalysisPayload?> GetMatchAsync(Guid matchId, string version, CancellationToken cancellationToken)

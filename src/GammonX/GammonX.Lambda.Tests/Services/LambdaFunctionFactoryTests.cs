@@ -63,6 +63,8 @@ namespace GammonX.Lambda.Tests.Services
         [Theory]
         [InlineData(AnalysisCommands.Get)]
         [InlineData(AnalysisCommands.Put)]
+        [InlineData(AnalysisCommands.Claim)]
+        [InlineData(AnalysisCommands.Release)]
         public void AnalysisCacheRoutesResolveToTheAnalysisHandler(string command)
         {
             // Arrange

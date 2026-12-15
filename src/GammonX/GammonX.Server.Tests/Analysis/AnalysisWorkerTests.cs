@@ -2,12 +2,60 @@ using GammonX.Models.Contracts;
 
 using GammonX.Server.Analysis;
 
+using Microsoft.Extensions.Options;
+
 using Moq;
 
 namespace GammonX.Server.Tests.Analysis;
 
 public class AnalysisWorkerTests
 {
+    [Fact]
+    public async Task AnotherServerWaitsForTheLiveGameInsteadOfReplayingIt()
+    {
+        // Arrange
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(5));
+        var token = timeout.Token;
+        var job = new GameAnalysisJob(Guid.NewGuid(), Guid.NewGuid(), "", 7, 2, 4);
+        var result = new GameAnalysisPayload { GameId = job.GameId };
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var mars = new TaskCompletionSource<GameAnalysisPayload>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var client = new Mock<IMatchAnalysisClient>();
+        client.Setup(service => service.GetVersionAsync(It.IsAny<CancellationToken>())).ReturnsAsync("v");
+        client.Setup(service => service.AnalyzeGameAsync(It.IsAny<AnalyzeGameRequestContract>(), It.IsAny<CancellationToken>()))
+            .Returns((AnalyzeGameRequestContract _, CancellationToken cancellation) =>
+            {
+                started.SetResult();
+                return mars.Task.WaitAsync(cancellation);
+            });
+        using var cache = new LocalAnalysisCache();
+        var settings = new BotServiceOptions();
+        var options = Options.Create(settings);
+        using var first = new AnalysisWorker(client.Object, cache, TimeProvider.System, options);
+        using var other = new AnalysisWorker(client.Object, cache, TimeProvider.System, options);
+        await first.StartAsync(token);
+        try
+        {
+            // Act
+            Assert.True(first.TryEnqueueGame(job));
+            await started.Task.WaitAsync(token);
+            var pending = other.Coordinator.ResolveAsync(job.MatchId, "v", [job.GameId], _ => true,
+                (_, _) => throw new InvalidOperationException("Duplicate analysis"), token);
+            Assert.False(pending.IsCompleted);
+            mars.SetResult(result);
+            var games = await pending;
+
+            // Assert
+            Assert.Same(result, Assert.Single(games));
+            client.Verify(service => service.AnalyzeGameAsync(It.IsAny<AnalyzeGameRequestContract>(), It.IsAny<CancellationToken>()), Times.Once);
+        }
+        finally
+        {
+            await first.StopAsync(token);
+        }
+    }
+
     [Fact]
     public async Task DeferredGameIsCachedWithoutPollingWhenTheQueueDrains()
     {
@@ -20,7 +68,9 @@ public class AnalysisWorkerTests
         var results = new Queue<GameAnalysisPayload>(jobs.Select(job => new GameAnalysisPayload { GameId = job.GameId }));
         client.Setup(service => service.AnalyzeGameAsync(It.IsAny<AnalyzeGameRequestContract>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(results.Dequeue);
-        using var worker = new AnalysisWorker(client.Object, cache, TimeProvider.System);
+        var settings = new BotServiceOptions();
+        var options = Options.Create(settings);
+        using var worker = new AnalysisWorker(client.Object, cache, TimeProvider.System, options);
 
         // Act
         Assert.All(jobs, job => Assert.True(worker.TryEnqueueGame(job)));
@@ -60,7 +110,9 @@ public class AnalysisWorkerTests
         client.Setup(service => service.AnalyzeGameAsync(It.IsAny<AnalyzeGameRequestContract>(), It.IsAny<CancellationToken>()))
             .Returns((AnalyzeGameRequestContract _, CancellationToken cancellationToken) => mars.Task.WaitAsync(cancellationToken));
         using var cache = new LocalAnalysisCache();
-        using var worker = new AnalysisWorker(client.Object, cache, TimeProvider.System);
+        var settings = new BotServiceOptions();
+        var options = Options.Create(settings);
+        using var worker = new AnalysisWorker(client.Object, cache, TimeProvider.System, options);
         await worker.StartAsync(token);
 
         try

@@ -3,6 +3,7 @@ using GammonX.Models.Contracts;
 using GammonX.Models.History.MAT;
 
 using Microsoft.Extensions.Caching.Memory;
+using Microsoft.Extensions.Options;
 
 using System.Collections.Concurrent;
 using System.Threading.Channels;
@@ -30,17 +31,21 @@ public sealed class AnalysisWorker : BackgroundService
     private int _deferred;
     private CachedVersion? _version;
 
+    internal GameAnalysisCoordinator Coordinator { get; }
+
     /// <summary>
     /// Initializes a worker for completed game analyses.
     /// </summary>
     /// <param name="client">Analyses the game.</param>
     /// <param name="cache">Stores completed analyses.</param>
     /// <param name="clock">Provides the current time for expiring the cached analysis version.</param>
-    public AnalysisWorker(IMatchAnalysisClient client, IAnalysisCache cache, TimeProvider clock)
+    /// <param name="options">Provides the maximum Mars inference time for a claim.</param>
+    public AnalysisWorker(IMatchAnalysisClient client, IAnalysisCache cache, TimeProvider clock, IOptions<BotServiceOptions> options)
     {
         _client = client;
         _cache = cache;
         _clock = clock;
+        Coordinator = new GameAnalysisCoordinator(cache, clock, options.Value.ANALYSIS_TIMEOUT_SECONDS);
     }
 
     /// <inheritdoc />
@@ -176,17 +181,9 @@ public sealed class AnalysisWorker : BackgroundService
                 return;
             }
 
-            var binary = new MATParser().EncodeBinary(job.History);
-            var request = new AnalyzeGameRequestContract
-            {
-                History = Convert.ToBase64String(binary),
-                MatchLength = job.MatchLength,
-                WhitePoints = job.WhitePoints,
-                BlackPoints = job.BlackPoints,
-            };
-            var analysis = await _client.AnalyzeGameAsync(request, stoppingToken);
-            await _cache.SetGameAsync(job.MatchId, job.GameId, version, analysis, stoppingToken);
-            Remember((key, version), analysis);
+            var results = await Coordinator.ResolveAsync(job.MatchId, version, [job.GameId],
+                game => game.GameId == job.GameId, (_, token) => RequestGameAsync(job, token), stoppingToken);
+            Remember((key, version), results[0]);
         }
         catch (Exception exception) when (exception is not OperationCanceledException || !stoppingToken.IsCancellationRequested)
         {
@@ -197,6 +194,20 @@ public sealed class AnalysisWorker : BackgroundService
         {
             CompleteGame(key);
         }
+    }
+
+    private async Task<GameAnalysisPayload[]> RequestGameAsync(GameAnalysisJob job, CancellationToken token)
+    {
+        var parser = new MATParser();
+        var binary = parser.EncodeBinary(job.History);
+        var request = new AnalyzeGameRequestContract
+        {
+            History = Convert.ToBase64String(binary),
+            MatchLength = job.MatchLength,
+            WhitePoints = job.WhitePoints,
+            BlackPoints = job.BlackPoints,
+        };
+        return [await _client.AnalyzeGameAsync(request, token)];
     }
 
     private void CompleteGame((Guid MatchId, Guid GameId) key)

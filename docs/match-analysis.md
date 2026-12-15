@@ -227,7 +227,7 @@ the same values.
 | Replay a MAT history into decision records | `GammonX.Engine` |
 | Evaluate candidates, grade decisions, luck, game summaries; endpoint `POST /api/analysis/game` with its own concurrency limit | `GammonX.Mars.NN`, `GammonX.Mars.Server` |
 | On-demand `AnalysisController` and the analysis cache (implemented); the after-game worker | `GammonX.Server` |
-| Analysis cache items for the DISTRIBUTED cache type (`POST /analysis/{get\|put}`, implemented) | `GammonX.Lambda`, `GammonX.DynamoDb`; see [dynamodb-cache-table.md](dynamodb-cache-table.md) |
+| Analysis cache items for the DISTRIBUTED cache type (`POST /analysis/{get\|put\|claim\|release}`, implemented) | `GammonX.Lambda`, `GammonX.DynamoDb`; see [dynamodb-cache-table.md](dynamodb-cache-table.md) |
 | Persist summaries and aggregate them into `PlayerStats` | `GammonX.Lambda`, `GammonX.DynamoDb` |
 | Read storage: match listing (`GET /players/{id}/matches`, read by the app client directly), match history (`GET /matches/{id}/history`, game service only), rating change per match (implemented) | `GammonX.Lambda`, `GammonX.DynamoDb`; see [dynamodb-storage-table.md](dynamodb-storage-table.md) |
 | Shared contracts | `GammonX.Models` |
@@ -425,6 +425,9 @@ the link from a game-end or match-end event.
      recovered game individually, then combines
      the checker, cube and luck totals from every game in round order and
      caches the completed match. Further requests for the match join that run.
+- Live and stored analyses use [game claims](dynamodb-cache-table.md#game-analysis-claims)
+  to share in-flight work across servers. Deploy the cache Lambda with
+  `claim` and `release` before updating DISTRIBUTED game servers.
 - When deploying the services separately, deploy Mars with `gameIds` support
   before deploying the game server that sends game selections.
 - The analysis service is reached through `IMatchAnalysisClient`;
@@ -438,7 +441,7 @@ the link from a game-end or match-end event.
   analysis version. The entry holds both players' analyses, and visibility
   is applied to each response. Entries are kept for 24 hours:
   - `LOCAL`: in process memory, at most 100 entries in total;
-  - `DISTRIBUTED`: in the cache table through `POST /analysis/{get|put}`, as
+  - `DISTRIBUTED`: in the cache table through `POST /analysis/{get|put|claim|release}`, as
     GZip JSON. An analysis above 350 KB compressed is not cached.
 
 | Status | Code | When |

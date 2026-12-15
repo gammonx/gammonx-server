@@ -338,7 +338,7 @@ Attempts={number}               (set by the first claim)
 ## Match Analyses
 
 The DISTRIBUTED game server caches match and individual game analyses through
-`POST /analysis/{get|put}` (`AnalysisCommands`, Lambda `AnalysisHandler`); see
+`POST /analysis/{get|put|claim|release}` (`AnalysisCommands`, Lambda `AnalysisHandler`); see
 [match-analysis.md](match-analysis.md#analysis-api-game-server). An entry
 holds the analysis of both players for one analysis version.
 
@@ -357,6 +357,23 @@ Ttl={epoch seconds}
   and a net promotion produces a new key.
 - The analyses have their own partition, so the session queries on
   `MATCH#` never read them.
+
+### Game analysis claims
+
+Before calling Mars on a miss, the worker or match request claims the
+game with a unique owner ID. The claim uses the analysis partition and
+the hash of `claim:game:{GameId:N}:{analysis version}`. It contains
+`ClaimOwner` and `Ttl`. A conditional put accepts only a missing or
+expired claim or a repeat from its owner. A competing request receives
+409 and checks for the result with backoff. Result reads are strongly
+consistent, including a second check after acquiring the claim.
+A conditional delete releases only the caller's own claim.
+
+Claims last `BOT_SERVICE__ANALYSIS_TIMEOUT_SECONDS` plus 30 seconds
+(150 seconds by default). An owner stops work five seconds before expiry.
+A waiter can reclaim abandoned work after expiry. Waiting for another
+owner is bounded to the lease duration plus five seconds, after which
+the request can be retried.
 
 ## Global Secondary Index
 
