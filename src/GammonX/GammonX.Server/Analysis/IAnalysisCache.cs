@@ -11,6 +11,18 @@ namespace GammonX.Server.Analysis;
 /// </remarks>
 public interface IAnalysisCache
 {
+    /// <summary>Attempts to reserve analysis of a game for one owner.</summary>
+    /// <param name="claim">The game, version, unique attempt and lifetime.</param>
+    /// <param name="cancellationToken">Cancels the operation.</param>
+    /// <returns>True if this attempt owns the game.</returns>
+    Task<bool> TryClaimGameAsync(GameAnalysisClaim claim, CancellationToken cancellationToken);
+
+    /// <summary>Releases an analysis reservation if the owner still matches.</summary>
+    /// <param name="claim">The reservation to release.</param>
+    /// <param name="cancellationToken">Cancels the operation.</param>
+    /// <returns>A task that completes after the release attempt.</returns>
+    Task ReleaseGameAsync(GameAnalysisClaim claim, CancellationToken cancellationToken);
+
     /// <summary>
     /// Gets the cached analysis of a match.
     /// </summary>
@@ -51,3 +63,11 @@ public interface IAnalysisCache
     /// <returns>A task that completes when the entry is written or dropped.</returns>
     Task SetGameAsync(Guid matchId, Guid gameId, string version, GameAnalysisPayload analysis, CancellationToken cancellationToken);
 }
+
+/// <summary>Identifies one attempt to analyse a versioned game.</summary>
+/// <param name="MatchId">The owning match.</param>
+/// <param name="GameId">The completed game.</param>
+/// <param name="Version">The analysis version.</param>
+/// <param name="OwnerId">The unique attempt identifier.</param>
+/// <param name="LeaseSeconds">The maximum duration of the reservation in seconds.</param>
+public sealed record GameAnalysisClaim(Guid MatchId, Guid GameId, string Version, Guid OwnerId, int LeaseSeconds);

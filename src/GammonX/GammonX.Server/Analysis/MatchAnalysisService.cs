@@ -166,28 +166,13 @@ public sealed class MatchAnalysisService
         var missingGameIds = match.Games.Where(game => !games.ContainsKey(game.Id)).Select(game => game.Id).ToArray();
         if (missingGameIds.Length > 0)
         {
-            ServerMetrics.AnalysisMisses.Add(missingGameIds.Length);
-            var request = new AnalyzeMatchRequestContract
-            {
-                History = history.Data!,
-                Format = history.Format,
-                MatchLength = GetMatchLength(history.Type),
-                GameIds = missingGameIds,
-            };
-            var result = await _analysisClient.AnalyzeMatchAsync(request, _stopping);
-            var returnedGameIds = result.Games.Select(game => game.GameId).ToHashSet();
-            var isComplete = result.MatchId == history.MatchId && result.Games.Length == missingGameIds.Length
-                && returnedGameIds.SetEquals(missingGameIds)
-                && result.Games.All(game => MatchesHistory(match.Games.Single(round => round.Id == game.GameId), game));
-            if (!isComplete)
-            {
-                throw new AnalysisUnavailableException("The analysis service did not return the requested games.", UnavailableRetryAfter);
-            }
-
-            foreach (var game in result.Games)
+            var rounds = match.Games.ToDictionary(game => game.Id);
+            var recovered = await _games.Coordinator.ResolveAsync(history.MatchId, version, missingGameIds,
+                game => MatchesHistory(rounds[game.GameId], game),
+                (ids, token) => RequestGamesAsync(history, ids, token), _stopping);
+            foreach (var game in recovered)
             {
                 games.Add(game.GameId, game);
-                await _cache.SetGameAsync(history.MatchId, game.GameId, version, game, _stopping);
             }
         }
 
@@ -196,6 +181,25 @@ public sealed class MatchAnalysisService
         analysis.White.Points = match.PointCount(match.Player1Id);
         analysis.Black.Points = match.PointCount(match.Player2Id);
         return analysis;
+    }
+
+    private async Task<GameAnalysisPayload[]> RequestGamesAsync(MatchHistoryResponseContract history, Guid[] ids, CancellationToken token)
+    {
+        ServerMetrics.AnalysisMisses.Add(ids.Length);
+        var request = new AnalyzeMatchRequestContract
+        {
+            History = history.Data!,
+            Format = history.Format,
+            MatchLength = GetMatchLength(history.Type),
+            GameIds = ids,
+        };
+        var result = await _analysisClient.AnalyzeMatchAsync(request, token);
+        if (result.MatchId != history.MatchId)
+        {
+            throw new AnalysisUnavailableException("Unexpected match analysis result.", UnavailableRetryAfter);
+        }
+
+        return result.Games;
     }
 
     private static bool MatchesHistory(IParsedGameHistory game, GameAnalysisPayload analysis)

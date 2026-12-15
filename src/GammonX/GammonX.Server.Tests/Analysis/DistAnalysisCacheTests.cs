@@ -91,6 +91,31 @@ namespace GammonX.Server.Tests.Analysis
             Assert.Null(match);
         }
 
+        [Fact]
+        public async Task OnlyOneCacheClientOwnsAGameUntilRelease()
+        {
+            // Arrange
+            var api = new CacheApiStub();
+            var first = CreateCache(api);
+            var second = CreateCache(api);
+            var claim = new GameAnalysisClaim(Guid.NewGuid(), Guid.NewGuid(), "v", Guid.NewGuid(), 150);
+            var rival = claim with { OwnerId = Guid.NewGuid() };
+            var token = TestContext.Current.CancellationToken;
+
+            // Act
+            var acquired = await first.TryClaimGameAsync(claim, token);
+            var blocked = await second.TryClaimGameAsync(rival, token);
+            await first.ReleaseGameAsync(claim, token);
+            var next = await second.TryClaimGameAsync(rival, token);
+            await first.ReleaseGameAsync(claim, token);
+
+            // Assert
+            Assert.True(acquired);
+            Assert.False(blocked);
+            Assert.True(next);
+            Assert.False(await first.TryClaimGameAsync(claim, token));
+        }
+
         private static DistAnalysisCache CreateCache(CacheApiStub api)
         {
             var services = new ServiceCollection();
@@ -105,6 +130,7 @@ namespace GammonX.Server.Tests.Analysis
         private sealed class CacheApiStub : HttpMessageHandler
         {
             private readonly Dictionary<(Guid, string), string> _entries = [];
+            private readonly Dictionary<(Guid, string), Guid> _owners = [];
 
             public HttpStatusCode Status { get; init; } = HttpStatusCode.OK;
 
@@ -120,6 +146,24 @@ namespace GammonX.Server.Tests.Analysis
 
                 var command = await request.Content!.ReadFromJsonAsync<DistAnalysisCommand>(JsonSerializerOptions.Web, cancellationToken);
                 var key = (command!.MatchId, command.Version);
+                if (command.OwnerId is Guid owner)
+                {
+                    if (Paths[^1] == "analysis/claim")
+                    {
+                        if (_owners.TryGetValue(key, out var current) && current != owner)
+                        {
+                            return Json(HttpStatusCode.Conflict, new DistAnalysisResult(CacheOperationOutcome.Conflict));
+                        }
+                        _owners[key] = owner;
+                    }
+                    else if (Paths[^1] == "analysis/release" && _owners.GetValueOrDefault(key) == owner)
+                    {
+                        _owners.Remove(key);
+                    }
+
+                    return Json(HttpStatusCode.OK, new DistAnalysisResult(CacheOperationOutcome.Ok));
+                }
+
                 if (command.Data != null)
                 {
                     _entries[key] = command.Data;

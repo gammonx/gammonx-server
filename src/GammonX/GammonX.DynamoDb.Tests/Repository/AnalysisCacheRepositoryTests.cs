@@ -51,6 +51,40 @@ namespace GammonX.DynamoDb.Tests.Repository
         }
 
         [Fact]
+        public async Task ClaimsExpireAndOnlyTheirOwnerCanReleaseThem()
+        {
+            // Arrange
+            var token = TestContext.Current.CancellationToken;
+            var owner = Guid.NewGuid();
+            var claim = new DistAnalysisCommand(Guid.NewGuid(), Version, OwnerId: owner, LeaseSeconds: 150);
+            var db = new Mock<IAmazonDynamoDB>(MockBehavior.Strict);
+            var conflict = new ConditionalCheckFailedException("Another owner");
+            db.SetupSequence(client => client.PutItemAsync(It.Is<PutItemRequest>(request =>
+                request.Item["ClaimOwner"].S == owner.ToString("N")
+                && request.Item["Ttl"].N == Now.AddSeconds(150).ToUnixTimeSeconds().ToString()
+                && request.ConditionExpression.Contains("Ttl <= :now")
+                && request.ExpressionAttributeValues[":owner"].S == owner.ToString("N")), token))
+                .ReturnsAsync(new PutItemResponse())
+                .ThrowsAsync(conflict);
+            db.Setup(client => client.DeleteItemAsync(It.Is<DeleteItemRequest>(request =>
+                request.ConditionExpression == "ClaimOwner = :owner"
+                && request.ExpressionAttributeValues[":owner"].S == owner.ToString("N")), token))
+                .ThrowsAsync(conflict);
+            var clock = new FixedClock(Now);
+            var repository = CreateRepository(db.Object, clock);
+
+            // Act
+            var accepted = await repository.ExecuteAsync<DistAnalysisCommand, DistAnalysisResult>(AnalysisCommands.Claim, null, claim, token);
+            var denied = await repository.ExecuteAsync<DistAnalysisCommand, DistAnalysisResult>(AnalysisCommands.Claim, null, claim, token);
+            var staleRelease = await repository.ExecuteAsync<DistAnalysisCommand, DistAnalysisResult>(AnalysisCommands.Release, null, claim, token);
+
+            // Assert
+            Assert.Equal(CacheOperationOutcome.Ok, accepted.Outcome);
+            Assert.Equal(CacheOperationOutcome.Conflict, denied.Outcome);
+            Assert.Equal(CacheOperationOutcome.Ok, staleRelease.Outcome);
+        }
+
+        [Fact]
         public async Task AnotherVersionIsCachedUnderAnotherKey()
         {
             // Arrange

@@ -5,7 +5,7 @@ namespace GammonX.Models.Contracts;
 /// <see cref="DistAnalysisCommand" /> to receive a <see cref="DistAnalysisResult" />.
 /// </summary>
 /// <remarks>
-/// Both operations can be repeated safely: a put overwrites the entry with the same content.
+/// Requests may be repeated. A claim is identified by its owner so a delayed release cannot clear a newer claim.
 /// </remarks>
 public static class AnalysisCommands
 {
@@ -21,6 +21,12 @@ public static class AnalysisCommands
     /// </summary>
     public const string Put = "put";
 
+    /// <summary>Acquires a time-limited claim for one game or returns a conflict.</summary>
+    public const string Claim = "claim";
+
+    /// <summary>Releases a claim only if the owner still matches.</summary>
+    public const string Release = "release";
+
     /// <summary>Gets the command identifiers registered by the analysis cache API.</summary>
-    public static IReadOnlyList<string> All { get; } = Array.AsReadOnly([Get, Put]);
+    public static IReadOnlyList<string> All { get; } = Array.AsReadOnly([Get, Put, Claim, Release]);
 }

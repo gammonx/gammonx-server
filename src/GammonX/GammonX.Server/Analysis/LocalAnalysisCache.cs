@@ -19,11 +19,45 @@ public sealed class LocalAnalysisCache : IAnalysisCache, IDisposable
     public const int MaxEntries = 100;
 
     private readonly MemoryCache _cache = new(new MemoryCacheOptions { SizeLimit = MaxEntries });
+    private readonly Dictionary<(Guid, Guid, string), (Guid Owner, DateTimeOffset Until)> _claims = [];
+
 
     /// <summary>
     /// Gets how long an analysis is kept after it was cached.
     /// </summary>
     public static TimeSpan Retention { get; } = TimeSpan.FromHours(24);
+
+    /// <inheritdoc />
+    public Task<bool> TryClaimGameAsync(GameAnalysisClaim claim, CancellationToken cancellationToken)
+    {
+        var key = (claim.MatchId, claim.GameId, claim.Version);
+        lock (_claims)
+        {
+            var now = DateTimeOffset.UtcNow;
+            if (_claims.TryGetValue(key, out var current) && current.Until > now && current.Owner != claim.OwnerId)
+            {
+                return Task.FromResult(false);
+            }
+
+            _claims[key] = (claim.OwnerId, now.AddSeconds(claim.LeaseSeconds));
+            return Task.FromResult(true);
+        }
+    }
+
+    /// <inheritdoc />
+    public Task ReleaseGameAsync(GameAnalysisClaim claim, CancellationToken cancellationToken)
+    {
+        var key = (claim.MatchId, claim.GameId, claim.Version);
+        lock (_claims)
+        {
+            if (_claims.TryGetValue(key, out var current) && current.Owner == claim.OwnerId)
+            {
+                _claims.Remove(key);
+            }
+        }
+
+        return Task.CompletedTask;
+    }
 
     /// <inheritdoc />
     public Task<MatchAnalysisPayload?> GetMatchAsync(Guid matchId, string version, CancellationToken cancellationToken)

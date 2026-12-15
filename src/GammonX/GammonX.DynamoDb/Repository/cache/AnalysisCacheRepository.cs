@@ -49,16 +49,69 @@ public sealed class AnalysisCacheRepository(
         {
             (true, AnalysisCommands.Get) => await GetAsync(command, token),
             (true, AnalysisCommands.Put) => await PutAsync(command, token),
+            (true, AnalysisCommands.Claim or AnalysisCommands.Release) when command.OwnerId is Guid owner && owner != Guid.Empty
+                => await ChangeClaimAsync(command, owner, operation == AnalysisCommands.Claim, token),
             _ => new DistAnalysisResult(CacheOperationOutcome.Invalid)
         };
 
         return (TResult)(DistResultBase)result;
     }
 
+    private async Task<DistAnalysisResult> ChangeClaimAsync(DistAnalysisCommand command, Guid owner, bool acquire, CancellationToken token)
+    {
+        var key = CacheKeyFactory.AnalysisKey(command.MatchId, $"claim:{command.Version}");
+        var ownerValue = new AttributeValue(owner.ToString("N"));
+        try
+        {
+            if (acquire)
+            {
+                if (command.LeaseSeconds is not > 0)
+                {
+                    return new DistAnalysisResult(CacheOperationOutcome.Invalid);
+                }
+
+                var now = clock.GetUtcNow();
+                key["ClaimOwner"] = ownerValue;
+                CacheRetention.ExpireAfter(key, now, TimeSpan.FromSeconds(command.LeaseSeconds.Value));
+                var put = new PutItemRequest
+                {
+                    TableName = _table,
+                    Item = key,
+                    ConditionExpression = "attribute_not_exists(PK) OR Ttl <= :now OR ClaimOwner = :owner",
+                    ExpressionAttributeValues = new()
+                    {
+                        [":now"] = new AttributeValue { N = now.ToUnixTimeSeconds().ToString(CultureInfo.InvariantCulture) },
+                        [":owner"] = ownerValue,
+                    },
+                };
+                await db.PutItemAsync(put, token);
+            }
+            else
+            {
+                var delete = new DeleteItemRequest
+                {
+                    TableName = _table,
+                    Key = key,
+                    ConditionExpression = "ClaimOwner = :owner",
+                    ExpressionAttributeValues = new() { [":owner"] = ownerValue },
+                };
+                await db.DeleteItemAsync(delete, token);
+            }
+        }
+        catch (ConditionalCheckFailedException)
+        {
+            // Releasing a stale or already released claim is a successful no-op.
+            return new DistAnalysisResult(acquire ? CacheOperationOutcome.Conflict : CacheOperationOutcome.Ok);
+        }
+
+        return new DistAnalysisResult(CacheOperationOutcome.Ok);
+    }
+
     private async Task<DistAnalysisResult> GetAsync(DistAnalysisCommand command, CancellationToken token)
     {
         var request = new GetItemRequest
         {
+            ConsistentRead = true,
             TableName = _table,
             Key = CacheKeyFactory.AnalysisKey(command.MatchId, command.Version)
         };
