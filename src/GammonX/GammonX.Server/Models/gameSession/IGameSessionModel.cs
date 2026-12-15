@@ -107,6 +107,7 @@ namespace GammonX.Server.Models
 		/// Stops the current game session.
 		/// </summary>
 		/// <param name="result">Game result for the winning player.</param>
+		/// <exception cref="InvalidOperationException">The game has already concluded.</exception>
 		public void StopGame(GameResultModel result);
 
 		/// <summary>

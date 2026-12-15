@@ -156,11 +156,9 @@ public sealed class MatchAnalysisService
         foreach (var game in match.Games)
         {
             var cached = await _games.GetGameForMatchAsync(history.MatchId, game.Id, version, _stopping);
-            var matchesHistory = cached != null && cached.GameId == game.Id && cached.Modus == game.Modus
-                && cached.White.PlayerId == game.Player1Id && cached.Black.PlayerId == game.Player2Id;
-            if (matchesHistory)
+            if (cached != null && MatchesHistory(game, cached))
             {
-                games.Add(game.Id, cached!);
+                games.Add(game.Id, cached);
             }
         }
 
@@ -177,7 +175,8 @@ public sealed class MatchAnalysisService
             var result = await _analysisClient.AnalyzeMatchAsync(request, _stopping);
             var returnedGameIds = result.Games.Select(game => game.GameId).ToHashSet();
             var isComplete = result.MatchId == history.MatchId && result.Games.Length == missingGameIds.Length
-                && returnedGameIds.SetEquals(missingGameIds);
+                && returnedGameIds.SetEquals(missingGameIds)
+                && result.Games.All(game => MatchesHistory(match.Games.Single(round => round.Id == game.GameId), game));
             if (!isComplete)
             {
                 throw new AnalysisUnavailableException("The analysis service did not return the requested games.", UnavailableRetryAfter);
@@ -194,6 +193,15 @@ public sealed class MatchAnalysisService
         analysis.White.Points = match.PointCount(match.Player1Id);
         analysis.Black.Points = match.PointCount(match.Player2Id);
         return analysis;
+    }
+
+    private static bool MatchesHistory(IParsedGameHistory game, GameAnalysisPayload analysis)
+    {
+        var whitePoints = game.Winner == game.Player1Id ? game.Points : 0;
+        var blackPoints = game.Winner == game.Player2Id ? game.Points : 0;
+        return analysis.GameId == game.Id && analysis.Modus == game.Modus
+            && analysis.White.PlayerId == game.Player1Id && analysis.White.Points == whitePoints
+            && analysis.Black.PlayerId == game.Player2Id && analysis.Black.Points == blackPoints;
     }
 
     private static IParsedMatchHistory ParseHistory(MatchHistoryResponseContract history)

@@ -981,6 +981,24 @@ namespace GammonX.Server.Tests.Match
             Assert.Equal(game.Result.Points, round.Points);
         }
 
+        [Fact]
+        public void ResigningAgainCannotChangeAConcludedGame()
+        {
+            // Arrange
+            var session = SessionUtils.CreateMatchSessionWithPlayers(MatchVariant.Tavli, MatchType.SevenPointGame, _matchSessionFactory);
+            var game = session.StartMatch(session.Player1.Id);
+            session.ResignGame(session.Player2.Id);
+            var result = game.Result;
+
+            // Act
+            var resignAgain = () => session.ResignGame(session.Player1.Id);
+
+            // Assert
+            Assert.Throws<InvalidOperationException>(resignAgain);
+            Assert.Equal(result, game.Result);
+            Assert.Equal((result.Points, 0), (session.Player1.Points, session.Player2.Points));
+        }
+
 		[Fact]
 		public void ResignMatchAfterConcludedGamePreservesGameHistory()
 		{

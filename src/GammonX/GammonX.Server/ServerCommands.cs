@@ -126,7 +126,7 @@ namespace GammonX.Server
                 else
                 {
                     // both players have to start the next game if one is available
-                    return new string[] { StartGameCommand, ResignGameCommand, ResignMatchCommand };
+                    return [StartGameCommand, ResignMatchCommand];
                 }
             }
 

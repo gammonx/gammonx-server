@@ -154,9 +154,14 @@ namespace GammonX.Server.Models
 			ActivePlayer = activePlayer;
 		}
 
-		// <inheritdoc />
+		/// <inheritdoc />
 		public void StopGame(GameResultModel result)
 		{
+			if (Phase == GamePhase.GameOver)
+			{
+				throw new InvalidOperationException("A concluded game cannot be scored again.");
+			}
+
 			Result = result;
 			Phase = GamePhase.GameOver;
 			if (!StartedAt.HasValue)
