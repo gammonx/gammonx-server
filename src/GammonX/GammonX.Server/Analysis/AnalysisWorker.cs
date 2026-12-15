@@ -1,3 +1,4 @@
+using GammonX.Diagnostics.Server;
 using GammonX.Models.Contracts;
 using GammonX.Models.History.MAT;
 
@@ -19,13 +20,14 @@ public sealed class AnalysisWorker : BackgroundService
     private readonly IMatchAnalysisClient _client;
     private readonly IAnalysisCache _cache;
     private readonly TimeProvider _clock;
-    private readonly Channel<GameAnalysisJob> _jobs = Channel.CreateBounded<GameAnalysisJob>(new BoundedChannelOptions(QueueCapacity)
+    private readonly Channel<QueuedGame> _jobs = Channel.CreateBounded<QueuedGame>(new BoundedChannelOptions(QueueCapacity)
     {
         SingleReader = true,
         FullMode = BoundedChannelFullMode.Wait,
     });
     private readonly ConcurrentDictionary<(Guid MatchId, Guid GameId), TaskCompletionSource> _pending = new();
     private readonly MemoryCache _recent = new(new MemoryCacheOptions { SizeLimit = LocalAnalysisCache.MaxEntries });
+    private int _deferred;
     private CachedVersion? _version;
 
     /// <summary>
@@ -57,11 +59,23 @@ public sealed class AnalysisWorker : BackgroundService
             return true;
         }
 
-        if (_jobs.Writer.TryWrite(job))
+        var queued = new QueuedGame(job, _clock.GetTimestamp());
+        if (_jobs.Writer.TryWrite(queued))
         {
             return true;
         }
 
+        // Bound waiting writers too. The hub must never wait for Mars while holding a match lease.
+        if (Interlocked.Increment(ref _deferred) <= QueueCapacity)
+        {
+            ServerMetrics.AnalysisDeferred.Add(1);
+            _ = WaitForSpaceAsync(queued);
+            return true;
+        }
+
+        Interlocked.Decrement(ref _deferred);
+        ServerMetrics.AnalysisRejected.Add(1);
+        Serilog.Log.Warning("Analysis queue saturated for game {GameId} of match {MatchId}.", job.GameId, job.MatchId);
         CompleteGame(key);
         return false;
     }
@@ -117,9 +131,11 @@ public sealed class AnalysisWorker : BackgroundService
     {
         try
         {
-            await foreach (var job in _jobs.Reader.ReadAllAsync(stoppingToken))
+            await foreach (var queued in _jobs.Reader.ReadAllAsync(stoppingToken))
             {
-                await AnalyzeGameAsync(job, stoppingToken);
+                stoppingToken.ThrowIfCancellationRequested();
+                ServerMetrics.AnalysisQueueWait.Record(_clock.GetElapsedTime(queued.EnqueuedAt).TotalMilliseconds);
+                await AnalyzeGameAsync(queued.Job, stoppingToken);
             }
         }
         finally
@@ -129,6 +145,22 @@ public sealed class AnalysisWorker : BackgroundService
             {
                 CompleteGame(key);
             }
+        }
+    }
+
+    private async Task WaitForSpaceAsync(QueuedGame queued)
+    {
+        try
+        {
+            await _jobs.Writer.WriteAsync(queued);
+        }
+        catch (ChannelClosedException)
+        {
+            CompleteGame((queued.Job.MatchId, queued.Job.GameId));
+        }
+        finally
+        {
+            Interlocked.Decrement(ref _deferred);
         }
     }
 
@@ -186,6 +218,8 @@ public sealed class AnalysisWorker : BackgroundService
         var options = new MemoryCacheEntryOptions { Size = 1, AbsoluteExpirationRelativeToNow = MatchAnalysisService.CompletedRetention };
         _recent.Set(key, value, options);
     }
+
+    private readonly record struct QueuedGame(GameAnalysisJob Job, long EnqueuedAt);
 
     private sealed record CachedVersion(string Version, DateTimeOffset ReadAt);
 }

@@ -8,6 +8,40 @@ namespace GammonX.Server.Tests.Analysis;
 
 public class AnalysisWorkerTests
 {
+    [Fact]
+    public async Task DeferredGameIsCachedWithoutPollingWhenTheQueueDrains()
+    {
+        // Arrange
+        var token = TestContext.Current.CancellationToken;
+        using var cache = new LocalAnalysisCache();
+        var client = new Mock<IMatchAnalysisClient>();
+        client.Setup(service => service.GetVersionAsync(It.IsAny<CancellationToken>())).ReturnsAsync("v");
+        var jobs = Enumerable.Range(0, 33).Select(_ => new GameAnalysisJob(Guid.NewGuid(), Guid.NewGuid(), "", null, 0, 0)).ToArray();
+        var results = new Queue<GameAnalysisPayload>(jobs.Select(job => new GameAnalysisPayload { GameId = job.GameId }));
+        client.Setup(service => service.AnalyzeGameAsync(It.IsAny<AnalyzeGameRequestContract>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(results.Dequeue);
+        using var worker = new AnalysisWorker(client.Object, cache, TimeProvider.System);
+
+        // Act
+        Assert.All(jobs, job => Assert.True(worker.TryEnqueueGame(job)));
+        await worker.StartAsync(token);
+        try
+        {
+            var last = jobs[^1];
+            var lookup = worker.GetGameForMatchAsync(last.MatchId, last.GameId, "v", token);
+            await lookup.WaitAsync(TimeSpan.FromSeconds(5), token);
+
+            // Assert
+            Assert.Empty(results);
+            var cached = await cache.GetGameAsync(last.MatchId, last.GameId, "v", token);
+            Assert.Equal(last.GameId, cached?.GameId);
+        }
+        finally
+        {
+            await worker.StopAsync(token);
+        }
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]

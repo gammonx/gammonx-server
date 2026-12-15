@@ -104,6 +104,9 @@ namespace GammonX.Server.Tests.Controllers
             var requestedGames = mars.LastMatchRequest?.GameIds;
             Assert.NotNull(requestedGames);
             Assert.Equal(_secondGame, Assert.Single(requestedGames));
+            var recovered = await _cache.GetGameAsync(_matchId, _secondGame, mars.Version, token);
+            Assert.Equal(1, recovered?.Black.Points);
+            Assert.NotEmpty(recovered!.Decisions);
 
             var view = await ReadAsync<MatchAnalysisViewPayload>(ready);
             Assert.Equal((MatchVariant.Backgammon, MatchModus.Ranked, MatchType.SevenPointGame), (view.Variant, view.Modus, view.Type));
