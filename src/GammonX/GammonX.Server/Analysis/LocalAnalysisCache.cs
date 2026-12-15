@@ -21,7 +21,6 @@ public sealed class LocalAnalysisCache : IAnalysisCache, IDisposable
     private readonly MemoryCache _cache = new(new MemoryCacheOptions { SizeLimit = MaxEntries });
     private readonly Dictionary<(Guid, Guid, string), (Guid Owner, DateTimeOffset Until)> _claims = [];
 
-
     /// <summary>
     /// Gets how long an analysis is kept after it was cached.
     /// </summary>
@@ -101,15 +100,15 @@ public sealed class LocalAnalysisCache : IAnalysisCache, IDisposable
         return Task.CompletedTask;
     }
 
-    private void Set(object key, ResponsePayload analysis)
-    {
-        var options = new MemoryCacheEntryOptions { Size = 1, AbsoluteExpirationRelativeToNow = Retention };
-        _cache.Set(key, analysis, options);
-    }
-
     /// <inheritdoc />
     public void Dispose()
     {
         _cache.Dispose();
+    }
+
+    private void Set(object key, ResponsePayload analysis)
+    {
+        var options = new MemoryCacheEntryOptions { Size = 1, AbsoluteExpirationRelativeToNow = Retention };
+        _cache.Set(key, analysis, options);
     }
 }

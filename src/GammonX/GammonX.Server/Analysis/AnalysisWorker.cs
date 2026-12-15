@@ -56,6 +56,30 @@ public sealed class AnalysisWorker : BackgroundService
         _recent.Dispose();
     }
 
+    /// <inheritdoc />
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    {
+        try
+        {
+            await foreach (var queued in _jobs.Reader.ReadAllAsync(stoppingToken))
+            {
+                stoppingToken.ThrowIfCancellationRequested();
+                ServerMetrics.AnalysisQueueWait.Record(_clock.GetElapsedTime(queued.EnqueuedAt).TotalMilliseconds);
+                await AnalyzeGameAsync(queued.Job, stoppingToken);
+                await PublishSummaryAsync(queued.Job, stoppingToken);
+            }
+        }
+        finally
+        {
+            _jobs.Writer.TryComplete();
+            _ending.Clear();
+            foreach (var key in _pending.Keys)
+            {
+                CompleteGame(key);
+            }
+        }
+    }
+
     internal bool TryEnqueueGame(GameAnalysisJob job, MatchEndSnapshot? snapshot = null)
     {
         // A between-round match resignation can attach to a job that is already running.
@@ -142,7 +166,8 @@ public sealed class AnalysisWorker : BackgroundService
         }
 
         var version = await _client.GetVersionAsync(cancellationToken);
-        Volatile.Write(ref _version, new CachedVersion(version, now));
+        var updated = new CachedVersion(version, now);
+        Volatile.Write(ref _version, updated);
         return version;
     }
 
@@ -156,30 +181,6 @@ public sealed class AnalysisWorker : BackgroundService
         }
 
         return failure;
-    }
-
-    /// <inheritdoc />
-    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
-    {
-        try
-        {
-            await foreach (var queued in _jobs.Reader.ReadAllAsync(stoppingToken))
-            {
-                stoppingToken.ThrowIfCancellationRequested();
-                ServerMetrics.AnalysisQueueWait.Record(_clock.GetElapsedTime(queued.EnqueuedAt).TotalMilliseconds);
-                await AnalyzeGameAsync(queued.Job, stoppingToken);
-                await PublishSummaryAsync(queued.Job, stoppingToken);
-            }
-        }
-        finally
-        {
-            _jobs.Writer.TryComplete();
-            _ending.Clear();
-            foreach (var key in _pending.Keys)
-            {
-                CompleteGame(key);
-            }
-        }
     }
 
     private async Task WaitForSpaceAsync(QueuedGame queued)

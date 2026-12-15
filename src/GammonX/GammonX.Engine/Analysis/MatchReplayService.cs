@@ -11,7 +11,7 @@ namespace GammonX.Engine.Analysis;
 // <inheritdoc />
 public sealed class MatchReplayService : IMatchReplayService
 {
-    // <inheritdoc />
+    /// <inheritdoc />
     public MatchReplay ReplayMatch(
         IParsedMatchHistory history,
         int? matchLength,
@@ -59,7 +59,7 @@ public sealed class MatchReplayService : IMatchReplayService
         };
     }
 
-    // <inheritdoc />
+    /// <inheritdoc />
     public GameReplay ReplayGame(IParsedGameHistory history, GameReplayContext context, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(history);
