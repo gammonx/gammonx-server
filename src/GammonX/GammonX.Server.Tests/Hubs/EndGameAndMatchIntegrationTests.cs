@@ -262,9 +262,9 @@ namespace GammonX.Server.Tests.Hubs
 						Assert.Equal(0, payload.GameRounds[0].GameRoundIndex);
 						Assert.Equal(player1.PlayerId, payload.GameRounds[0].Winner);
 						Assert.Equal(payload.Player1?.Id, payload.GameRounds[0].Winner);
-						Assert.Equal(3, payload.AllowedCommands.Length);
+						Assert.Equal(2, payload.AllowedCommands.Length);
 						Assert.Contains(ServerCommands.StartGameCommand, payload.AllowedCommands);
-						Assert.Contains(ServerCommands.ResignGameCommand, payload.AllowedCommands);
+						Assert.DoesNotContain(ServerCommands.ResignGameCommand, payload.AllowedCommands);
 						Assert.Contains(ServerCommands.ResignMatchCommand, payload.AllowedCommands);
 					}
 					else if (payload.GameRound == 2)
@@ -280,27 +280,9 @@ namespace GammonX.Server.Tests.Hubs
 						Assert.Equal(1, payload.GameRounds[1].GameRoundIndex);
 						Assert.Equal(player1.PlayerId, payload.GameRounds[1].Winner);
 						Assert.Equal(payload.Player1?.Id, payload.GameRounds[1].Winner);
-						Assert.Equal(3, payload.AllowedCommands.Length);
-						Assert.Contains(ServerCommands.StartGameCommand, payload.AllowedCommands);
-						Assert.Contains(ServerCommands.ResignGameCommand, payload.AllowedCommands);
-						Assert.Contains(ServerCommands.ResignMatchCommand, payload.AllowedCommands);
-					}
-					else if (payload.GameRound == 3)
-					{
-						Assert.Empty(payload.AllowedCommands);
-						Assert.Equal(6, payload.Player1?.Points);
-						Assert.Equal(0, payload.Player2?.Points);
-						Assert.NotNull(payload.GameRounds);
-						Assert.Equal(3, payload.GameRounds.Length);
-						Assert.Equal(GameModus.Fevga, payload.GameRounds[2].Modus);
-						Assert.Equal(GamePhase.GameOver, payload.GameRounds[2].Phase);
-						Assert.Equal(2, payload.GameRounds[2].Points);
-						Assert.Equal(2, payload.GameRounds[2].GameRoundIndex);
-						Assert.Equal(player1.PlayerId, payload.GameRounds[2].Winner);
-						Assert.Equal(payload.Player1?.Id, payload.GameRounds[2].Winner);
-						// no game left
 						Assert.Equal(2, payload.AllowedCommands.Length);
-						Assert.Contains(ServerCommands.ResignGameCommand, payload.AllowedCommands);
+						Assert.Contains(ServerCommands.StartGameCommand, payload.AllowedCommands);
+						Assert.DoesNotContain(ServerCommands.ResignGameCommand, payload.AllowedCommands);
 						Assert.Contains(ServerCommands.ResignMatchCommand, payload.AllowedCommands);
 					}
 				}
@@ -330,9 +312,9 @@ namespace GammonX.Server.Tests.Hubs
 						Assert.Equal(0, payload.GameRounds[0].GameRoundIndex);
 						Assert.Equal(player1.PlayerId, payload.GameRounds[0].Winner);
 						Assert.Equal(payload.Player1?.Id, payload.GameRounds[0].Winner);
-						Assert.Equal(3, payload.AllowedCommands.Length);
+						Assert.Equal(2, payload.AllowedCommands.Length);
 						Assert.Contains(ServerCommands.StartGameCommand, payload.AllowedCommands);
-						Assert.Contains(ServerCommands.ResignGameCommand, payload.AllowedCommands);
+						Assert.DoesNotContain(ServerCommands.ResignGameCommand, payload.AllowedCommands);
 						Assert.Contains(ServerCommands.ResignMatchCommand, payload.AllowedCommands);
 					}
 					else if (payload.GameRound == 2)
@@ -348,27 +330,9 @@ namespace GammonX.Server.Tests.Hubs
 						Assert.Equal(1, payload.GameRounds[1].GameRoundIndex);
 						Assert.Equal(player1.PlayerId, payload.GameRounds[1].Winner);
 						Assert.Equal(payload.Player1?.Id, payload.GameRounds[1].Winner);
-						Assert.Equal(3, payload.AllowedCommands.Length);
-						Assert.Contains(ServerCommands.StartGameCommand, payload.AllowedCommands);
-						Assert.Contains(ServerCommands.ResignGameCommand, payload.AllowedCommands);
-						Assert.Contains(ServerCommands.ResignMatchCommand, payload.AllowedCommands);
-					}
-					else if (payload.GameRound == 3)
-					{
-						Assert.Empty(payload.AllowedCommands);
-						Assert.Equal(6, payload.Player1?.Points);
-						Assert.Equal(0, payload.Player2?.Points);
-						Assert.NotNull(payload.GameRounds);
-						Assert.Equal(3, payload.GameRounds.Length);
-						Assert.Equal(GameModus.Fevga, payload.GameRounds[2].Modus);
-						Assert.Equal(GamePhase.GameOver, payload.GameRounds[2].Phase);
-						Assert.Equal(2, payload.GameRounds[2].Points);
-						Assert.Equal(2, payload.GameRounds[2].GameRoundIndex);
-						Assert.Equal(player1.PlayerId, payload.GameRounds[2].Winner);
-						Assert.Equal(payload.Player1?.Id, payload.GameRounds[2].Winner);
-						// player 2 always loses and never starts a game
 						Assert.Equal(2, payload.AllowedCommands.Length);
-						Assert.Contains(ServerCommands.ResignGameCommand, payload.AllowedCommands);
+						Assert.Contains(ServerCommands.StartGameCommand, payload.AllowedCommands);
+						Assert.DoesNotContain(ServerCommands.ResignGameCommand, payload.AllowedCommands);
 						Assert.Contains(ServerCommands.ResignMatchCommand, payload.AllowedCommands);
 					}
 				}

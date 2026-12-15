@@ -381,7 +381,9 @@ namespace GammonX.Server.Tests.Game
             Assert.Equal(gameSession.BoardModel.History.ToString(), clone.BoardModel.History.ToString());
             clone.BoardModel.Fields[0] = 99;
             Assert.NotEqual(99, gameSession.BoardModel.Fields[0]);
-            clone.StopGame(GameResultModel.Draw());
+            var draw = GameResultModel.Draw();
+            Assert.Throws<InvalidOperationException>(() => clone.StopGame(draw));
+            Assert.Equal(result, clone.Result);
             Assert.Equal(result, gameSession.Result);
         }
 

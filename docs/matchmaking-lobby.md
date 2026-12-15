@@ -274,6 +274,9 @@ revision to preserve a concurrently started match.
 
 ### Analysis links after play
 
+Once a game has concluded, its result is final. Between rounds the allowed
+commands are `StartGame` and `ResignMatch`. A repeated `ResignGame` is rejected.
+
 The `game-ended` event carries `analysisUrl` for the completed game's summary.
 The `match-ended` event carries `analysisUrl` for the match summary, including
 the final game's aggregates. The server sends each player their own link in

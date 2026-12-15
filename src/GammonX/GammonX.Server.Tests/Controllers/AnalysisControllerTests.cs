@@ -70,15 +70,18 @@ namespace GammonX.Server.Tests.Controllers
             Assert.Equal("NO_HISTORY", (await ReadAsync<RequestErrorPayload>(response)).Code);
         }
 
-        [Fact]
-        public async Task AGameCacheHitIsCombinedWithTheMissingGameAndTheMatchIsCached()
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public async Task AGameCacheHitIsCombinedWithTheMissingGameAndTheMatchIsCached(bool staleWinner)
         {
             // Arrange
             var mars = new MarsAnalysisStub(holdAnalyses: true);
             var games = CreateMatchAnalysis().Games;
             var token = TestContext.Current.CancellationToken;
             await _cache.SetGameAsync(_matchId, _firstGame, mars.Version, games[0], token);
-            await _cache.SetGameAsync(_matchId, _secondGame, "previous-version", games[1], token);
+            var stale = staleWinner ? CreateGame(_secondGame, 1, 0) : games[1];
+            await _cache.SetGameAsync(_matchId, _secondGame, staleWinner ? mars.Version : "previous-version", stale, token);
             var missing = MatchAnalysisPayload.FromGames(_matchId, [games[1]]);
             mars.EnqueueMatchAnalysis(missing);
             await using var factory = CreateFactory(mars, CreateHistory(found: true));
@@ -108,6 +111,7 @@ namespace GammonX.Server.Tests.Controllers
             Assert.Equal((_white, _black), (view.White.PlayerId, view.Black.PlayerId));
             Assert.Equal((8.5, -8.5), (view.WhiteRatingChange, view.BlackRatingChange));
             Assert.Equal((1, 7), (view.White.Points, view.Black.Points));
+            Assert.Equal((0, 1), (view.Games[1].White.Points, view.Games[1].Black.Points));
             Assert.Equal(2, view.White.Checker.Error);
             Assert.Equal(0.10, view.White.CheckerEquityLoss, 10);
             Assert.Equal([_firstGame, _secondGame], view.Games.Select(game => game.GameId));
@@ -342,24 +346,21 @@ namespace GammonX.Server.Tests.Controllers
 
         private MatchAnalysisPayload CreateMatchAnalysis()
         {
+            var first = CreateGame(_firstGame, 1, 0);
+            var second = CreateGame(_secondGame, 0, 1);
+            return MatchAnalysisPayload.FromGames(_matchId, [first, second]);
+        }
+
+        private GameAnalysisPayload CreateGame(Guid gameId, int whitePoints, int blackPoints)
+        {
             var white = new PlayerAnalysisSummaryContract
             {
                 PlayerId = _white,
+                Points = whitePoints,
                 CheckerEquityLoss = 0.05,
                 Checker = new DecisionClassCountsContract { Error = 1 },
             };
-            var black = new PlayerAnalysisSummaryContract { PlayerId = _black, CheckerEquityLoss = 0.02 };
-            return new MatchAnalysisPayload
-            {
-                MatchId = _matchId,
-                White = white,
-                Black = black,
-                Games = [CreateGame(_firstGame, white, black), CreateGame(_secondGame, white, black)],
-            };
-        }
-
-        private static GameAnalysisPayload CreateGame(Guid gameId, PlayerAnalysisSummaryContract white, PlayerAnalysisSummaryContract black)
-        {
+            var black = new PlayerAnalysisSummaryContract { PlayerId = _black, Points = blackPoints, CheckerEquityLoss = 0.02 };
             return new GameAnalysisPayload
             {
                 GameId = gameId,
