@@ -190,7 +190,10 @@ public sealed class MatchAnalysisService
         }
 
         var orderedGames = match.Games.Select(game => games[game.Id]).ToArray();
-        return MatchAnalysisPayload.FromGames(history.MatchId, orderedGames);
+        var analysis = MatchAnalysisPayload.FromGames(history.MatchId, orderedGames);
+        analysis.White.Points = match.PointCount(match.Player1Id);
+        analysis.Black.Points = match.PointCount(match.Player2Id);
+        return analysis;
     }
 
     private static IParsedMatchHistory ParseHistory(MatchHistoryResponseContract history)

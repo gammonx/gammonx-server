@@ -365,7 +365,8 @@ history items are not indexed by `GSI1`.
 - Every page reads all match items of the player, because `GSI1SK` holds no
   timestamp. The read cost grows with the number of matches.
 - Each summary includes `Points` and `OpponentPoints` from the player's match
-  item. `OpponentPoints` is `null` when the item has no opponent score.
+  item. `OpponentPoints` is `null` when the item has no opponent score. Both
+  totals include the [match awards](match-analysis.md#match-scores) recorded in MAT.
 
 ### Read a Match History
 - `GET /matches/{id}/history` (Lambda `GetMatchHistoryHandler`): reads

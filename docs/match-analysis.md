@@ -381,6 +381,15 @@ Whole matches (`nn analysis-match`, same setup, 7-point matches):
 - Backgammon and Tavla played the same games: same seeds, the same starting
   position, and the same net (`td070.gen13-4-run3`) for both modi.
 
+### Match scores
+
+A resignation between rounds can award points without a new game. MAT
+records the difference between each final session score and the points won
+in games in a `White Match Award` or `Black Match Award` header when
+nonzero. The game server and storage add these awards to the match totals.
+Individual game scores, pre-game scores and Mars selections include only
+points from games.
+
 A resignation or turn timeout with legal moves remaining marks the game
 with `;[Interrupted Turn 'true']` in MAT. Replay validates the final moves
 as a proper prefix of a legal turn, preserves the resulting board and

@@ -68,15 +68,16 @@ public class GetPlayerMatchesHandlerTests
     }
 
     [Theory]
-    [InlineData(null)]
-    [InlineData(0)]
-    [InlineData(3)]
-    public async Task AMatchSummaryUsesTheOpponentPointsFromThePlayersRecord(int? opponentPoints)
+    [InlineData(5, null)]
+    [InlineData(5, 0)]
+    [InlineData(2, 7)]
+    [InlineData(7, 2)]
+    public async Task AMatchSummaryUsesTheOpponentPointsFromThePlayersRecord(int points, int? opponentPoints)
     {
         // Arrange
         var match = CreateMatch(Start);
         match.OpponentPoints = opponentPoints;
-        match.Points = 5;
+        match.Points = points;
         var repo = new Mock<IDynamoDbRepository>(MockBehavior.Strict);
         repo.Setup(r => r.GetItemsByGSIPKAsync<MatchItem>(PlayerId)).ReturnsAsync([match]);
         var handler = new GetPlayerMatchesHandler(repo.Object);
@@ -86,7 +87,7 @@ public class GetPlayerMatchesHandlerTests
 
         // Assert
         var summary = Assert.Single(page.Matches);
-        Assert.Equal(5, summary.Points);
+        Assert.Equal(points, summary.Points);
         Assert.Equal(opponentPoints, summary.OpponentPoints);
     }
 
