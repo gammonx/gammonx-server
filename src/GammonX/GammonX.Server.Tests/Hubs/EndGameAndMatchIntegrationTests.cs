@@ -20,6 +20,7 @@ using Moq;
 using Newtonsoft.Json;
 
 using System.Collections.Concurrent;
+using System.Diagnostics;
 using System.Net;
 using System.Net.Http.Json;
 
@@ -241,6 +242,8 @@ namespace GammonX.Server.Tests.Hubs
 
             var gameEvents = new ConcurrentQueue<(Guid PlayerId, EventMatchStatePayload Payload)>();
             var matchEvents = new ConcurrentQueue<(Guid PlayerId, EventMatchStatePayload Payload)>();
+            var polls = new ConcurrentQueue<Task<(MatchAnalysisViewPayload View, TimeSpan Latency)>>();
+            var token = TestContext.Current.CancellationToken;
 
 			player1Connection.On<object>(ServerEventTypes.GameEndedEvent, response =>
 			{
@@ -350,6 +353,7 @@ namespace GammonX.Server.Tests.Hubs
 				if (contract?.Payload is EventMatchStatePayload payload)
 				{
                     matchEvents.Enqueue((player1.PlayerId, payload));
+                    polls.Enqueue(PollSummaryAsync(client, payload.AnalysisUrl!, token));
 					Assert.Empty(payload.AllowedCommands);
 					Assert.Equal(6, payload.Player1?.Points);
 					Assert.Equal(0, payload.Player2?.Points);
@@ -390,6 +394,7 @@ namespace GammonX.Server.Tests.Hubs
 				if (contract?.Payload is EventMatchStatePayload payload)
 				{
                     matchEvents.Enqueue((player2.PlayerId, payload));
+                    polls.Enqueue(PollSummaryAsync(client, payload.AnalysisUrl!, token));
 					Assert.Empty(payload.AllowedCommands);
 					Assert.Equal(6, payload.Player1?.Points);
 					Assert.Equal(0, payload.Player2?.Points);
@@ -530,6 +535,16 @@ namespace GammonX.Server.Tests.Hubs
                 var ratingUrl = modus == MatchModus.Ranked ? $"players/{entry.PlayerId}/rating/Tavli/CashGame?matchId={matchId}" : null;
                 Assert.Equal(ratingUrl, entry.Payload.RatingUrl);
             });
+            var replies = await Task.WhenAll(polls);
+            Assert.Equal(2, replies.Length);
+            foreach (var (view, latency) in replies)
+            {
+                TestContext.Current.TestOutputHelper?.WriteLine($"Match event to 200 in {latency.TotalMilliseconds:F1} ms");
+                Assert.Equal((6, 0), (view.White.Points, view.Black.Points));
+                Assert.Equal(analysed.Select(game => game.GameId), view.Games.Select(game => game.GameId));
+                Assert.All(view.Games, game => Assert.Empty(game.Decisions));
+            }
+
             var firstGameEvent = gameEvents.First();
             using var gameSummaryResponse = await client.GetAsync($"/game/{firstGameEvent.Payload.AnalysisUrl}", TestContext.Current.CancellationToken);
             Assert.Equal(HttpStatusCode.OK, gameSummaryResponse.StatusCode);
@@ -546,6 +561,29 @@ namespace GammonX.Server.Tests.Hubs
 			client.Dispose();
 		}
 
+        private static async Task<(MatchAnalysisViewPayload View, TimeSpan Latency)> PollSummaryAsync(
+            HttpClient client, string route, CancellationToken token)
+        {
+            var started = Stopwatch.GetTimestamp();
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
+            timeout.CancelAfter(TimeSpan.FromSeconds(10));
+            while (true)
+            {
+                using var response = await client.GetAsync($"/game/{route}", timeout.Token);
+                if (response.StatusCode == HttpStatusCode.Accepted)
+                {
+                    await Task.Delay(response.Headers.RetryAfter!.Delta!.Value, timeout.Token);
+                    continue;
+                }
+
+                Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+                var elapsed = Stopwatch.GetElapsedTime(started);
+                var json = await response.Content.ReadAsStringAsync(timeout.Token);
+                var result = JsonConvert.DeserializeObject<ResponseContract<MatchAnalysisViewPayload>>(json);
+                return (result!.Payload, elapsed);
+            }
+        }
+
         private GameAnalysisPayload AnalyzeGame(AnalyzeGameRequestContract request)
         {
             var parser = new MATParser();
@@ -555,8 +593,9 @@ namespace GammonX.Server.Tests.Hubs
             {
                 GameId = history.Id,
                 Modus = history.Modus,
-                White = new PlayerAnalysisSummaryContract { PlayerId = history.Player1Id },
-                Black = new PlayerAnalysisSummaryContract { PlayerId = history.Player2Id },
+                White = new PlayerAnalysisSummaryContract { PlayerId = history.Player1Id, Points = history.Points },
+                Black = new PlayerAnalysisSummaryContract { PlayerId = history.Player2Id, Points = 0 },
+                Decisions = [new DecisionAnalysisContract { IsWhite = true }],
             };
         }
 	}

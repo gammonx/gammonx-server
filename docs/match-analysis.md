@@ -422,8 +422,7 @@ the link from a game-end or match-end event.
      The run reuses game analyses for that version, including results from
      jobs already queued or running on this server. It asks
      `POST /api/analysis/match` to analyse games still missing. It caches each
-     recovered game individually, then combines
-     the checker, cube and luck totals from every game in round order and
+     recovered game individually, then combines the checker, cube and luck totals from every game in round order and
      caches the completed match. Further requests for the match join that run.
 - Live and stored analyses use [game claims](dynamodb-cache-table.md#game-analysis-claims)
   to share in-flight work across servers. Deploy the cache Lambda with
@@ -476,13 +475,25 @@ window for an unavailable service or delayed history publication.
   asynchronously for space outside the match lease. Further offers are
   rejected and logged. The worker writes the result to the cache, which
   other instances share in `DISTRIBUTED` mode. If a job is rejected or fails,
-  a poll can queue it from the active match. Once the session is retired, a cache miss uses the stored match
-  analysis path and returns just the requested game's aggregates.
-- **After a match:** the link opens the match analysis. Event URLs include
-  `waitForHistory=true` so the early polls can receive `202` while the match
-  and its participants are still being published. When history is available,
-  the stored match flow reuses game results from all rounds as they become
-  available. Ranked match-end events also carry an independent [`ratingUrl`](dynamodb-storage-table.md#rating-change-url).
+  a poll can queue it from the active match. Pending polls skip MAT
+  formatting. Once the session is retired, a cache miss uses the stored
+  match path and returns just the requested game's aggregates.
+- **After a match:** the server captures the players, final scores, match
+  context and ordered round results before retiring the session. After the
+  final game job, the worker reads the versioned games in parallel and
+  checks each result against the snapshot. It caches the decision-free
+  match view for five minutes. A participant following the event link
+  (`waitForHistory=true`) can receive this view before storage publication.
+  A poll on the producing server returns `202` while the job is pending.
+  Another server can serve the completed view from the distributed cache.
+  The event view contains the grading version at completion and null
+  rating changes. Ranked players can poll [ratingUrl](dynamodb-storage-table.md#rating-change-url)
+  independently or open the stored match without `waitForHistory`.
+- If a game is unavailable or the event view has expired, the link uses
+  the stored match flow. Early polls can return `202` while the match and
+  its players are being published. This recovery requires a configured
+  history repository. The simple repository returns `503` on a miss.
+  End events without a concluded game omit `analysisUrl`.
 
 The `GammonX.Server` meter reports `gammonx.server.analysis.queue.wait`
 in milliseconds from first offer to processing, plus game counts under

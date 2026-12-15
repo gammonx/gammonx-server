@@ -11,6 +11,18 @@ namespace GammonX.Server.Analysis;
 /// </remarks>
 public interface IAnalysisCache
 {
+    /// <summary>Reads the short-lived summary prepared for a match-end event.</summary>
+    /// <param name="matchId">The completed match.</param>
+    /// <param name="cancellationToken">Cancels the lookup.</param>
+    /// <returns>The decision-free view, or null on a miss.</returns>
+    Task<MatchAnalysisViewPayload?> GetEventSummaryAsync(Guid matchId, CancellationToken cancellationToken);
+
+    /// <summary>Stores a decision-free summary for both players of the completed match.</summary>
+    /// <param name="summary">The event view with final scores and ordered games.</param>
+    /// <param name="cancellationToken">Cancels the write.</param>
+    /// <returns>A task that completes after the cache write attempt.</returns>
+    Task SetEventSummaryAsync(MatchAnalysisViewPayload summary, CancellationToken cancellationToken);
+
     /// <summary>Attempts to reserve analysis of a game for one owner.</summary>
     /// <param name="claim">The game, version, unique attempt and lifetime.</param>
     /// <param name="cancellationToken">Cancels the operation.</param>

@@ -104,27 +104,26 @@ namespace GammonX.Server.Services
             }
 
             var game = match.GetGameSession(match.GameRound);
-            if (game != null)
+            if (game == null || !game.Result.IsConcluded)
             {
-                QueueGameAnalysis(match, game.Id);
+                return null;
             }
 
-            if (matchEnded)
-            {
-                return $"api/analysis/matches/{match.Id}?waitForHistory=true";
-            }
-
-            return game == null ? null : $"api/analysis/matches/{match.Id}/games/{game.Id}/summary?waitForHistory=true";
+            QueueGameAnalysis(match, game.Id, matchEnded);
+            return matchEnded
+                ? $"api/analysis/matches/{match.Id}?waitForHistory=true"
+                : $"api/analysis/matches/{match.Id}/games/{game.Id}/summary?waitForHistory=true";
         }
 
-        private void QueueGameAnalysis(IMatchSessionModel match, Guid gameId)
+        private void QueueGameAnalysis(IMatchSessionModel match, Guid gameId, bool matchEnded)
         {
             try
             {
                 var job = GameAnalysisJob.FromSession(match, gameId);
                 if (job != null)
                 {
-                    analysisWorker.TryEnqueueGame(job);
+                    var snapshot = matchEnded ? new MatchEndSnapshot(match) : null;
+                    analysisWorker.TryEnqueueGame(job, snapshot);
                 }
             }
             catch (Exception exception)

@@ -92,6 +92,26 @@ namespace GammonX.Server.Tests.Analysis
         }
 
         [Fact]
+        public async Task EventSummaryIsSharedSeparatelyFromTheFullMatch()
+        {
+            // Arrange
+            var token = TestContext.Current.CancellationToken;
+            var api = new CacheApiStub();
+            var writer = CreateCache(api);
+            var reader = CreateCache(api);
+            var summary = new MatchAnalysisViewPayload { MatchId = Guid.NewGuid(), Version = "v" };
+            summary.White.PlayerId = Guid.NewGuid();
+
+            // Act
+            await writer.SetEventSummaryAsync(summary, token);
+            var cached = await reader.GetEventSummaryAsync(summary.MatchId, token);
+
+            // Assert
+            Assert.Equal(summary.White.PlayerId, cached?.White.PlayerId);
+            Assert.Null(await reader.GetMatchAsync(summary.MatchId, summary.Version, token));
+        }
+
+        [Fact]
         public async Task OnlyOneCacheClientOwnsAGameUntilRelease()
         {
             // Arrange
