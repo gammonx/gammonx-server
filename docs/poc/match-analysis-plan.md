@@ -23,7 +23,9 @@ Implementation plan for the match analysis specified in
 | Latency | 2–4 s per analysed game (target, to be measured in phase 4) |
 | Visibility | participants only: own decisions in full, opponent as aggregates |
 | After each game | quick summary (aggregates) in all modi; rating change only after the match |
-| Persisted stats | summaries only, keyed by the existing `Variant#Type#Modus`; Tavli mixes its three modi |
+| Persisted stats | daily and all-time totals per player and `Variant#Type#Modus`, all three Tavli modi together |
+| Selectable periods | last N UTC calendar days (7 and 30 presets), inclusive UTC date ranges and all time for both regular and analysis statistics |
+| Blunder library | separate, private snapshots for replay and training without the original match |
 | Cube | owner and perspective fixed; errors sized by cubeless MET values (approximation); cubeful equity is a TODO; no Crawford |
 | Cubeless variants | current Kazaross-XG2 MET plus a TODO to replace it |
 | Bots | Easy/Medium are treated like every other opponent; cash cube play stays DMP |
@@ -43,7 +45,8 @@ MAT (in-memory at game end | stored history)
    │        │
    │        ▼  GammonX.Mars.NN  ── GameAnalyzer: candidates, grading, luck, summaries
    │
-   ▼  SQS ANALYSIS_COMPLETED → GammonX.Lambda → GammonX.DynamoDb (summary items, stats)
+   ├─ Phase 8   SQS ANALYSIS_COMPLETED → GammonX.Lambda → GammonX.DynamoDb (summaries, stats)
+   └─ Phase 10  Separate delivery of per-decision blunder snapshots to private storage
 ```
 
 - Contracts shared by the server, Mars and Lambda live in `GammonX.Models`
@@ -438,39 +441,197 @@ build is clean.
 **Done when:** game/match end events carry `analysisUrl`, the worker tests
 pass, and the build is clean.
 
-## Phase 8: Iteration 3, persisted analysis stats
+## Phase 8: Incremental player stats and persisted analysis stats
 
-- [ ] New `WorkQueueType.AnalysisCompleted` (`ANALYSIS_COMPLETED`) with a
-      queue URL environment variable.
-  - At match end, after all game analyses are done, the server enqueues one
-    work item.
-  - Content: per-player match summary + `analysisVersion`.
-- [ ] Lambda `AnalysisCompletedHandler`:
-  - writes an `AnalysisSummary` item per player (`MATCH#<MatchId>`,
-    `ANALYSIS#<PlayerId>`), idempotently;
-  - then recomputes the analysis attributes of `PlayerStatsItem`
-    (`STATS#<Variant>#<Type>#<Modus>`), weighted by decision count
-    (`StatsAggregator.WeightedAverage`).
-- [ ] New `PlayerStatsItem` attributes:
-  - `AnalysedMatches`, `Decisions`, `ErrorRate`, `CubeErrorRate`;
-  - class counts, `AvgLuckFactor`, `AvgEmgLoss` (not for cash).
-- [ ] Update the docs (`dynamodb-storage-table.md`, `match-analysis.md`) and
-      `terraform-updates.md` (queue, Lambda trigger).
-- [ ] Tests: the handler with a mocked DynamoDB (idempotency, weighted
-      aggregation, cash without EMG/cube), and the item factories.
+### Daily aggregation and period selection for both writers
 
-**Done when:** the stats are updated from analysis summaries in fast tests,
-the docs are updated, and the build is clean.
+- [ ] Support all time, the last N UTC calendar days (including 7 and 30)
+      and inclusive UTC date ranges in the player stats read contract.
+      Apply the same selection to regular and analysis metrics, including
+      streaks, class counts and error rates.
+- [ ] Keep the existing all-time item. Add one daily item per active UTC
+      date under `PLAYER#<PlayerId>` / `STATS_DAY#<Variant>#<Type>#<Modus>#<yyyy-MM-dd>`.
+      Use the match's original `EndedAt` for both writers, including retries
+      and backfills. Each writer updates its daily and all-time totals in
+      the same transaction as its duplicate check.
+- [ ] Resolve today's UTC date once per request. For positive N, select
+      `today - (N - 1)` through `today`, including today's totals so far.
+      Reject nonpositive N and reversed date ranges.
+- [ ] Query only the player's daily items for the selected variant, type
+      and modus. Use `BETWEEN` on the first and last daily sort keys and
+      follow pagination. Period reads need at most one item per date and
+      no per-match records.
+- [ ] Merge raw counts, loss totals, sums and weights before calculating
+      rates and averages. Merge streaks chronologically within the selected
+      window. A missing day adds no matches and does not break a streak.
+      Read all-time totals directly without enumerating days.
+- [ ] Test all time, N of 1, 7 and 30, and inclusive custom ranges against
+      the same reference matches. Cover UTC midnight, month and year changes,
+      invalid ranges, unequal daily weights, streaks crossing midnight,
+      missing days, inactivity, late analysis and pagination. Verify that
+      a preset and its equivalent date range return identical statistics.
+
+### 8a. Refactor the existing player stats handler
+
+- [x] Review the current cost. `PlayerStatsUpdatedHandler` pages through
+      GSI1, materialises and sorts every matching `MatchItem` for the player,
+      variant, type and modus. `StatsAggregator.WeightedAverage` operates
+      in memory. The expensive history query happens before aggregation.
+- [ ] Remove the GSI1 history query and full recalculation from `STATS_UPDATED`.
+      Build one completed match's contribution from the incoming record
+      using the same mapping as match persistence. Do not depend on the
+      match writer or analysis finishing first.
+- [ ] Update wins, losses, play time, gammon counts and averages from running
+      sums and eligible counts. Keep weighted sums and weights for each
+      length-weighted metric. Preserve duration precision and rounding.
+- [ ] In one transaction, conditionally record the match ID for this player
+      and update only regular stats and their supporting data. Use a revision
+      check and retry conflicts. Replace the `SourceMatchEndedAt` rejection
+      rule so an unseen late match still counts. Preserve FIFO batch retries.
+- [ ] Maintain the latest match and current and longest win streaks in
+      `(EndedAt, MatchId)` order. Update in-order streaks directly. For late
+      results, repair the affected period using compact ordered outcomes
+      and merge period summaries (count, leading, trailing and longest wins).
+      A late loss can split the longest streak.
+- [ ] Replace the stored `MatchesLast7` and `MatchesLast30` snapshots with
+      `MatchesPlayed` for the selected period so counts age during inactivity.
+- [ ] For existing data, plan a one-time initialisation of all-time totals,
+      daily records, streak summaries and deduplication keys.
+      Reconcile queued events at cutover. Keep this separate from optional
+      analysis backfill.
+- [ ] Compare incremental results against the existing calculation in fast
+      tests. Cover duplicates, concurrent writes, late and tied finishes,
+      window boundaries, inactivity and unequal weights. Assert no scans
+      or unbounded match queries, including on retries. Measure read and
+      write costs for short and long histories with the same recent activity.
+
+**Done when** regular stats match the reference results for every supported period,
+routine processing never loads the player's full match history, the build
+has no warnings and fast tests pass.
+
+### 8b. Analysis completion and delivery
+
+- [ ] Publish one logical `ANALYSIS_COMPLETED` message per completed match
+      from the server worker. Analyse the last game, reuse earlier game
+      results at the same version and recover only missing games. Never
+      publish partial totals. Completion must work without a client poll.
+- [ ] Include the match ID, UTC `EndedAt`, variant, type, modus,
+      `analysisVersion` and both players' IDs and unrounded summary totals
+      in a shared `GammonX.Models`
+      contract. Keep histories, boards and candidates out of this message.
+- [ ] Keep the quick summary independent of SQS latency. Track pending work
+      durably by match ID so failed sends and restarts can be retried
+      without searching past matches. Clear it only after SQS accepts the message.
+      Test cache expiry, a missing earlier game and a failed send. Opening a
+      historical match must not trigger an implicit backfill.
+
+### Analysis storage and performance
+
+- [ ] In `AnalysisCompletedHandler`, validate both records first. For each
+      player, use one DynamoDB transaction in the existing storage table.
+  - Conditionally insert `AnalysisSummary` at `MATCH#<MatchId>` /
+    `ANALYSIS#<PlayerId>` only if absent. A two-player match adds two items.
+  - Update the player's daily and all-time analysis totals in the same
+    transaction. Keep the first accepted version for that key.
+    A version change alone cannot add a
+    second contribution. Flag conflicting payloads for investigation.
+  - On cancellation, confirm a duplicate by key before acknowledging it.
+    Continue with the other player after a duplicate. Retry transient
+    failures and report failed SQS records so partial deliveries recover.
+- [ ] Both writers must initialise shared identity fields safely in either
+      order and preserve each other's attributes. A late analysis updates
+      the original day without incrementing `MatchesPlayed`.
+- [ ] Persist `AnalysedMatches`, decision and class counts by kind, checker
+      and cube loss totals, and summed match luck factors. Derive rates
+      and averages on read using [the proposed definitions](../match-analysis.md#statistics-by-period-proposal).
+      This gives the decision-weighted error rate without reloading prior
+      summaries. No analysis GSI or history query is required.
+- [ ] Verify two transactions for a successful first delivery regardless
+      of history length. Mock DynamoDB to catch scans or history queries,
+      duplicate and concurrent deliveries, a failure between players,
+      both writer orders, unequal decision counts, zero counts and cash.
+      Measure consumed capacity, latency and contention during a local
+      load test before rollout.
+
+### Infrastructure and documentation
+
+- [ ] Wire `WorkQueueType.AnalysisCompleted`, `WorkQueueOptions`, keyed SQS
+      registration, validation, health checks and the existing log-only
+      mode. Add `WORK_QUEUE__ANALYSIS_COMPLETED_QUEUE_URL` to the
+      `GammonX.Server/.env` and `GammonX.Integration.Tests/.env` templates.
+- [ ] Register `AnalysisCompletedHandler` in the shared Lambda container
+      and route messages by `EVENT_TYPE=ANALYSIS_COMPLETED`.
+- [ ] Add `ANALYSIS_COMPLETED_QUEUE` and its event source mapping in
+      `scripts/stack-init.sh` for LocalStack. In `docker-compose.yml` set
+      the game service queue URL to
+      `http://aws-stack-local:4566/000000000000/ANALYSIS_COMPLETED_QUEUE`.
+- [ ] Apply the [Terraform checklist](terraform-updates.md#phase-8-analysis-persistence)
+      in the infrastructure project. When integration prerequisites are
+      available, deliver the same test match twice through LocalStack and
+      verify that each player's daily and all-time counters increase once.
+- [ ] Update [the storage schema](../dynamodb-storage-table.md),
+      [the analysis guide](../match-analysis.md) and
+      [the Lambda README](../../src/GammonX/GammonX.Lambda/Readme.md) with
+      configuration, rollout order and recovery procedures.
+
+**Done when** both sets of stats agree with reference results for every
+supported period, each player contributes exactly once under retries and either
+writer order, analysis work stays constant as history grows, infrastructure
+and docs are updated, the build has no warnings and fast tests pass.
 
 ## Phase 9 (optional): Backfill
 
-- [ ] A one-off command (Lambda or console) that pages through stored match
-      histories without an `AnalysisSummary`. It analyses them through Mars
-      under the same concurrency limit and enqueues `ANALYSIS_COMPLETED`.
+- [ ] Page through stored matches with a resumable cursor. Check both
+      summary keys before loading a history. Skip complete matches and
+      report missing players, unavailable histories and estimated work
+      in a read-only dry run.
+- [ ] Reuse cached games and analyse missing games through Mars under the
+      same concurrency limit. Send the same `ANALYSIS_COMPLETED` contract.
+      Retry partially completed matches at their accepted version or report
+      them if the version is unavailable. Reruns must leave totals unchanged.
 - [ ] It runs only with approval, outside peak hours.
 
-**Done when:** a dry run on DynamoDB Local reports the counts, and a real run
-fills the summaries.
+**Done when** a dry run on DynamoDB Local reports the counts, an approved
+run fills missing summaries and a second pass adds no contributions.
+
+## Phase 10: Private blunder library (proposed)
+
+This phase can follow Phase 8 directly. It does not require a backfill.
+
+- [ ] Capture `Counted && Class == Blunder` from each full game result before
+      reducing it to a summary. Cover live games, cache hits and recovery.
+      `GameAnalysisMapping` currently includes `BoardBefore` only for checker
+      errors and blunders. Add the missing cube position and offer context
+      and version the result format so incomplete cached entries are detected.
+- [ ] Save a standalone position with the complete pre-decision board
+      (including bar, borne-off and pinned pieces), orientation, actor,
+      variant, game modus, rules, match target or cash, scores, cube value,
+      owner and pending offer. Include the decision kind and dice where relevant.
+- [ ] Save the original answer separately from the prompt. Include ordered
+      played moves or cube action, best choice, ranked alternatives and
+      equities, loss and units, MWC loss where applicable, grade, analysis
+      version and snapshot schema version. Keep the played choice even if
+      it falls outside the top candidates.
+- [ ] Deliver bounded snapshot messages independently of the Phase 8
+      summary. Use conditional writes under `PLAYER#<PlayerId>` /
+      `BLUNDER#<OccurrenceId>`. Derive an opaque, stable ID from match,
+      game, actor and decision ordinal so retries deduplicate and repeated
+      positions remain distinct. Reading a card needs no source IDs,
+      opponent identity, history, original cache or match lookup.
+- [ ] Provide owner-only paged listing and retrieval. Return just the
+      prompt for practice, then reveal the saved answer after submission.
+      Replay via the engine and show the stored analysis with Mars offline.
+      Allow an optional fresh evaluation from the snapshot while retaining
+      the original answer and version.
+- [ ] Test round trips for checker play, a pinned position, a double and a
+      take/pass response after removing the source history and cache.
+      Verify deduplication, owner isolation, no answer leakage and no
+      dependency on the summary delivery order. Document the schema, access
+      controls, retention and any new infrastructure.
+
+**Done when** a player can practise and replay saved blunders independently
+of the match, compare the original and fresh analyses, and the build has
+no warnings and fast tests pass.
 
 ---
 
@@ -481,7 +642,6 @@ fills the summaries.
 - A cubeless MET per Tavla/Tavli modus.
 - The Crawford rule.
 - Selective 2-ply (top k) for analysis.
-- Blunder database / training cards (story outlook).
 - Side finding from the review: the garbled section in
   `docs/dynamodb-storage-table.md` is fixed in phase 5.
 
@@ -530,3 +690,10 @@ Decisions taken while writing this plan; confirm or adjust them.
 | 37 | `GET api/analysis/matches/{matchId}` returns `MatchAnalysisViewPayload` (both players' aggregates, rating changes, per-game aggregates without decisions); `.../games/{gameId}` returns the `GameAnalysisPayload` with the caller's decisions only | the opponent is shown as aggregates only; the game view needs the caller's decisions, board and candidates |
 | 38 | The game server signs all storage requests with SigV4 when `REPOSITORY__REGION` is set | `GET /matches/{id}/history` is `AWS_IAM` (decision #31); routes without IAM authorization ignore the signature, so one signed client serves all storage routes |
 | 39 | The game server reaches the analysis service through `IMatchAnalysisClient`; `MarsAnalysisClient` is the only implementation | user decision: another neural net service could analyse the matches. The interface keeps the Mars contracts (`AnalyzeMatchRequestContract`, `MatchAnalysisPayload`) as the exchange format, and an implementation must change its version whenever its grading changes, because the cache is keyed by it |
+| 40 | Proposed atomic per-player summary insert and increment, with rates derived on read | avoids history queries, duplicate contributions and lost updates across writers |
+| 41 | Proposed first accepted version per match and player | backfill can fill a gap safely. Regrading an existing summary would require an explicit replacement policy |
+| 42 | Proposed decision weighting for error rates and equal match weighting for luck factor and total EMG loss | separates decision quality from per-match averages |
+| 43 | Proposed private blunder snapshots independent of backfill and summary delivery | training cards need a complete position and saved answer after match data expires |
+| 44 | Refactor `PlayerStatsUpdatedHandler` before enabling analysis persistence | both writers need independent updates and neither should reread the player's full match history per event |
+| 45 | Use UTC calendar days for last-N-day views and inclusive custom date ranges alongside the existing all-time item | daily totals alone cover every selected date, including today so far. Late results use the original match completion date |
+| 46 | Reuse the shared Lambda container and existing permissions for Phase 8. Omit dead-letter queues and additional policies | the existing SQS router dispatches messages by `EVENT_TYPE` |

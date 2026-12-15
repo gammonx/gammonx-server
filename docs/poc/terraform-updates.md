@@ -50,10 +50,15 @@
 - api gateway: `GET /players/{id}/matches` (match listing, read by the app client) routed to the storage lambda, with the same authorization as `GET /players/{id}/games`
 - api gateway: `GET /matches/{id}/history` (stored match history, read by the game service only) routed to the storage lambda, with authorization `AWS_IAM`
 - game service task role policy allow `execute-api:Invoke` on `.../GET/matches/*/history`
-- api gateway: `POST /analysis/{operation}` (`get`, `put`; analysis cache, DISTRIBUTED only) routed to the cache lambda, with authorization `AWS_IAM`
+- api gateway: `POST /analysis/{operation}` (`get`, `put`, `claim`, `release` for the DISTRIBUTED analysis cache) routed to the cache lambda, with authorization `AWS_IAM`
 - game service task role policy allow `execute-api:Invoke` on `.../POST/analysis/*`
 
 ## Game Service
 - optional env variable (default in code)
     - BOT_SERVICE__ANALYSIS_TIMEOUT_SECONDS=120
 - REPOSITORY__REGION is now required wherever the storage API is used: it also signs the storage requests, because `GET /matches/{id}/history` is authorized with `AWS_IAM`
+- additional sqs queue env variable `WORK_QUEUE__ANALYSIS_COMPLETED_QUEUE_URL`
+
+## SQS
+- additional queue `ANALYSIS_COMPLETED_QUEUE`
+- event source mapping for `ReportBatchItemFailures`

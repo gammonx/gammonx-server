@@ -44,15 +44,17 @@ a Tavli match mixes Portes, Plakoto and Fevga games.
 - The **rating change** (Ranked only) is calculated and shown only after the
   match.
 
-### Persisted statistics
+### Persisted statistics (planned)
 
-- Every match is analysed. Its per-player summary is persisted and
-  aggregated into all-time stats per variant, match type and match modus (the
-  `PlayerStats` key `STATS#<Variant>#<Type>#<Modus>`). Tavli stats aggregate
-  Portes, Plakoto and Fevga.
-- Only computed results (summaries, decision and cube stats) are persisted.
-  The per-decision analysis can always be recomputed by replaying the stored
-  match history. It is cached per match and analysis version.
+Once all games of a match have been analysed at the same version, store
+one summary per player in the existing DynamoDB storage table under
+`MATCH#<MatchId>` / `ANALYSIS#<PlayerId>`. Each summary contributes once to
+that player's `STATS#<Variant>#<Type>#<Modus>` item. Tavli combines Portes,
+Plakoto and Fevga. See [Statistics by period](#statistics-by-period-proposal).
+
+The summary contains totals and the analysis version. Detailed decisions can
+be recomputed from match history. The proposed [blunder library](#blunder-library-proposal)
+keeps a separate, self-contained copy of selected positions.
 
 ### Visibility
 
@@ -73,6 +75,7 @@ Only the two players of a match can open its analysis.
 3. Persisted: every match is analysed, and `PlayerStats` gains the analysis
    attributes.
 4. Optional: backfill of matches played before iteration 3.
+5. Proposed: private blunder library, independent of the optional backfill.
 
 ## Definitions
 
@@ -144,6 +147,9 @@ changes nothing.
     centred or owned by the player, and no offer is pending);
   - every take/pass response to a double.
 
+A correct no-double outside the configured close-decision threshold is
+evaluated but excluded from decision counts and error rates.
+
 ### Decision classes
 
 Thresholds are in EMG (cash games: money equity). They are configurable per
@@ -207,8 +213,7 @@ The `v4` suffix separates results from cached entries without scores.
 
 ## Statistics
 
-Shown per player for a game and for a match. The persisted all-time stats use
-the same values.
+Shown per player for a game and for a match.
 
 - Rating change (Ranked only, after the match)
 - Error rate (total, checker, cube)
@@ -220,6 +225,36 @@ the same values.
 - **Cube stats** (Backgammon 5/7-point matches only): Best, Good, Error,
   Blunder, decisions
 
+### Statistics by period (proposal)
+
+Regular and analysis statistics use the same period selection.
+
+- **Last N days** includes today so far and the preceding N − 1 UTC calendar
+  days. The 7-day and 30-day presets follow this rule. For example, on
+  15 December 2026 UTC, the last 7 days cover 9–15 December inclusive.
+- **Custom date range** includes both the start and end dates in UTC.
+- **All time** reads the existing all-time totals directly.
+
+Each match belongs to the UTC date it ended, even if analysis finishes
+later. For a date range, combine the daily totals before calculating rates
+and averages. Days without matches contribute nothing.
+
+| Field | Meaning in one player's variant, type and modus |
+| --- | --- |
+| `AnalysedMatches` | Number of distinct matches in the period with a complete, accepted summary for this player. `MatchesPlayed` counts all completed matches in the period. |
+| `Decisions` | Sum of `Checker.Total` and `Cube.Total` across accepted summaries. Keep the two subtotals and their class counts separately. |
+| Class counts | Each counted decision contributes to exactly one of Brilliant, Best, Good, Error or Blunder. Forced moves and uncounted cube positions contribute nothing. |
+| `ErrorRate` | 1,000 times total equity loss divided by total counted decisions. Use the corresponding losses and counts for `CheckerErrorRate` and `CubeErrorRate`. |
+| `AvgLuckFactor` | Arithmetic mean of the match luck factors, weighting each analysed match equally. |
+| `AvgEmgLoss` | Mean total EMG loss per analysed match, including checker and cube losses. |
+
+For example, 10 decisions at rate 20 and 90 at rate 5 give an overall
+rate of 6.5. Store unrounded loss totals and counts so rounding individual
+rates cannot change the result. A supported rate with zero decisions is
+zero. Cash uses money equity for checker decisions and omits EMG and cube
+statistics. Matches without a summary, including older matches, contribute
+no samples to any analysis average. A later backfill can count them once.
+
 ## Architecture
 
 | Responsibility | Project |
@@ -228,7 +263,7 @@ the same values.
 | Evaluate candidates, grade decisions, luck, game summaries; endpoint `POST /api/analysis/game` with its own concurrency limit | `GammonX.Mars.NN`, `GammonX.Mars.Server` |
 | On-demand `AnalysisController` and the analysis cache (implemented); the after-game worker | `GammonX.Server` |
 | Analysis cache items for the DISTRIBUTED cache type (`POST /analysis/{get\|put\|claim\|release}`, implemented) | `GammonX.Lambda`, `GammonX.DynamoDb`; see [dynamodb-cache-table.md](dynamodb-cache-table.md) |
-| Persist summaries and aggregate them into `PlayerStats` | `GammonX.Lambda`, `GammonX.DynamoDb` |
+| Persist summaries and aggregate them into `PlayerStats` (planned) | `GammonX.Lambda`, `GammonX.DynamoDb` |
 | Read storage: match listing (`GET /players/{id}/matches`, read by the app client directly), match history (`GET /matches/{id}/history`, game service only), rating change per match (implemented) | `GammonX.Lambda`, `GammonX.DynamoDb`; see [dynamodb-storage-table.md](dynamodb-storage-table.md) |
 | Shared contracts | `GammonX.Models` |
 
@@ -246,8 +281,9 @@ the same values.
     stores the number of games, not the match length.
   - A history that cannot have been played (an illegal move, unused dice, a
     cube action without access) is rejected with `InvalidDataException`.
-- Lambda does not call Mars. The game server or its analysis worker calls
-  Mars and enqueues the result for Lambda to store.
+- The game server calls Mars. In the planned persistence flow, the server
+  sends completed summaries to Lambda through `ANALYSIS_COMPLETED`. The
+  handler only needs the message and the affected DynamoDB items.
 - Mars shares its host with the live bot. Analyses run under a separate,
   configurable concurrency limit (start: one game at a time), so bot moves
   keep priority.
@@ -524,8 +560,16 @@ These are accepted gaps of the current scope (future work):
   can analyse the same match at the same time; the shared cache keeps this
   rare.
 
-## Outlook
+## Blunder library (proposal)
 
-Out of scope, but kept in mind for the data model: a blunder database per
-player. Players could revisit their positions or turn them into training
-cards for specific situations.
+Players can revisit their own counted checker and cube blunders or practise
+them as training cards. Each entry contains the position before the decision,
+the rules and score, the player's perspective, the dice or cube offer, and
+the original versioned analysis. The saved answer includes the played and
+best choices, alternatives, equities, loss and grade.
+
+The position and answer must work after the match history and caches have
+expired. Showing the original answer requires no Mars call. Recomputing the
+position can show a newer evaluation alongside the original. A practice
+prompt hides the answer until the player responds. Only the owner can list
+or open entries, even if the opponent can view the match summary.
