@@ -1012,6 +1012,12 @@ namespace GammonX.Server.Tests.Match
 			Assert.Equal(session.Player2.Id, winner.PlayerId);
 			Assert.Equal(session.Player1.Id, loser.PlayerId);
 			Assert.Equal(player1Record.MatchHistory, player2Record.MatchHistory);
+
+            var parser = new MATParser();
+            var history = parser.ParseMatch(player1Record.MatchHistory);
+            Assert.Equal(gameResult.Points, Assert.Single(history.Games).Points);
+            Assert.Equal(gameResult.Points, history.PointCount(loser.PlayerId));
+            Assert.Equal(7, history.PointCount(winner.PlayerId));
 		}
 
 		[Theory]

@@ -107,6 +107,7 @@ namespace GammonX.Server.Tests.Controllers
             Assert.Equal(mars.Version, view.Version);
             Assert.Equal((_white, _black), (view.White.PlayerId, view.Black.PlayerId));
             Assert.Equal((8.5, -8.5), (view.WhiteRatingChange, view.BlackRatingChange));
+            Assert.Equal((1, 7), (view.White.Points, view.Black.Points));
             Assert.Equal(2, view.White.Checker.Error);
             Assert.Equal(0.10, view.White.CheckerEquityLoss, 10);
             Assert.Equal([_firstGame, _secondGame], view.Games.Select(game => game.GameId));
@@ -321,6 +322,7 @@ namespace GammonX.Server.Tests.Controllers
                 ;[Player 1 White Checkers '{_white}']
                 ;[Player 2 Black Checkers '{_black}']
                 ;[Length '2']
+                ;[Black Match Award '6']
                 ;[Game '{_firstGame}']
                 ;[Player 1 White Checkers '{_white}']
                 ;[Player 2 Black Checkers '{_black}']

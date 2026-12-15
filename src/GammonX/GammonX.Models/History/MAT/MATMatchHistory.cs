@@ -32,15 +32,15 @@ namespace GammonX.Models.History.MAT
         // <inheritdoc />
         public List<IParsedGameHistory> Games { get; set; } = new();
 
-		// <inheritdoc />
+		internal int WhiteMatchAward { get; set; }
+
+		internal int BlackMatchAward { get; set; }
+
+		/// <inheritdoc />
 		public int PointCount(Guid playerId)
 		{
-			var wonGames = Games.Where(g => g.Winner == playerId);
-			if (wonGames.Any())
-			{
-                return wonGames.Sum(wg => wg.Points);
-            }
-			return 0;
+			var award = playerId == Player1Id ? WhiteMatchAward : playerId == Player2Id ? BlackMatchAward : 0;
+			return award + Games.Where(game => game.Winner == playerId).Sum(game => game.Points);
 		}
 
 		// <inheritdoc />

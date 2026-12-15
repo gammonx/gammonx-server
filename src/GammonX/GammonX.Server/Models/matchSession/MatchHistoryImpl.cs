@@ -36,6 +36,10 @@ namespace GammonX.Server.Models
 		// <inheritdoc />
 		public HistoryFormat Format => HistoryFormat.MAT;
 
+		private int WhitePoints { get; init; }
+
+		private int BlackPoints { get; init; }
+
 		private MatchHistoryImpl()
 		{
 			Name = string.Empty;
@@ -54,6 +58,8 @@ namespace GammonX.Server.Models
 				Name = ConstructMatchName(model),
 				Player1 = model.Player1.Id,
 				Player2 = model.Player2.Id,
+				WhitePoints = model.Player1.Points,
+				BlackPoints = model.Player2.Points,
 				StartedAt = model.StartedAt ?? throw new InvalidOperationException("Cannot create history for a match that has not started."),
 				EndedAt = model.EndedAt ?? throw new InvalidOperationException("Cannot create history for a match that has not ended."),
 				Length = playedGames.Length,
@@ -76,11 +82,24 @@ namespace GammonX.Server.Models
 			stringBuilder.AppendLine($";[Started At '{DateTimeHelper.FormatUtc(StartedAt)}']");
 			stringBuilder.AppendLine($";[Ended At '{DateTimeHelper.FormatUtc(EndedAt)}']");
 			stringBuilder.AppendLine($";[Length '{Length}']");
+			// A between-round resignation awards match points without changing the last game.
+			AppendAward(stringBuilder, "White", Player1, WhitePoints);
+			AppendAward(stringBuilder, "Black", Player2, BlackPoints);
 			foreach (var game in Games)
 			{
 				stringBuilder.AppendLine(game.ToString());
 			}
 			return stringBuilder.ToString();
+		}
+
+		private void AppendAward(StringBuilder builder, string seat, Guid player, int total)
+		{
+			var gamePoints = Games.Where(game => game.WinnerPlayerId == player).Sum(game => game.Points);
+			var award = total - gamePoints;
+			if (award != 0)
+			{
+				builder.AppendLine($";[{seat} Match Award '{award}']");
+			}
 		}
 
 		private static string ConstructMatchName(IMatchSessionModel model)

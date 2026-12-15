@@ -170,6 +170,8 @@ namespace GammonX.Models.History.MAT
 				case "Started At": match.StartedAt = DateTimeHelper.ParseMatUtc(value); break;
 				case "Ended At": match.EndedAt = DateTimeHelper.ParseMatUtc(value); break;
 				case "Length": match.Length = int.Parse(value); break;
+				case "White Match Award": match.WhiteMatchAward = int.Parse(value); break;
+				case "Black Match Award": match.BlackMatchAward = int.Parse(value); break;
 			}
 		}
 
