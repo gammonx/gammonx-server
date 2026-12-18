@@ -34,4 +34,31 @@
 - LOG_LEVEL__MICROSOFTASPNETCORE=Warn
 
 ## Mars Service
-- contaimer image changed to `Linux/ARM64` (onnx supports it) > task update
+- container image changed to `Linux/ARM64` (onnx supports it) > task update
+
+# New (12.12.2026)
+
+## Mars Service
+- optional env variables of the analysis endpoint (defaults in code)
+    - ANALYSIS__MAX_CONCURRENT_GAMES=1
+    - ANALYSIS__MAX_DEGREE_OF_PARALLELISM=2
+    - ANALYSIS__SEARCH_DEPTH=OnePly
+    - ANALYSIS__QUEUE_TIMEOUT_SECONDS=30
+    - ANALYSIS__TOP_CANDIDATE_COUNT=5
+
+## Lambda/API Gateway
+- api gateway: `GET /players/{id}/matches` (match listing, read by the app client) routed to the storage lambda, with the same authorization as `GET /players/{id}/games`
+- api gateway: `GET /matches/{id}/history` (stored match history, read by the game service only) routed to the storage lambda, with authorization `AWS_IAM`
+- game service task role policy allow `execute-api:Invoke` on `.../GET/matches/*/history`
+- api gateway: `POST /analysis/{operation}` (`get`, `put`, `claim`, `release` for the DISTRIBUTED analysis cache) routed to the cache lambda, with authorization `AWS_IAM`
+- game service task role policy allow `execute-api:Invoke` on `.../POST/analysis/*`
+
+## Game Service
+- optional env variable (default in code)
+    - BOT_SERVICE__ANALYSIS_TIMEOUT_SECONDS=120
+- REPOSITORY__REGION is now required wherever the storage API is used: it also signs the storage requests, because `GET /matches/{id}/history` is authorized with `AWS_IAM`
+- additional sqs queue env variable `WORK_QUEUE__ANALYSIS_COMPLETED_QUEUE_URL`
+
+## SQS
+- additional queue `ANALYSIS_COMPLETED_QUEUE`
+- event source mapping for `ReportBatchItemFailures`

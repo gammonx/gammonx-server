@@ -147,20 +147,51 @@ namespace GammonX.Server.Tests.Bot.Mars
             Assert.Equal(1, handler.RequestCount);
         }
 
+        [Theory]
+        [InlineData(MatchType.SevenPointGame, 7)]
+        [InlineData(MatchType.FivePointGame, 5)]
+        [InlineData(MatchType.CashGame, null)]
+        public async Task MoveEvaluationSendsTheMatchScoreOnlyInMatchPlay(MatchType matchType, int? expectedPointsAway)
+        {
+            // Arrange
+            var handler = new ScriptedHttpMessageHandler(
+                _ => Task.FromResult(MarsStubs.JsonResponse(HttpStatusCode.OK, MarsStubs.MoveResponse)));
+            using var client = MarsStubs.CreateClient(handler, 1);
+            var bot = new MarsBotService(client);
+            var (match, botId) = CreateExpertSession(matchType);
+            var game = match.GetGameSession(match.GameRound)!;
+            game.SetDiceRolls([2, 1], match.Player1.Id == botId);
+
+            // Act
+            await bot.GetNextMovesAsync(match, botId, TestContext.Current.CancellationToken);
+
+            // Assert
+            using var body = JsonDocument.Parse(Assert.Single(handler.RequestBodies));
+            var hasPlayerScore = body.RootElement.TryGetProperty("pointsAwayPlayer", out var pointsAwayPlayer);
+            var hasOpponentScore = body.RootElement.TryGetProperty("pointsAwayOpp", out var pointsAwayOpp);
+            Assert.Equal(expectedPointsAway.HasValue, hasPlayerScore);
+            Assert.Equal(expectedPointsAway.HasValue, hasOpponentScore);
+            if (expectedPointsAway.HasValue)
+            {
+                Assert.Equal(expectedPointsAway.Value, pointsAwayPlayer.GetInt32());
+                Assert.Equal(expectedPointsAway.Value, pointsAwayOpp.GetInt32());
+            }
+        }
+
         private static int GetBotLevel(string requestBody)
         {
             using var document = JsonDocument.Parse(requestBody);
             return document.RootElement.GetProperty("botLevel").GetInt32();
         }
 
-        private static (IMatchSessionModel MatchSession, Guid BotPlayerId) CreateExpertSession()
+        private static (IMatchSessionModel MatchSession, Guid BotPlayerId) CreateExpertSession(MatchType matchType = MatchType.CashGame)
         {
             var diceFactory = new DiceServiceFactory();
             var gameSessionFactory = new GameSessionFactory(diceFactory);
             var matchSessionFactory = new MatchSessionFactory(gameSessionFactory);
             var matchSession = matchSessionFactory.Create(
                 Guid.NewGuid(),
-                new QueueKey(MatchVariant.Backgammon, MatchModus.Bot, MatchType.CashGame, BotLevel.Expert));
+                new QueueKey(MatchVariant.Backgammon, MatchModus.Bot, matchType, BotLevel.Expert));
 
             var player = SessionUtils.CreatePlayerConnection();
             var botPlayer = new PlayerConnection(Guid.NewGuid());

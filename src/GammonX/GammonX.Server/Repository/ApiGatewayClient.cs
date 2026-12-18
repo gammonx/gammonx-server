@@ -64,5 +64,46 @@ namespace GammonX.Server.Repository
                 return null;
             }
         }
+
+        // <inheritdoc />
+        public async Task<PlayerMatchesResponseContract?> GetPlayerMatchesAsync(Guid playerId, int limit, string? cursor, CancellationToken cancellationToken)
+        {
+            try
+            {
+                var url = $"players/{playerId}/matches?limit={limit}";
+                if (!string.IsNullOrEmpty(cursor))
+                {
+                    url += $"&cursor={Uri.EscapeDataString(cursor)}";
+                }
+
+                using var response = await _client.GetAsync(url, cancellationToken);
+                response.EnsureSuccessStatusCode();
+                var responseJson = await response.Content.ReadAsStringAsync(cancellationToken);
+                return JsonSerializer.Deserialize<PlayerMatchesResponseContract>(responseJson, JsonOptions);
+            }
+            catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
+            {
+                Serilog.Log.Error(ex, "An error occurred while requesting matches for '{PlayerId}'", playerId);
+                return null;
+            }
+        }
+
+        // <inheritdoc />
+        public async Task<MatchHistoryResponseContract?> GetMatchHistoryAsync(Guid matchId, CancellationToken cancellationToken)
+        {
+            try
+            {
+                var url = $"matches/{matchId}/history";
+                using var response = await _client.GetAsync(url, cancellationToken);
+                response.EnsureSuccessStatusCode();
+                var responseJson = await response.Content.ReadAsStringAsync(cancellationToken);
+                return JsonSerializer.Deserialize<MatchHistoryResponseContract>(responseJson, JsonOptions);
+            }
+            catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
+            {
+                Serilog.Log.Error(ex, "An error occurred while requesting the history of match '{MatchId}'", matchId);
+                return null;
+            }
+        }
     }
 }

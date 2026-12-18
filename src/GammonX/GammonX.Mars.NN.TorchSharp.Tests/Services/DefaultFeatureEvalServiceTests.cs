@@ -88,14 +88,14 @@ public class DefaultFeatureEvalServiceTests
         var evalCubeReq = JsonConvert.DeserializeObject<EvalCubeRequestContract>(MockRequests.CubeEvalRequestMustOfferDouble);
         Assert.NotNull(evalCubeReq);
 
-        var (shouldOffer, shouldTake) = await evalService.EvalCubeAsync(new FeatureEvalOptions
+        var cubeEval = await evalService.EvalCubeAsync(new FeatureEvalOptions
         {
             EvalCubeRequest = evalCubeReq,
             IsWhite = evalCubeReq.IsWhite,
             TurnNumber = evalCubeReq.TurnNumber,
         }, TestContext.Current.CancellationToken);
-        Assert.Equal(CubeAction.NoDouble, shouldOffer);
-        Assert.Equal(CubeAction.Take, shouldTake);
+        Assert.Equal(CubeAction.NoDouble, cubeEval.ShouldOffer);
+        Assert.Equal(CubeAction.Take, cubeEval.ShouldTake);
     }
 
     [Theory]
@@ -108,14 +108,14 @@ public class DefaultFeatureEvalServiceTests
         var evalCubeReq = JsonConvert.DeserializeObject<EvalCubeRequestContract>(MockRequests.CubeEvalRequestOnePlayerIsBehindBig);
         Assert.NotNull(evalCubeReq);
 
-        var (shouldOffer, shouldTake) = await evalService.EvalCubeAsync(new FeatureEvalOptions
+        var cubeEval = await evalService.EvalCubeAsync(new FeatureEvalOptions
         {
             EvalCubeRequest = evalCubeReq,
             IsWhite = evalCubeReq.IsWhite,
             TurnNumber = evalCubeReq.TurnNumber,
         }, TestContext.Current.CancellationToken);
-        Assert.Equal(CubeAction.Double, shouldOffer);
-        Assert.Equal(CubeAction.Take, shouldTake);
+        Assert.Equal(CubeAction.Double, cubeEval.ShouldOffer);
+        Assert.Equal(CubeAction.Take, cubeEval.ShouldTake);
     }
 
     [Theory]
@@ -128,16 +128,19 @@ public class DefaultFeatureEvalServiceTests
         var evalCubeReq = JsonConvert.DeserializeObject<EvalCubeRequestContract>(MockRequests.CubeEvaleRequestBotOffersEarlyDouble);
         Assert.NotNull(evalCubeReq);
 
-        var (shouldOffer, shouldTake) = await evalService.EvalCubeAsync(new FeatureEvalOptions
+        var cubeEval = await evalService.EvalCubeAsync(new FeatureEvalOptions
         {
             EvalCubeRequest = evalCubeReq,
             IsWhite = evalCubeReq.IsWhite,
             TurnNumber = evalCubeReq.TurnNumber,
         }, TestContext.Current.CancellationToken);
-        // we expect the bot to not double this early on
-        Assert.Equal(CubeAction.NoDouble, shouldOffer);
-        // but we expect the bot to take the double in early stages
-        Assert.Equal(CubeAction.Take, shouldTake);
+        // on roll the bot is only slightly ahead at 7-away/7-away; a cubeless model would double here, but a double
+        // hands the cube to the opponent, so the cube efficiency keeps no double ahead of double/take
+        Assert.Equal(CubeAction.NoDouble, cubeEval.ShouldOffer);
+        Assert.True(cubeEval.NoDouble > cubeEval.DoubleTake);
+        // with the opponent on roll the bot is only slightly behind, so it takes an early double
+        Assert.Equal(CubeAction.Take, cubeEval.ShouldTake);
+        Assert.True(cubeEval.Take > cubeEval.Pass);
     }
 
     [Theory]
@@ -150,13 +153,13 @@ public class DefaultFeatureEvalServiceTests
         var evalCubeReq = JsonConvert.DeserializeObject<EvalCubeRequestContract>(MockRequests.CubeEvalRequestBotMustTakeInstantDoubleIfOppBehindBig);
         Assert.NotNull(evalCubeReq);
 
-        var (shouldOffer, shouldTake) = await evalService.EvalCubeAsync(new FeatureEvalOptions
+        var cubeEval = await evalService.EvalCubeAsync(new FeatureEvalOptions
         {
             EvalCubeRequest = evalCubeReq,
             IsWhite = evalCubeReq.IsWhite,
             TurnNumber = evalCubeReq.TurnNumber,
         }, TestContext.Current.CancellationToken);
-        Assert.Equal(CubeAction.NoDouble, shouldOffer);
-        Assert.Equal(CubeAction.Take, shouldTake);
+        Assert.Equal(CubeAction.NoDouble, cubeEval.ShouldOffer);
+        Assert.Equal(CubeAction.Take, cubeEval.ShouldTake);
     }
 }

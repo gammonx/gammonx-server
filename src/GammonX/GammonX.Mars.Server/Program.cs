@@ -1,5 +1,8 @@
 using DotNetEnv;
 
+using GammonX.Engine.Analysis;
+
+using GammonX.Mars.NN.Analysis;
 using GammonX.Mars.NN.Services;
 
 using GammonX.Hosting;
@@ -50,6 +53,33 @@ builder.Services.AddKeyedSingleton<IFeatureVectorExtractor, FevgaFeatureVectorEx
 builder.Services.AddKeyedSingleton<IFeatureVectorExtractor, DefaultFeatureVectorExtractor>(GameModus.Backgammon);
 builder.Services.AddKeyedSingleton<IFeatureVectorExtractor, DefaultFeatureVectorExtractor>(GameModus.Tavla);
 builder.Services.AddKeyedSingleton<IFeatureVectorExtractor, DefaultFeatureVectorExtractor>(GameModus.Portes);
+// -------------------------------------------------------------------------------
+// GAME ANALYSIS SETUP
+// Analyses take a slot of the AnalysisLimiter (ANALYSIS__MAX_CONCURRENT_GAMES); bot endpoints never do.
+// -------------------------------------------------------------------------------
+builder.Services.Configure<AnalysisServiceOptions>(builder.Configuration.GetSection("ANALYSIS"));
+builder.Services.AddSingleton<AnalysisLimiter>();
+builder.Services.AddSingleton<IMatchReplayService, MatchReplayService>();
+builder.Services.AddSingleton(serviceProvider =>
+{
+    var options = serviceProvider.GetRequiredService<IOptions<AnalysisServiceOptions>>().Value;
+    var netNames = new Dictionary<GameModus, string>();
+    foreach (var modus in new[] { GameModus.Backgammon, GameModus.Tavla, GameModus.Portes, GameModus.Plakoto, GameModus.Fevga })
+    {
+        // the net name becomes part of the analysis version, so a promoted net invalidates cached analyses
+        var netName = (serviceProvider.GetKeyedService<INeuralEvalService>(modus) as BatchedNeuralEvalService)?.Metadata.Name;
+        netNames[modus] = netName ?? "linear";
+    }
+
+    var analysisOptions = new AnalysisOptions
+    {
+        ReferenceDepth = options.SEARCH_DEPTH,
+        MaxDegreeOfParallelism = options.MAX_DEGREE_OF_PARALLELISM,
+        TopCandidateCount = options.TOP_CANDIDATE_COUNT,
+        NetNames = netNames,
+    };
+    return new GameAnalyzer(modus => serviceProvider.GetRequiredKeyedService<IFeatureEvalService>(modus), analysisOptions);
+});
 // The max batch size of a forward pass; see docs/performance-eval-batching.md for its evaluation
 const int maxInferenceBatchSize = BatchedNeuralEvalService.DefaultMaxBatchSize;
 // -------------------------------------------------------------------------------

@@ -2,7 +2,9 @@ using GammonX.Engine.Services;
 
 using GammonX.Models.Contracts;
 using GammonX.Models.Enums;
+using GammonX.Models.History.MAT;
 
+using GammonX.Server.Analysis;
 using GammonX.Server.Contracts;
 using GammonX.Server.Models;
 using GammonX.Server.Services;
@@ -13,9 +15,13 @@ using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.SignalR.Client;
 using Microsoft.Extensions.DependencyInjection;
 
+using Moq;
+
 using Newtonsoft.Json;
 
 using System.Collections.Concurrent;
+using System.Diagnostics;
+using System.Net;
 using System.Net.Http.Json;
 
 using MatchType = GammonX.Models.Enums.MatchType;
@@ -28,6 +34,7 @@ namespace GammonX.Server.Tests.Hubs
 		private readonly WebApplicationFactory<Program> _factory;
 		private readonly Guid _player1Id = Guid.NewGuid();
 		private readonly Guid _player2Id = Guid.NewGuid();
+        private readonly ConcurrentQueue<(Guid GameId, GameModus Modus, int WhitePoints, int BlackPoints, int? MatchLength)> _analysisRequests = new();
 
 		public EndGameAndMatchIntegrationTests(WebApplicationFactory<Program> factory)
 		{
@@ -35,6 +42,12 @@ namespace GammonX.Server.Tests.Hubs
 			{
 				builder.ConfigureServices(services =>
 				{
+                    var analysis = new Mock<IMatchAnalysisClient>();
+                    analysis.Setup(mock => mock.GetVersionAsync(It.IsAny<CancellationToken>())).ReturnsAsync("test-version");
+                    analysis.Setup(mock => mock.AnalyzeGameAsync(It.IsAny<AnalyzeGameRequestContract>(), It.IsAny<CancellationToken>()))
+                        .ReturnsAsync((AnalyzeGameRequestContract request, CancellationToken _) => AnalyzeGame(request));
+                    services.AddSingleton(analysis.Object);
+
 					var rankedWorker = services.Single(service => service.ImplementationType == typeof(RankedMatchmakingWorker));
 					services.Remove(rankedWorker);
 
@@ -227,12 +240,18 @@ namespace GammonX.Server.Tests.Hubs
 			// PLAYERS WINING THE GAMES AND THE MATCH
 			// ##################################################
 
+            var gameEvents = new ConcurrentQueue<(Guid PlayerId, EventMatchStatePayload Payload)>();
+            var matchEvents = new ConcurrentQueue<(Guid PlayerId, EventMatchStatePayload Payload)>();
+            var polls = new ConcurrentQueue<Task<(MatchAnalysisViewPayload View, TimeSpan Latency)>>();
+            var token = TestContext.Current.CancellationToken;
+
 			player1Connection.On<object>(ServerEventTypes.GameEndedEvent, response =>
 			{
 				Assert.NotNull(response);
 				var contract = JsonConvert.DeserializeObject<EventResponseContract<EventMatchStatePayload>>(response.ToString() ?? "");
 				if (contract?.Payload is EventMatchStatePayload payload)
 				{
+                    gameEvents.Enqueue((player1.PlayerId, payload));
 					if (payload.GameRound == 1)
 					{
 						Assert.Contains(ServerCommands.StartGameCommand, payload.AllowedCommands);
@@ -246,9 +265,9 @@ namespace GammonX.Server.Tests.Hubs
 						Assert.Equal(0, payload.GameRounds[0].GameRoundIndex);
 						Assert.Equal(player1.PlayerId, payload.GameRounds[0].Winner);
 						Assert.Equal(payload.Player1?.Id, payload.GameRounds[0].Winner);
-						Assert.Equal(3, payload.AllowedCommands.Length);
+						Assert.Equal(2, payload.AllowedCommands.Length);
 						Assert.Contains(ServerCommands.StartGameCommand, payload.AllowedCommands);
-						Assert.Contains(ServerCommands.ResignGameCommand, payload.AllowedCommands);
+						Assert.DoesNotContain(ServerCommands.ResignGameCommand, payload.AllowedCommands);
 						Assert.Contains(ServerCommands.ResignMatchCommand, payload.AllowedCommands);
 					}
 					else if (payload.GameRound == 2)
@@ -264,27 +283,9 @@ namespace GammonX.Server.Tests.Hubs
 						Assert.Equal(1, payload.GameRounds[1].GameRoundIndex);
 						Assert.Equal(player1.PlayerId, payload.GameRounds[1].Winner);
 						Assert.Equal(payload.Player1?.Id, payload.GameRounds[1].Winner);
-						Assert.Equal(3, payload.AllowedCommands.Length);
-						Assert.Contains(ServerCommands.StartGameCommand, payload.AllowedCommands);
-						Assert.Contains(ServerCommands.ResignGameCommand, payload.AllowedCommands);
-						Assert.Contains(ServerCommands.ResignMatchCommand, payload.AllowedCommands);
-					}
-					else if (payload.GameRound == 3)
-					{
-						Assert.Empty(payload.AllowedCommands);
-						Assert.Equal(6, payload.Player1?.Points);
-						Assert.Equal(0, payload.Player2?.Points);
-						Assert.NotNull(payload.GameRounds);
-						Assert.Equal(3, payload.GameRounds.Length);
-						Assert.Equal(GameModus.Fevga, payload.GameRounds[2].Modus);
-						Assert.Equal(GamePhase.GameOver, payload.GameRounds[2].Phase);
-						Assert.Equal(2, payload.GameRounds[2].Points);
-						Assert.Equal(2, payload.GameRounds[2].GameRoundIndex);
-						Assert.Equal(player1.PlayerId, payload.GameRounds[2].Winner);
-						Assert.Equal(payload.Player1?.Id, payload.GameRounds[2].Winner);
-						// no game left
 						Assert.Equal(2, payload.AllowedCommands.Length);
-						Assert.Contains(ServerCommands.ResignGameCommand, payload.AllowedCommands);
+						Assert.Contains(ServerCommands.StartGameCommand, payload.AllowedCommands);
+						Assert.DoesNotContain(ServerCommands.ResignGameCommand, payload.AllowedCommands);
 						Assert.Contains(ServerCommands.ResignMatchCommand, payload.AllowedCommands);
 					}
 				}
@@ -300,6 +301,7 @@ namespace GammonX.Server.Tests.Hubs
 				var contract = JsonConvert.DeserializeObject<EventResponseContract<EventMatchStatePayload>>(response.ToString() ?? "");
 				if (contract?.Payload is EventMatchStatePayload payload)
 				{
+                    gameEvents.Enqueue((player2.PlayerId, payload));
 					if (payload.GameRound == 1)
 					{
 						Assert.Contains(ServerCommands.StartGameCommand, payload.AllowedCommands);
@@ -313,9 +315,9 @@ namespace GammonX.Server.Tests.Hubs
 						Assert.Equal(0, payload.GameRounds[0].GameRoundIndex);
 						Assert.Equal(player1.PlayerId, payload.GameRounds[0].Winner);
 						Assert.Equal(payload.Player1?.Id, payload.GameRounds[0].Winner);
-						Assert.Equal(3, payload.AllowedCommands.Length);
+						Assert.Equal(2, payload.AllowedCommands.Length);
 						Assert.Contains(ServerCommands.StartGameCommand, payload.AllowedCommands);
-						Assert.Contains(ServerCommands.ResignGameCommand, payload.AllowedCommands);
+						Assert.DoesNotContain(ServerCommands.ResignGameCommand, payload.AllowedCommands);
 						Assert.Contains(ServerCommands.ResignMatchCommand, payload.AllowedCommands);
 					}
 					else if (payload.GameRound == 2)
@@ -331,27 +333,9 @@ namespace GammonX.Server.Tests.Hubs
 						Assert.Equal(1, payload.GameRounds[1].GameRoundIndex);
 						Assert.Equal(player1.PlayerId, payload.GameRounds[1].Winner);
 						Assert.Equal(payload.Player1?.Id, payload.GameRounds[1].Winner);
-						Assert.Equal(3, payload.AllowedCommands.Length);
-						Assert.Contains(ServerCommands.StartGameCommand, payload.AllowedCommands);
-						Assert.Contains(ServerCommands.ResignGameCommand, payload.AllowedCommands);
-						Assert.Contains(ServerCommands.ResignMatchCommand, payload.AllowedCommands);
-					}
-					else if (payload.GameRound == 3)
-					{
-						Assert.Empty(payload.AllowedCommands);
-						Assert.Equal(6, payload.Player1?.Points);
-						Assert.Equal(0, payload.Player2?.Points);
-						Assert.NotNull(payload.GameRounds);
-						Assert.Equal(3, payload.GameRounds.Length);
-						Assert.Equal(GameModus.Fevga, payload.GameRounds[2].Modus);
-						Assert.Equal(GamePhase.GameOver, payload.GameRounds[2].Phase);
-						Assert.Equal(2, payload.GameRounds[2].Points);
-						Assert.Equal(2, payload.GameRounds[2].GameRoundIndex);
-						Assert.Equal(player1.PlayerId, payload.GameRounds[2].Winner);
-						Assert.Equal(payload.Player1?.Id, payload.GameRounds[2].Winner);
-						// player 2 always loses and never starts a game
 						Assert.Equal(2, payload.AllowedCommands.Length);
-						Assert.Contains(ServerCommands.ResignGameCommand, payload.AllowedCommands);
+						Assert.Contains(ServerCommands.StartGameCommand, payload.AllowedCommands);
+						Assert.DoesNotContain(ServerCommands.ResignGameCommand, payload.AllowedCommands);
 						Assert.Contains(ServerCommands.ResignMatchCommand, payload.AllowedCommands);
 					}
 				}
@@ -368,6 +352,8 @@ namespace GammonX.Server.Tests.Hubs
 				var contract = JsonConvert.DeserializeObject<EventResponseContract<EventMatchStatePayload>>(response.ToString() ?? "");
 				if (contract?.Payload is EventMatchStatePayload payload)
 				{
+                    matchEvents.Enqueue((player1.PlayerId, payload));
+                    polls.Enqueue(PollSummaryAsync(client, payload.AnalysisUrl!, token));
 					Assert.Empty(payload.AllowedCommands);
 					Assert.Equal(6, payload.Player1?.Points);
 					Assert.Equal(0, payload.Player2?.Points);
@@ -407,6 +393,8 @@ namespace GammonX.Server.Tests.Hubs
 				var contract = JsonConvert.DeserializeObject<EventResponseContract<EventMatchStatePayload>>(response.ToString() ?? "");
 				if (contract?.Payload is EventMatchStatePayload payload)
 				{
+                    matchEvents.Enqueue((player2.PlayerId, payload));
+                    polls.Enqueue(PollSummaryAsync(client, payload.AnalysisUrl!, token));
 					Assert.Empty(payload.AllowedCommands);
 					Assert.Equal(6, payload.Player1?.Points);
 					Assert.Equal(0, payload.Player2?.Points);
@@ -528,6 +516,39 @@ namespace GammonX.Server.Tests.Hubs
 			await TestHelper.WaitUntilAsync(() => player1MustDisconnect && player2MustDisconnect, "force disconnect", errors);
 			Assert.True(errors.IsEmpty, string.Join(Environment.NewLine, errors));
 
+            await TestHelper.WaitUntilAsync(() => _analysisRequests.Count == 3, "analysis for all three games before polling", errors);
+            var analysed = _analysisRequests.ToArray();
+            Assert.Equal((GameModus.Portes, 0, 0, (int?)null), (analysed[0].Modus, analysed[0].WhitePoints, analysed[0].BlackPoints, analysed[0].MatchLength));
+            Assert.Equal((GameModus.Plakoto, 2, 0, (int?)null), (analysed[1].Modus, analysed[1].WhitePoints, analysed[1].BlackPoints, analysed[1].MatchLength));
+            Assert.Equal((GameModus.Fevga, 4, 0, (int?)null), (analysed[2].Modus, analysed[2].WhitePoints, analysed[2].BlackPoints, analysed[2].MatchLength));
+            Assert.Equal(4, gameEvents.Count);
+            Assert.All(gameEvents, entry =>
+            {
+                var gameId = analysed[entry.Payload.GameRound - 1].GameId;
+                Assert.Equal($"api/analysis/matches/{matchId}/games/{gameId}/summary?waitForHistory=true&playerId={entry.PlayerId}", entry.Payload.AnalysisUrl);
+                Assert.Null(entry.Payload.RatingUrl);
+            });
+            Assert.Equal(2, matchEvents.Count);
+            Assert.All(matchEvents, entry =>
+            {
+                Assert.Equal($"api/analysis/matches/{matchId}?waitForHistory=true&playerId={entry.PlayerId}", entry.Payload.AnalysisUrl);
+                var ratingUrl = modus == MatchModus.Ranked ? $"players/{entry.PlayerId}/rating/Tavli/CashGame?matchId={matchId}" : null;
+                Assert.Equal(ratingUrl, entry.Payload.RatingUrl);
+            });
+            var replies = await Task.WhenAll(polls);
+            Assert.Equal(2, replies.Length);
+            foreach (var (view, latency) in replies)
+            {
+                TestContext.Current.TestOutputHelper?.WriteLine($"Match event to 200 in {latency.TotalMilliseconds:F1} ms");
+                Assert.Equal((6, 0), (view.White.Points, view.Black.Points));
+                Assert.Equal(analysed.Select(game => game.GameId), view.Games.Select(game => game.GameId));
+                Assert.All(view.Games, game => Assert.Empty(game.Decisions));
+            }
+
+            var firstGameEvent = gameEvents.First();
+            using var gameSummaryResponse = await client.GetAsync($"/game/{firstGameEvent.Payload.AnalysisUrl}", TestContext.Current.CancellationToken);
+            Assert.Equal(HttpStatusCode.OK, gameSummaryResponse.StatusCode);
+
 			// Let the winning move invocation complete before closing its transport.
 			await player1Connection.StopAsync(TestContext.Current.CancellationToken);
 			await player2Connection.StopAsync(TestContext.Current.CancellationToken);
@@ -539,5 +560,43 @@ namespace GammonX.Server.Tests.Hubs
 			await player2Connection.DisposeAsync();
 			client.Dispose();
 		}
+
+        private static async Task<(MatchAnalysisViewPayload View, TimeSpan Latency)> PollSummaryAsync(
+            HttpClient client, string route, CancellationToken token)
+        {
+            var started = Stopwatch.GetTimestamp();
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
+            timeout.CancelAfter(TimeSpan.FromSeconds(10));
+            while (true)
+            {
+                using var response = await client.GetAsync($"/game/{route}", timeout.Token);
+                if (response.StatusCode == HttpStatusCode.Accepted)
+                {
+                    await Task.Delay(response.Headers.RetryAfter!.Delta!.Value, timeout.Token);
+                    continue;
+                }
+
+                Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+                var elapsed = Stopwatch.GetElapsedTime(started);
+                var json = await response.Content.ReadAsStringAsync(timeout.Token);
+                var result = JsonConvert.DeserializeObject<ResponseContract<MatchAnalysisViewPayload>>(json);
+                return (result!.Payload, elapsed);
+            }
+        }
+
+        private GameAnalysisPayload AnalyzeGame(AnalyzeGameRequestContract request)
+        {
+            var parser = new MATParser();
+            var history = parser.ParseGame(parser.DecodeBinary(Convert.FromBase64String(request.History)));
+            _analysisRequests.Enqueue((history.Id, history.Modus, request.WhitePoints, request.BlackPoints, request.MatchLength));
+            return new GameAnalysisPayload
+            {
+                GameId = history.Id,
+                Modus = history.Modus,
+                White = new PlayerAnalysisSummaryContract { PlayerId = history.Player1Id, Points = history.Points },
+                Black = new PlayerAnalysisSummaryContract { PlayerId = history.Player2Id, Points = 0 },
+                Decisions = [new DecisionAnalysisContract { IsWhite = true }],
+            };
+        }
 	}
 }

@@ -56,7 +56,7 @@ namespace GammonX.Models.History
 		/// Gets the amount of points awarded to the given player.
 		/// </summary>
 		/// <param name="playerId">Player id.</param>
-		/// <returns>Returns game points.</returns>
+		/// <returns>Returns the final score including any points awarded between rounds.</returns>
 		int PointCount(Guid playerId);
 
 		/// <summary>

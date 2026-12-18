@@ -100,17 +100,24 @@ players/{playerId}/rating/{variant}/{type}?matchId={finishedMatchId}
 ```
 
 The endpoint reads stored ratings; requesting it does not trigger a rating
-update. With `matchId`, it returns the current `Rating`, the selected period's
-pre-match `PreviousRating`, and `RatingChange = Rating - PreviousRating`.
+update. With `matchId`, it returns:
+- the current `Rating`;
+- the selected period's pre-match `PreviousRating`;
+- `RatingChange = PostMatchRating - PreviousRating` of that period.
+
 Positive changes are gains, negative changes are losses, and zero is a valid
 completed result. Without `matchId`, it returns only the current rating.
 
 Rating updates run asynchronously. Until the requested match's period is
 committed, `PreviousRating` and `RatingChange` remain null; the client can retry
-the same URL after a delay. Once available, the comparison uses the latest
-current rating. If later matches have already updated that rating, the difference
-also includes those updates; it is not a frozen historical delta for the selected
-match.
+the same URL after a delay. The change belongs to the selected match only: later
+matches change the current `Rating`, but not the stored post-match rating of
+earlier periods.
+
+`PostMatchRating` and `PostMatchRatingDeviation` hold the rating that this match
+produced. Both are stored in the same transaction as the updated
+`PlayerRating`. Periods committed before these attributes existed have no
+value; for them `RatingChange` stays null (no migration).
 
 ```json
 {
@@ -130,35 +137,22 @@ match.
   "OpponentRating": "{double}",
   "OpponentRatingDeviation": "{double}",
   "OpponentSigma": "{double}",
+  "PostMatchRating": "{double}",
+  "PostMatchRatingDeviation": "{double}",
   "CreatedAt": "2026-01-01T12:00:00.0000000Z"
 }
-
-History items are the exception to the general string rule for their `Data`
-attribute. The logical value remains MAT text in the item models and all
-server/client/Lambda contracts, but the history factories use the concrete
-`MATParser` binary API to store UTF-8 MAT text compressed with GZip as a
-DynamoDB `B` (Binary) attribute. DynamoDB tools may display that binary value
-as base64. `Format` remains the logical `MAT` enum value and is stored as a
-string.
-
-`Data` is stored as a compressed DynamoDB `B` value. The example shows the
-logical MAT content represented by the item model before persistence.
-
 ```
 
 ## Player Rating
 The sort key contains the variant and match type. Ratings are created and
 updated only for Ranked matches; `Modus` remains a stored attribute.
 
-  "Data": "{MatchHistoryInFormatX}",
+```json
 {
   "PK": "PLAYER#{PlayerId}",
   "SK": "RATING#Backgammon#SevenPointGame",
   "PlayerId": "{guid}",
   "ItemType": "PlayerRating",
-
-`Data` is stored as a compressed DynamoDB `B` value. The example shows the
-logical MAT content represented by the item model before persistence.
   "Variant": "Backgammon",
   "Type": "SevenPointGame",
   "Modus": "Ranked",
@@ -176,11 +170,6 @@ logical MAT content represented by the item model before persistence.
 `Revision` is incremented for every committed rating period and used for
 optimistic concurrency checks. Existing rating items without this attribute are
 treated as revision `0` and receive revision `1` on their next update.
-
-The binary history representation is intentionally not backward compatible
-with older plaintext `Data` string attributes. Existing plaintext records must
-be recreated or converted separately before using this storage format; this
-change does not provide a migration, fallback, or dual-read path.
 
 The persisted `PlayerId` attribute contains the same GUID as the `PlayerId`
 property on the C# item. For example, a Backgammon SevenPointGame rating uses
@@ -307,6 +296,23 @@ records.
 }
 ```
 
+History items are the exception to the general string rule for their `Data`
+attribute:
+- The logical value remains MAT text in the item models.
+- The history factories use the concrete `MATParser` binary API to store the
+  UTF-8 MAT text compressed with GZip as a DynamoDB `B` (Binary) attribute.
+  DynamoDB tools may display that binary value as base64.
+- `Format` remains the logical `MAT` enum value and is stored as a string.
+- The examples above show the logical MAT content before persistence.
+- `GET /matches/{id}/history` returns the stored binary encoding as a base64
+  string (`MatchHistoryResponseContract.Data`), ready for the Mars match
+  analysis.
+
+The binary history representation is intentionally not backward compatible
+with older plaintext `Data` string attributes. Existing plaintext records must
+be recreated or converted separately before using this storage format; this
+change does not provide a migration, fallback, or dual-read path.
+
 ## Global Secondary Index
 The table is created with a global secondary index named `GSI1`:
 
@@ -348,6 +354,34 @@ history items are not indexed by `GSI1`.
 
 ### Get all Matches of a Player
 - Query `GSI1PK = PLAYER#123` and `GSI1SK` starts with `MATCH#`
+
+### List a Player's Matches, Newest First
+- `GET /players/{id}/matches?limit=&cursor=` (Lambda `GetPlayerMatchesHandler`)
+- The handler runs the query above, orders the items by `EndedAt` and then by
+  match id (newest first), and returns one page. `limit` defaults to 20, with
+  a maximum of 100.
+- The cursor is opaque (`NextCursor` of the previous page) and names the last
+  match of that page.
+- Every page reads all match items of the player, because `GSI1SK` holds no
+  timestamp. The read cost grows with the number of matches.
+- Each summary includes `Points` and `OpponentPoints` from the player's match
+  item. `OpponentPoints` is `null` when the item has no opponent score. Both
+  totals include the [match awards](match-analysis.md#match-scores) recorded in MAT.
+
+### Read a Match History
+- `GET /matches/{id}/history` (Lambda `GetMatchHistoryHandler`): reads
+  `PK = MATCH#888` and `SK = HISTORY`. A missing history returns
+  `Found = false`.
+- The response also carries the match context of the analysis, with or
+  without a history:
+  - `Variant`, `Modus` and `Type`, and `Players` from the match items
+    (`PK = MATCH#888`, `SK` begins with `DETAILS#`);
+  - per player of a ranked match, `RatingChange` from the rating period of
+    the match (`PK = PLAYER#123`, `SK = MATCH#{variant}#{type}#{modus}#888`).
+    It is `null` until the rating is calculated.
+- Only the game service reads this route (`AWS_IAM`); app clients list their
+  matches with `GET /players/{id}/matches` and request analyses from the game
+  service, which checks that the caller played the match.
 
 ### Get all Games of a Player
 - Query `GSI1PK = PLAYER#123` and `GSI1SK` starts with `GAME#`

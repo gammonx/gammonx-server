@@ -97,9 +97,9 @@ namespace GammonX.Server.Tests.Match
 			Assert.Equal(0, session.Player2.Points);
 
 			var matchState = session.ToPayload(session.Player1.Id);
-			Assert.Equal(3, matchState.AllowedCommands.Length);
+			Assert.Equal(2, matchState.AllowedCommands.Length);
 			Assert.Contains(ServerCommands.StartGameCommand, matchState.AllowedCommands);
-			Assert.Contains(ServerCommands.ResignGameCommand, matchState.AllowedCommands);
+			Assert.DoesNotContain(ServerCommands.ResignGameCommand, matchState.AllowedCommands);
 			Assert.Contains(ServerCommands.ResignMatchCommand, matchState.AllowedCommands);
 			Assert.Equal(1, matchState.GameRound);
 			Assert.NotNull(matchState.Player1);

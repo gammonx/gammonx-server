@@ -33,13 +33,15 @@ creates it with this schema; in AWS the infrastructure provisions it.
 | `SESSIONS` | `COUNT#<Shard:D2>` | — | Session count shard (16 shards) |
 | `REQUEST#<RequestId:N>` | `RECEIPT` | `LobbyReceipt` | Matchmaking command idempotency receipt |
 | `SESSION_RESULTS#<Shard:D2>` | `<RequestId:N>` | — | Pending completed-game or match publication (16 shards) |
+| `ANALYSIS#<MatchId:N>` | `VERSION#<Sha256Hex>` | `MatchAnalysis` | Cached match or game analysis of one analysis version |
 
 `<MatchId:N>`, `<TicketId:N>`, `<PlayerId:N>`, and `<RequestId:N>` are compact
 32-character GUIDs without hyphens. GUID attributes stored on the items use
 hyphenated `D` format. `<Revision:D19>` is a decimal revision padded to 19
 digits so sort-key order follows numeric revision order.
 
-Records with `ItemType` are written through the cache item factories. The
+Records with `ItemType` are written through the cache item factories, except
+the match analysis, which `AnalysisCacheRepository` writes directly. The
 key-only indexes, aggregate count, presence snapshot, mutation receipts, and
 publication records are written directly by repository operations and do not
 have an `ItemType`.
@@ -333,6 +335,49 @@ ClaimedUntil={UTC instant}      (set by the first claim)
 Attempts={number}               (set by the first claim)
 ```
 
+## Match Analyses
+
+The DISTRIBUTED game server caches match and individual game analyses through
+`POST /analysis/{get|put|claim|release}` (`AnalysisCommands`, Lambda `AnalysisHandler`); see
+[match-analysis.md](match-analysis.md#analysis-api-game-server). An entry
+holds the analysis of both players for one analysis version.
+
+```text
+PK=ANALYSIS#{MatchId:N}
+SK=VERSION#{SHA-256 hex of the version key}
+ItemType=MatchAnalysis
+Data={GZip-compressed analysis JSON}   (Binary, at most 350 KB)
+Ttl={epoch seconds}
+```
+
+- A put replaces the entry; a get of an expired entry answers `Missing`.
+- The version key is the analysis version for a match and
+  `game:{GameId:N}:{analysis version}` for a single game. The version names
+  every game modus and its net. Hashing it keeps the sort key a fixed length,
+  and a net promotion produces a new key.
+- The `event-summary` key contains a five-minute match-end view shared
+  by the two participants. Its payload carries the analysis version and
+  contains no decisions. Full game and match entries remain separate.
+- The analyses have their own partition, so the session queries on
+  `MATCH#` never read them.
+
+### Game analysis claims
+
+Before calling Mars on a miss, the worker or match request claims the
+game with a unique owner ID. The claim uses the analysis partition and
+the hash of `claim:game:{GameId:N}:{analysis version}`. It contains
+`ClaimOwner` and `Ttl`. A conditional put accepts only a missing or
+expired claim or a repeat from its owner. A competing request receives
+409 and checks for the result with backoff. Result reads are strongly
+consistent, including a second check after acquiring the claim.
+A conditional delete releases only the caller's own claim.
+
+Claims last `BOT_SERVICE__ANALYSIS_TIMEOUT_SECONDS` plus 30 seconds
+(150 seconds by default). An owner stops work five seconds before expiry.
+A waiter can reclaim abandoned work after expiry. Waiting for another
+owner is bounded to the lease duration plus five seconds, after which
+the request can be retried.
+
 ## Global Secondary Index
 
 The table has one global secondary index named `GSI1`:
@@ -448,6 +493,7 @@ path carry a DynamoDB TTL attribute instead:
 | Session head (`SESSION`), including a retired head | 7 days |
 | Session revision (`REV#…`) | 7 days |
 | Snapshot page (`PAGE#…`) | 7 days |
+| Match analysis (`ANALYSIS#…`) | 1 day |
 
 - `Ttl` is a DynamoDB number holding the expiry in Unix epoch seconds.
 - Against a local DynamoDB endpoint, the Lambda initializer enables TTL on

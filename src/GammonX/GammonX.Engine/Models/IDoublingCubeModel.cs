@@ -15,14 +15,14 @@ namespace GammonX.Engine.Models
         /// Gets or sets a boolean indicating the cube ownership.
         /// </summary>
         /// <remarks>
-        /// Returns true if black is the owner of the doubling cube.
-        /// Returns false if white is the owner of the doubling cube.
+        /// Returns true if white is the owner of the doubling cube.
+        /// Returns false if black is the owner of the doubling cube.
         /// Returns null if the doubling cube is owned by both players.
         /// </remarks>
         bool? DoublingCubeOwner { get; set; }
 
 		/// <summary>
-		/// The doubling coube offer is accepted by the opponent.
+		/// The doubling cube offer is accepted by the opponent.
 		/// </summary>
 		/// <remarks>
 		/// The doubling cube value starts at 1 and is doubled at each accepted offer up to a maximum of 64.

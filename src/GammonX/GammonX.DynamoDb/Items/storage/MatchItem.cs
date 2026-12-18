@@ -44,6 +44,11 @@ namespace GammonX.DynamoDb.Items
 
 		public int Points { get; set; } = 0;
 
+        /// <summary>
+        /// Gets or sets the opponent's points, or <c>null</c> if they were not recorded on this item.
+        /// </summary>
+        public int? OpponentPoints { get; set; }
+
 		/// <summary>
 		/// Gets or sets the amount of games played in the related match.
 		/// </summary>

@@ -5,10 +5,13 @@ namespace GammonX.Models.History.MAT
 	// <inheritdoc />
 	public class MATGameHistory : IParsedGameHistory
 	{
+		// <inheritdoc />
 		public Guid Id { get; set; } = Guid.Empty;
 
+		// <inheritdoc />
 		public Guid Player1Id { get; set; } = Guid.Empty;
 
+		// <inheritdoc />
 		public Guid Player2Id { get; set; } = Guid.Empty;
 
 		// <inheritdoc />
@@ -19,6 +22,9 @@ namespace GammonX.Models.History.MAT
 
 		// <inheritdoc />
 		public int Points { get; set; } = 0;
+
+		/// <inheritdoc />
+		public bool InterruptedTurn { get; set; }
 
 		// <inheritdoc />
 		public DateTime StartedAt { get; set; }

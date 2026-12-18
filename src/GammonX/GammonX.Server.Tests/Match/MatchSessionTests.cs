@@ -1,5 +1,7 @@
 ﻿using GammonX.Server.Bot;
 
+using GammonX.Engine.Analysis;
+using GammonX.Models.History.MAT;
 using GammonX.Engine.Services;
 
 using GammonX.Models.Contracts;
@@ -937,6 +939,66 @@ namespace GammonX.Server.Tests.Match
             }
         }
 
+        [Theory]
+        [InlineData(false, false)]
+        [InlineData(true, false)]
+        [InlineData(false, true)]
+        [InlineData(true, true)]
+        public void InterruptedRollIsNotGradedInGameOrMatchHistory(bool moveOnce, bool resignMatch)
+        {
+            // Arrange
+            var match = SessionUtils.CreateMatchSessionWithPlayers(MatchVariant.Tavli, MatchType.SevenPointGame, _matchSessionFactory);
+            var white = match.Player1.Id;
+            var black = match.Player2.Id;
+            var game = match.StartMatch(white);
+            game.SetDiceRolls([3, 1], true);
+            if (moveOnce)
+            {
+                var move = game.BoardService.GetLegalMoveSequences(game.BoardModel, true, 3, 1)[0].Moves[0];
+                game.MoveCheckers(white, move.From, move.To, true);
+            }
+
+            // Act
+            if (!resignMatch)
+            {
+                match.ResignGame(white);
+            }
+            match.ResignMatch(white);
+            var parser = new MATParser();
+            var live = parser.ParseGame(game.GetHistory(white, black).ToString()!);
+            var stored = parser.ParseMatch(match.GetHistory().ToString()!);
+            var service = new MatchReplayService();
+            var token = TestContext.Current.CancellationToken;
+            var context = new GameReplayContext { MatchLength = 7, WhitePoints = 0, BlackPoints = 0 };
+            var replay = service.ReplayGame(live, context, token);
+            var round = Assert.Single(service.ReplayMatch(stored, 7, token).Games);
+
+            // Assert
+            Assert.True(live.InterruptedTurn);
+            Assert.Empty(replay.Decisions);
+            Assert.Empty(round.Decisions);
+            Assert.Equal(black, round.WinnerId);
+            Assert.Equal(game.Result.Points, round.Points);
+        }
+
+        [Fact]
+        public void ResigningAgainCannotChangeAConcludedGame()
+        {
+            // Arrange
+            var session = SessionUtils.CreateMatchSessionWithPlayers(MatchVariant.Tavli, MatchType.SevenPointGame, _matchSessionFactory);
+            var game = session.StartMatch(session.Player1.Id);
+            session.ResignGame(session.Player2.Id);
+            var result = game.Result;
+
+            // Act
+            var resignAgain = () => session.ResignGame(session.Player1.Id);
+
+            // Assert
+            Assert.Throws<InvalidOperationException>(resignAgain);
+            Assert.Equal(result, game.Result);
+            Assert.Equal((result.Points, 0), (session.Player1.Points, session.Player2.Points));
+        }
+
 		[Fact]
 		public void ResignMatchAfterConcludedGamePreservesGameHistory()
 		{
@@ -968,6 +1030,12 @@ namespace GammonX.Server.Tests.Match
 			Assert.Equal(session.Player2.Id, winner.PlayerId);
 			Assert.Equal(session.Player1.Id, loser.PlayerId);
 			Assert.Equal(player1Record.MatchHistory, player2Record.MatchHistory);
+
+            var parser = new MATParser();
+            var history = parser.ParseMatch(player1Record.MatchHistory);
+            Assert.Equal(gameResult.Points, Assert.Single(history.Games).Points);
+            Assert.Equal(gameResult.Points, history.PointCount(loser.PlayerId));
+            Assert.Equal(7, history.PointCount(winner.PlayerId));
 		}
 
 		[Theory]

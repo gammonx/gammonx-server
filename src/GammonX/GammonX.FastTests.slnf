@@ -1,0 +1,29 @@
+{
+  "solution": {
+    "path": "GammonX.sln",
+    "projects": [
+      "GammonX.Diagnostics\\GammonX.Diagnostics.csproj",
+      "GammonX.DynamoDb\\GammonX.DynamoDb.csproj",
+      "GammonX.DynamoDb.Tests\\GammonX.DynamoDb.Tests.csproj",
+      "GammonX.Engine\\GammonX.Engine.csproj",
+      "GammonX.Engine.Tests\\GammonX.Engine.Tests.csproj",
+      "GammonX.Lambda\\GammonX.Lambda.csproj",
+      "GammonX.Lambda.Tests\\GammonX.Lambda.Tests.csproj",
+      "GammonX.Mars.NN\\GammonX.Mars.NN.csproj",
+      "GammonX.Mars.NN.Tests\\GammonX.Mars.NN.Tests.csproj",
+      "GammonX.Mars.NN.Onnx\\GammonX.Mars.NN.Onnx.csproj",
+      "GammonX.Mars.NN.Onnx.Tests\\GammonX.Mars.NN.Onnx.Tests.csproj",
+      "GammonX.Mars.NN.TorchSharp\\GammonX.Mars.NN.TorchSharp.csproj",
+      "GammonX.Mars.NN.TorchSharp.Tests\\GammonX.Mars.NN.TorchSharp.Tests.csproj",
+      "GammonX.Mars.Server\\GammonX.Mars.Server.csproj",
+      "GammonX.Mars.Server.Tests\\GammonX.Mars.Server.Tests.csproj",
+      "GammonX.Mars.Training\\GammonX.Mars.Training.csproj",
+      "GammonX.Mars.Training.Tests\\GammonX.Mars.Training.Tests.csproj",
+      "GammonX.Models\\GammonX.Models.csproj",
+      "GammonX.Models.Tests\\GammonX.Models.Tests.csproj",
+      "GammonX.Server\\GammonX.Server.csproj",
+      "GammonX.Server.Performance\\GammonX.Server.Performance.csproj",
+      "GammonX.Server.Tests\\GammonX.Server.Tests.csproj"
+    ]
+  }
+}

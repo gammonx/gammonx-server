@@ -82,7 +82,7 @@ create_and_map_sqs_zip_lambda() {
         AWS__AWS_SECRET_ACCESS_KEY=local,
         AWS__DYNAMODB_TABLENAME=GammonX,
         AWS__DYNAMODB_CACHE_TABLENAME=GammonX-Cache,
-        AWS__CACHE_TYPE=DISTRIBUTED
+        AWS__CACHE_TYPE=LOCAL
       }" \
     --zip-file fileb:///tmp/lambdas/lambda.zip \
     --role arn:aws:iam::000000000000:role/lambda-role
@@ -111,7 +111,7 @@ create_api_gateway_zip_lambda() {
       AWS__AWS_SECRET_ACCESS_KEY=local,
       AWS__DYNAMODB_TABLENAME=GammonX,
       AWS__DYNAMODB_CACHE_TABLENAME=GammonX-Cache,
-      AWS__CACHE_TYPE=DISTRIBUTED
+      AWS__CACHE_TYPE=LOCAL
     }" \
     --zip-file fileb:///tmp/lambdas/lambda.zip \
     --query FunctionArn --output text \
@@ -232,6 +232,18 @@ type_id=$(create_api_resource "$api_id" "$variant_id" "{type}")
 
 attach_lambda_to_method "$api_id" "$type_id" "GET" "$lambda_arn"
 attach_lambda_to_method "$api_id" "$games_id" "GET" "$lambda_arn"
+
+player_matches_id=$(create_api_resource "$api_id" "$id_id" "matches")
+attach_lambda_to_method "$api_id" "$player_matches_id" "GET" "$lambda_arn"
+
+# Only the game service reads raw histories and the shared analysis cache.
+matches_id=$(create_api_resource "$api_id" "$root_id" "matches")
+match_id=$(create_api_resource "$api_id" "$matches_id" "{id}")
+history_id=$(create_api_resource "$api_id" "$match_id" "history")
+attach_lambda_to_method "$api_id" "$history_id" "GET" "$lambda_arn" "AWS_IAM"
+analysis_id=$(create_api_resource "$api_id" "$root_id" "analysis")
+analysis_operation_id=$(create_api_resource "$api_id" "$analysis_id" "{operation}")
+attach_lambda_to_method "$api_id" "$analysis_operation_id" "POST" "$lambda_arn" "AWS_IAM"
 
 # the cache routes only accept SigV4-signed requests from the game service (IAM authorization)
 lobby_id=$(create_api_resource "$api_id" "$root_id" "lobby")
