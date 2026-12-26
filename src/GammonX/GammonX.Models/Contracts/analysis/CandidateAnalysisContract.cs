@@ -9,7 +9,8 @@ namespace GammonX.Models.Contracts;
 public sealed class CandidateAnalysisContract
 {
     /// <summary>
-    /// Gets or sets the checker steps of the candidate.
+    /// Gets or sets the checker steps of the candidate in the same orientation as the replay board.
+    /// The game server uses the caller's live coordinates even when the board is omitted.
     /// </summary>
     [DataMember(Name = "moves")]
     public MoveContract[] Moves { get; set; } = [];

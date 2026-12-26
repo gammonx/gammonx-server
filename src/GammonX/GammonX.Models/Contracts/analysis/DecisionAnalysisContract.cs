@@ -29,7 +29,7 @@ public sealed class DecisionAnalysisContract
     public int TurnIndex { get; set; }
 
     /// <summary>
-    /// Gets or sets a value indicating whether the deciding player plays the white checkers.
+    /// Gets or sets a value indicating whether the deciding player occupied the recorded white seat.
     /// </summary>
     [DataMember(Name = "isWhite")]
     public bool IsWhite { get; set; }
@@ -62,7 +62,8 @@ public sealed class DecisionAnalysisContract
     public double? MwcLoss { get; set; }
 
     /// <summary>
-    /// Gets or sets the non-inverted board before the first move of a checker error or blunder.
+    /// Gets or sets the board before the first move of a checker error or blunder.
+    /// Mars returns the recorded position. The game server shows the caller as white.
     /// The played candidate uses the recorded move order on this board.
     /// </summary>
     [DataMember(Name = "boardBefore", EmitDefaultValue = false)]

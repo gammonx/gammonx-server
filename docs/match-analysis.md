@@ -447,6 +447,13 @@ the link from a game-end or match-end event.
 - `playerId` names the caller. It must match the signed-in player (the
   development policy accepts anonymous callers), and the player must have
   played the match.
+- The game server presents `boardBefore` and every candidate's `moves` in
+  the caller's live board orientation. Both players see their own checkers
+  as white. Clients draw the returned coordinates directly, including for
+  moves without a snapshot. The `white` and `black` summaries and decision
+  `isWhite` still identify the recorded seats. The server applies this
+  conversion when building the response, leaving the cached Mars result
+  in its original orientation.
 - **Stored match flow:**
   1. the game server reads the stored history and the match context
      (`GET /matches/{id}/history`), and checks the players before anything

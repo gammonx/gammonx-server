@@ -178,6 +178,62 @@ namespace GammonX.Server.Tests.Controllers
             Assert.Equal(0, mars.AnalysisCount);
         }
 
+        [Theory]
+        [InlineData(GameModus.Backgammon, 4, 5, 7)]
+        [InlineData(GameModus.Plakoto, 4, 5, 7)]
+        [InlineData(GameModus.Fevga, 7, 8, 10)]
+        public async Task BlackReceivesTheLiveBoardAndAllMovesWithoutChangingCachedAnalysis(GameModus modus, int from, int bestTo, int playedTo)
+        {
+            // Arrange
+            var mars = new MarsAnalysisStub();
+            var analysis = CreateMatchAnalysis();
+            var game = analysis.Games[0];
+            game.Modus = modus;
+            var board = new BoardModelContract { Fields = new int[24] };
+            board.Fields[19] = 2;
+            if (modus == GameModus.Plakoto)
+            {
+                board.PinnedFields = new int[24];
+                board.PinnedFields[19] = -1;
+            }
+
+            var decision = game.Decisions[1];
+            decision.Counted = true;
+            decision.Class = DecisionClass.Error;
+            decision.BoardBefore = board;
+            decision.Candidates =
+            [
+                new CandidateAnalysisContract { Moves = [new MoveContract { From = 19, To = modus == GameModus.Fevga ? 20 : 18 }], GameWinProbability = 0.6 },
+                new CandidateAnalysisContract { Moves = [new MoveContract { From = 19, To = modus == GameModus.Fevga ? 22 : 16 }], Played = true, Loss = 0.1 },
+            ];
+            await _cache.SetMatchAsync(_matchId, mars.Version, analysis, TestContext.Current.CancellationToken);
+            await using var factory = CreateFactory(mars, CreateHistory(found: true));
+            using var client = factory.CreateClient();
+
+            // Act
+            using var response = await client.GetAsync(GameRoute(_firstGame, _black), TestContext.Current.CancellationToken);
+            var view = await ReadAsync<GameAnalysisPayload>(response);
+
+            // Assert
+            var replay = Assert.Single(view.Decisions, item => item.BoardBefore != null);
+            Assert.False(replay.IsWhite);
+            Assert.Equal(-2, replay.BoardBefore!.Fields[from]);
+            if (modus == GameModus.Plakoto)
+            {
+                Assert.Equal(1, replay.BoardBefore.PinnedFields![from]);
+            }
+
+            var best = replay.Candidates![0];
+            var played = replay.Candidates[1];
+            Assert.Equal((from, bestTo), (best.Moves[0].From, best.Moves[0].To));
+            Assert.Equal((from, playedTo), (played.Moves[0].From, played.Moves[0].To));
+            Assert.Equal(0.6, best.GameWinProbability);
+            Assert.True(played.Played);
+            Assert.Equal(0.1, played.Loss);
+            Assert.Equal(2, decision.BoardBefore.Fields[19]);
+            Assert.Equal(19, decision.Candidates[0].Moves[0].From);
+        }
+
         [Fact]
         public async Task APollRecoversAMissingLiveJobAndRetriesAfterFailure()
         {
