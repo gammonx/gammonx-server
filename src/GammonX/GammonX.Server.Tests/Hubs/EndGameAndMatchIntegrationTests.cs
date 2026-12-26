@@ -531,7 +531,7 @@ namespace GammonX.Server.Tests.Hubs
             Assert.Equal(2, matchEvents.Count);
             Assert.All(matchEvents, entry =>
             {
-                Assert.Equal($"api/analysis/matches/{matchId}?waitForHistory=true&playerId={entry.PlayerId}", entry.Payload.AnalysisUrl);
+                Assert.Equal($"api/analysis/matches/{matchId}/summary?waitForHistory=true&playerId={entry.PlayerId}", entry.Payload.AnalysisUrl);
                 var ratingUrl = modus == MatchModus.Ranked ? $"players/{entry.PlayerId}/rating/Tavli/CashGame?matchId={matchId}" : null;
                 Assert.Equal(ratingUrl, entry.Payload.RatingUrl);
             });

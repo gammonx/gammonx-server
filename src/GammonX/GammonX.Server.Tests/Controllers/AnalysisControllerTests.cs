@@ -296,9 +296,9 @@ namespace GammonX.Server.Tests.Controllers
             using var client = factory.CreateClient();
 
             // Act
-            var routes = new[] { _white, _black }.Select(player => $"{MatchRoute(player)}&waitForHistory=true");
+            var routes = new[] { _white, _black }.Select(player => $"{MatchSummaryRoute(player)}&waitForHistory=true");
             var responses = await Task.WhenAll(routes.Select(route => client.GetAsync(route, token)));
-            using var stranger = await client.GetAsync($"{MatchRoute(Guid.NewGuid())}&waitForHistory=true", token);
+            using var stranger = await client.GetAsync($"{MatchSummaryRoute(Guid.NewGuid())}&waitForHistory=true", token);
 
             // Assert
             foreach (var response in responses)
@@ -316,6 +316,49 @@ namespace GammonX.Server.Tests.Controllers
         }
 
         [Fact]
+        public async Task PostMatchDetailsWaitForPlayersAndHistoryEvenWhenTheEventSummaryIsReady()
+        {
+            // Arrange
+            var token = TestContext.Current.CancellationToken;
+            var mars = new MarsAnalysisStub();
+            var history = CreateHistory(found: false);
+            var players = history.Players;
+            history.Players = [];
+            var analysis = CreateMatchAnalysis();
+            await _cache.SetEventSummaryAsync(MatchAnalysisViews.ToMatchView(analysis, mars.Version, history), token);
+            mars.EnqueueMatchAnalysis(analysis);
+            await using var factory = CreateFactory(mars, history);
+            using var client = factory.CreateClient();
+            var matchRoute = $"{MatchRoute(_white)}&waitForHistory=true";
+            var gameRoute = $"{GameRoute(_firstGame, _black)}&waitForHistory=true";
+
+            // Act
+            using var matchPending = await client.GetAsync(matchRoute, token);
+            using var gamePending = await client.GetAsync(gameRoute, token);
+            history.Players = players;
+            using var historyPending = await client.GetAsync(gameRoute, token);
+            using var stranger = await client.GetAsync($"{GameRoute(_firstGame, Guid.NewGuid())}&waitForHistory=true", token);
+            history.Data = EncodeHistory();
+            history.Found = true;
+            using var match = await PollUntilReadyAsync(client, matchRoute);
+            using var game = await PollUntilReadyAsync(client, gameRoute);
+
+            // Assert
+            foreach (var response in new[] { matchPending, gamePending, historyPending })
+            {
+                Assert.Equal(HttpStatusCode.Accepted, response.StatusCode);
+                Assert.Equal("ANALYSIS_PENDING", (await ReadAsync<RequestErrorPayload>(response)).Code);
+                Assert.Equal(TimeSpan.FromSeconds(2), response.Headers.RetryAfter?.Delta);
+            }
+
+            Assert.Equal(HttpStatusCode.Forbidden, stranger.StatusCode);
+            Assert.Equal(8.5, (await ReadAsync<MatchAnalysisViewPayload>(match)).WhiteRatingChange);
+            var details = await ReadAsync<GameAnalysisPayload>(game);
+            Assert.NotEmpty(details.Decisions);
+            Assert.All(details.Decisions, decision => Assert.False(decision.IsWhite));
+        }
+
+        [Fact]
         public async Task EventLinksCanWaitForPublicationAndThenUseTheStoredAnalysis()
         {
             // Arrange
@@ -324,7 +367,7 @@ namespace GammonX.Server.Tests.Controllers
             var history = new MatchHistoryResponseContract { MatchId = _matchId };
             await using var factory = CreateFactory(mars, history);
             using var client = factory.CreateClient();
-            var matchRoute = $"{MatchRoute(_white)}&waitForHistory=true";
+            var matchRoute = $"{MatchSummaryRoute(_white)}&waitForHistory=true";
             var gameRoute = $"{GameSummaryRoute(_black)}&waitForHistory=true";
 
             // Act
@@ -476,6 +519,11 @@ namespace GammonX.Server.Tests.Controllers
         private string MatchRoute(Guid playerId)
         {
             return $"/game/api/analysis/matches/{_matchId}?playerId={playerId}";
+        }
+
+        private string MatchSummaryRoute(Guid playerId)
+        {
+            return $"/game/api/analysis/matches/{_matchId}/summary?playerId={playerId}";
         }
 
         private string GameRoute(Guid gameId, Guid playerId)

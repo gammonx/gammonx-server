@@ -58,9 +58,9 @@ namespace GammonX.Server.Controllers
         /// </summary>
         /// <param name="matchId">The analysed match.</param>
         /// <param name="playerId">The calling player; they must have played the match.</param>
-        /// <param name="waitForHistory">Whether to use the event summary and wait for publication on a miss.</param>
+        /// <param name="waitForHistory">Whether to wait for publication of the players and history after match end.</param>
         /// <returns>
-        /// 200 with a <see cref="MatchAnalysisViewPayload"/>; 202 with <c>Retry-After</c> while the analysis runs;
+        /// 200 with a <see cref="MatchAnalysisViewPayload"/>; 202 with <c>Retry-After</c> while publication or analysis is pending;
         /// 403 if the caller is not a player of the match; 404 <c>NO_HISTORY</c> if no history is stored;
         /// 422 <c>INVALID_HISTORY</c> if the history cannot be analysed; 503 <c>ANALYSIS_UNAVAILABLE</c> with
         /// <c>Retry-After</c> on a transient failure.
@@ -68,34 +68,6 @@ namespace GammonX.Server.Controllers
         [HttpGet("matches/{matchId}")]
         public async Task<IActionResult> GetMatchAsync([FromRoute] Guid matchId, [FromQuery] Guid playerId, [FromQuery] bool waitForHistory = false)
         {
-            if (waitForHistory)
-            {
-                if (playerId == Guid.Empty || !HttpContext.IsCaller(playerId))
-                {
-                    return Forbid();
-                }
-
-                var pending = _games.GetPendingMatch(matchId);
-                if (pending != null)
-                {
-                    return playerId == pending.WhiteId || playerId == pending.BlackId
-                        ? Pending(MatchAnalysisService.PendingRetryAfter) : Forbid();
-                }
-
-                var summary = await _games.GetEventSummaryAsync(matchId, HttpContext.RequestAborted);
-                if (summary != null)
-                {
-                    var participant = playerId == summary.White.PlayerId || playerId == summary.Black.PlayerId;
-                    if (!participant || summary.MatchId != matchId)
-                    {
-                        return Forbid();
-                    }
-
-                    var response = new ResponseContract<MatchAnalysisViewPayload>("OK", summary);
-                    return Ok(response);
-                }
-            }
-
             var (failure, ready, history) = await LookupMatchAsync(matchId, playerId, waitForHistory);
             if (failure != null)
             {
@@ -107,19 +79,65 @@ namespace GammonX.Server.Controllers
         }
 
         /// <summary>
+        /// Gets the match summary right after match end: the event view built from the cached games, before the match is stored.
+        /// </summary>
+        /// <remarks>
+        /// The event view has null rating changes. Without an event view the stored match is returned as by <see cref="GetMatchAsync"/>.
+        /// </remarks>
+        /// <param name="matchId">The analysed match.</param>
+        /// <param name="playerId">The calling player; they must have played the match.</param>
+        /// <param name="waitForHistory">Whether to wait for publication of the players and history when no event view exists.</param>
+        /// <returns>
+        /// 200 with a <see cref="MatchAnalysisViewPayload"/>; 202 with <c>Retry-After</c> while the final game job is pending;
+        /// otherwise the answers of <see cref="GetMatchAsync"/>.
+        /// </returns>
+        [HttpGet("matches/{matchId}/summary")]
+        public async Task<IActionResult> GetMatchSummaryAsync([FromRoute] Guid matchId, [FromQuery] Guid playerId,
+            [FromQuery] bool waitForHistory = false)
+        {
+            if (playerId == Guid.Empty || !HttpContext.IsCaller(playerId))
+            {
+                return Forbid();
+            }
+
+            var pending = _games.GetPendingMatch(matchId);
+            if (pending != null)
+            {
+                return playerId == pending.WhiteId || playerId == pending.BlackId
+                    ? Pending(MatchAnalysisService.PendingRetryAfter) : Forbid();
+            }
+
+            var summary = await _games.GetEventSummaryAsync(matchId, HttpContext.RequestAborted);
+            if (summary != null)
+            {
+                var participant = playerId == summary.White.PlayerId || playerId == summary.Black.PlayerId;
+                if (!participant || summary.MatchId != matchId)
+                {
+                    return Forbid();
+                }
+
+                return Ok(new ResponseContract<MatchAnalysisViewPayload>("OK", summary));
+            }
+
+            return await GetMatchAsync(matchId, playerId, waitForHistory);
+        }
+
+        /// <summary>
         /// Gets the analysis of one game: both players' aggregates and the caller's own decisions.
         /// </summary>
         /// <param name="matchId">The analysed match.</param>
         /// <param name="gameId">The game of the match.</param>
         /// <param name="playerId">The calling player; they must have played the match.</param>
+        /// <param name="waitForHistory">Whether to wait for publication of the players and history after match end.</param>
         /// <returns>
         /// 200 with a <see cref="GameAnalysisPayload"/>; 404 <c>GAME_NOT_FOUND</c> if the match has no such game;
         /// otherwise the answers of <see cref="GetMatchAsync"/>.
         /// </returns>
         [HttpGet("matches/{matchId}/games/{gameId}")]
-        public async Task<IActionResult> GetGameAsync([FromRoute] Guid matchId, [FromRoute] Guid gameId, [FromQuery] Guid playerId)
+        public async Task<IActionResult> GetGameAsync([FromRoute] Guid matchId, [FromRoute] Guid gameId,
+            [FromQuery] Guid playerId, [FromQuery] bool waitForHistory = false)
         {
-            return await GetStoredGameAsync(matchId, gameId, playerId, summary: false, waitForHistory: false);
+            return await GetStoredGameAsync(matchId, gameId, playerId, summary: false, waitForHistory);
         }
 
         /// <summary>

@@ -441,6 +441,7 @@ the link from a game-end or match-end event.
 | Route | Answer |
 | --- | --- |
 | `GET api/analysis/matches/{matchId}?playerId=` | `MatchAnalysisViewPayload`: both players' summaries, their rating changes (Ranked only, `null` until the rating is calculated) and the summaries of every game, without decisions |
+| `GET api/analysis/matches/{matchId}/summary?playerId=` | `MatchAnalysisViewPayload` from the match-end event view while it is cached, with `null` rating changes; afterwards the stored match as above |
 | `GET api/analysis/matches/{matchId}/games/{gameId}?playerId=` | `GameAnalysisPayload` with both summaries and only the caller's decisions, including `boardBefore` for their checker errors and blunders |
 | `GET api/analysis/matches/{matchId}/games/{gameId}/summary?playerId=` | `GameAnalysisPayload` with both players' aggregates and an empty `decisions` array, available after the game in all modes |
 
@@ -489,7 +490,7 @@ the link from a game-end or match-end event.
 | Status | Code | When |
 | --- | --- | --- |
 | 200 | `OK` | the analysis is ready |
-| 202 | `ANALYSIS_PENDING` | analysis is queued or running, or an event link is waiting for match history; `Retry-After: 2` |
+| 202 | `ANALYSIS_PENDING` | analysis is queued or running, or a `waitForHistory=true` request is waiting for match history; `Retry-After: 2` |
 | 403 | | the caller is not the signed-in player or did not play the match |
 | 404 | `NO_HISTORY` | no history is stored for the match |
 | 404 | `GAME_NOT_FOUND` | the requested game is missing or unfinished |
@@ -525,13 +526,21 @@ window for an unavailable service or delayed history publication.
   context and ordered round results before retiring the session. After the
   final game job, the worker reads the versioned games in parallel and
   checks each result against the snapshot. It caches the decision-free
-  match view for five minutes. A participant following the event link
-  (`waitForHistory=true`) can receive this view before storage publication.
+  match view for five minutes. The event link points at the match
+  `/summary` route, which returns this view before storage publication.
   A poll on the producing server returns `202` while the job is pending.
   Another server can serve the completed view from the distributed cache.
   The event view contains the grading version at completion and null
   rating changes. Ranked players can poll [ratingUrl](dynamodb-storage-table.md#rating-change-url)
-  independently or open the stored match without `waitForHistory`.
+  independently or open the match route, which never serves the event view.
+- **`waitForHistory=true`** only makes a route wait: while the players or
+  the history of a just-ended match are not yet stored, it answers `202`
+  with `Retry-After` instead of `403` or `404 NO_HISTORY`. Full analysis
+  opened from the match-end screen sends it on the match route and the
+  individual game route (without `/summary`, to receive the caller's
+  decisions). Keep the same query when polling. Requests from the history
+  list omit it, so a match without history answers `404` instead of
+  polling forever.
 - If a game is unavailable or the event view has expired, the link uses
   the stored match flow. Early polls can return `202` while the match and
   its players are being published. This recovery requires a configured

@@ -111,7 +111,7 @@ namespace GammonX.Server.Services
 
             QueueGameAnalysis(match, game.Id, matchEnded);
             return matchEnded
-                ? $"api/analysis/matches/{match.Id}?waitForHistory=true"
+                ? $"api/analysis/matches/{match.Id}/summary?waitForHistory=true"
                 : $"api/analysis/matches/{match.Id}/games/{game.Id}/summary?waitForHistory=true";
         }
 
