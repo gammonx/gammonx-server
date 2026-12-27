@@ -7,22 +7,19 @@ using GammonX.Mars.NN;
 using GammonX.Mars.NN.Features;
 using GammonX.Mars.NN.Models;
 using GammonX.Mars.NN.Services;
-using GammonX.Mars.Training.Generator;
+using GammonX.Mars.Training.Sidecars;
 using GammonX.Models.Enums;
 
-namespace GammonX.Mars.Training.Gen15;
+namespace GammonX.Mars.Training.Generator;
 
-internal sealed record Candidate(string Id, int[][] Moves, bool Terminal, float[] Features,
-    int HardRank, double Hard, float[] Raw, int ExpertRank, double Expert, float[] Target);
-
-internal sealed record Decision(int Game, int Turn, string Before, bool White, int[] Roll, string Phase,
-    int Legal, int Duplicates, double Gap, string Reason, double SearchMs, Candidate[] Candidates, int Winner)
-{
-    internal double Regret => Candidates.Length == 0 ? 0 : Candidates[Winner].Expert - Candidates[0].Expert;
-}
-
-internal sealed class DecisionObserver(int game, INeuralEvalService net, Search search, Func<int, float> auditRoll,
-    Action<Decision> record)
+/// <summary>Observes an independent search without changing the self-play move.</summary>
+/// <param name="game">Source game ordinal.</param>
+/// <param name="net">Frozen network used by the game.</param>
+/// <param name="search">Selection and tie settings.</param>
+/// <param name="auditRoll">Deterministic audit draw for an eligible turn.</param>
+/// <param name="record">Receives the decision snapshot.</param>
+internal sealed class SearchDecisionObserver(int game, INeuralEvalService net, SearchPolicyOptions search, Func<int, float> auditRoll,
+    Action<SearchDecision> record)
 {
     private readonly RaceFeature _race = new();
     private readonly IBoardService _boards = BoardServiceFactory.Create(GameModus.Backgammon);
@@ -34,6 +31,15 @@ internal sealed class DecisionObserver(int game, INeuralEvalService net, Search 
         FullSearchAuditProbability = (float)search.AuditProbability
     };
 
+    /// <summary>Evaluates selected moves on board copies before the game advances.</summary>
+    /// <param name="board">Position on roll.</param>
+    /// <param name="evaluation">Evaluation service for the mover.</param>
+    /// <param name="white">Whether White is on roll.</param>
+    /// <param name="turn">Absolute turn number.</param>
+    /// <param name="roll">Expanded dice.</param>
+    /// <param name="hard">One-ply results ranked by equity.</param>
+    /// <param name="token">Cancels the search.</param>
+    /// <returns>A task completing after recording the decision.</returns>
     internal async Task ObserveAsync(IBoardModel board, IFeatureEvalService evaluation, bool white, int turn,
         int[] roll, FinalEvalResultModels hard, CancellationToken token)
     {
@@ -80,7 +86,7 @@ internal sealed class DecisionObserver(int game, INeuralEvalService net, Search 
         // Expert order may differ. Join by the resulting board, never rank.
         var targets = expert.Select((item, i) => (item, rank: i + 1)).ToDictionary(
             x => PositionId.Encode(Apply(x.item), !white));
-        var candidates = new Candidate[expert.Count];
+        var candidates = new SearchCandidate[expert.Count];
         for (int i = 0; i < candidates.Length; i++)
         {
             var raw = hard[i];
@@ -94,7 +100,7 @@ internal sealed class DecisionObserver(int game, INeuralEvalService net, Search 
             var features = net.ExtractFeatures(raw.EvalResult, after, white);
             var moves = raw.MoveSequence.Moves.Select(m => new[] { m.From, m.To }).ToArray();
             bool terminal = after.BearOffCountWhite == after.WinConditionCount || after.BearOffCountBlack == after.WinConditionCount;
-            var candidate = new Candidate(id, moves, terminal, features, i + 1, raw.Equity,
+            var candidate = new SearchCandidate(id, moves, terminal, features, i + 1, raw.Equity,
                 raw.Prediction ?? throw new InvalidDataException("Missing Hard prediction."), teacher.rank, teacher.item.Equity,
                 teacher.item.Prediction ?? throw new InvalidDataException("Missing Expert prediction."));
             Check(candidate);
@@ -115,14 +121,18 @@ internal sealed class DecisionObserver(int game, INeuralEvalService net, Search 
             return copy;
         }
 
-        void Save(string reason, double ms, Candidate[] rows, int winner)
+        void Save(string reason, double ms, SearchCandidate[] rows, int winner)
         {
-            var decision = new Decision(game, turn, before, white, [.. roll], phase, hard.Count, duplicates, gap, reason, ms, rows, winner);
+            var decision = new SearchDecision(game, turn, before, white, [.. roll], phase, hard.Count, duplicates, gap, reason, ms, rows, winner);
             record(decision);
         }
     }
 
-    internal static int Best(ReadOnlySpan<Candidate> rows, double tolerance)
+    /// <summary>Prefers the original winner within tolerance, then the smallest tied Position ID.</summary>
+    /// <param name="rows">Nonempty alternatives in one-ply rank order.</param>
+    /// <param name="tolerance">Maximum deficit considered a tie.</param>
+    /// <returns>Zero-based index of the selected alternative.</returns>
+    internal static int Best(ReadOnlySpan<SearchCandidate> rows, double tolerance)
     {
         double max = rows[0].Expert;
         foreach (var row in rows)
@@ -147,7 +157,9 @@ internal sealed class DecisionObserver(int game, INeuralEvalService net, Search 
         return best;
     }
 
-    internal static void Check(Candidate candidate)
+    /// <summary>Checks feature dimensions, cumulative probabilities and equity agreement.</summary>
+    /// <param name="candidate">Searched afterstate to validate.</param>
+    internal static void Check(SearchCandidate candidate)
     {
         if (candidate.Features.Length != 216 || candidate.Features.Any(v => !float.IsFinite(v)))
         {

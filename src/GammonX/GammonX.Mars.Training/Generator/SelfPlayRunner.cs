@@ -5,7 +5,6 @@ using GammonX.Engine.Services;
 using GammonX.Mars.NN.Models;
 using GammonX.Mars.NN.Services;
 
-using GammonX.Mars.Training.Gen15;
 using GammonX.Mars.Training.Sidecars;
 using GammonX.Mars.Training.Validation;
 
@@ -336,6 +335,26 @@ namespace GammonX.Mars.Training.Generator
                 _searchDecisions);
         }
 
+        /// <summary>Observes a turn before applying the chosen move. The live board must remain unchanged.</summary>
+        /// <param name="board">Current board, valid only during this callback.</param>
+        /// <param name="evaluation">Active evaluation service.</param>
+        /// <param name="white">Whether White moves.</param>
+        /// <param name="turn">Absolute turn number.</param>
+        /// <param name="roll">Expanded dice.</param>
+        /// <param name="results">Ranked moves with unique end boards.</param>
+        /// <param name="token">Cancels observation.</param>
+        /// <returns>A task that finishes before play resumes.</returns>
+        internal delegate Task DecisionObserver(IBoardModel board, IFeatureEvalService evaluation, bool white,
+            int turn, int[] roll, FinalEvalResultModels results, CancellationToken token);
+
+        /// <summary>Plays one greedy Backgammon game with optional decision analysis.</summary>
+        /// <param name="model">Evaluator for both players.</param>
+        /// <param name="dice">Game dice stream.</param>
+        /// <param name="whiteStarts">Whether White takes the first turn.</param>
+        /// <param name="observeAfterstate">Receives each played nonterminal board.</param>
+        /// <param name="observer">Optional analysis before applying a move or passing.</param>
+        /// <param name="cancellationToken">Cancels play and analysis.</param>
+        /// <returns>A task completing when the game ends or reaches its turn limit.</returns>
         internal static async Task PlayCaptureGameAsync(SelfPlayEntry model, IDiceService dice, bool whiteStarts,
             Action<IBoardModel, bool, int> observeAfterstate, DecisionObserver? observer = null,
             CancellationToken cancellationToken = default)
@@ -397,7 +416,7 @@ namespace GammonX.Mars.Training.Generator
 
                 if (observer != null)
                 {
-                    await observer.ObserveAsync(board, activeEvalService, isWhite, turnCount, rolls, moveSequences, cancellationToken);
+                    await observer(board, activeEvalService, isWhite, turnCount, rolls, moveSequences, cancellationToken);
                 }
 
                 if (moveSequences.Count != 0)

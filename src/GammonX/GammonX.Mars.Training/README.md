@@ -162,10 +162,11 @@ Copy [diagnose-mars.sh](../../../scripts/diagnose-mars.sh) beside the Linux exec
 
 Check dump collection on the target machine before a long run. Start a separate test instance with the launcher and leave it at the initial mode selection prompt. From another terminal, find the PID in that instance's `host.txt`, verify it with `ps -p PID -o pid,args`, and run `kill -s SEGV PID` with that PID to deliberately crash the idle test instance. Confirm that a nonempty `mars-*.dmp` appears and review `createdump.log`. This test must use an idle instance so it cannot interrupt data generation. Full dumps contain process memory and may be large. Keep them private.
 
-## Gen15 batch execution
+## Search diagnostics in batch mode
 
-- On the Linux training host set `MARS_REMOTE_RUN=1` and run `./GammonX.Mars.Training gen15 --plan /absolute/plan.json --run /absolute/run --stage validate`.
-- Use the training repository's gen15 v2 plan and matching checkpoint plus appended metadata. Keep the release directory layout.
-- Use one run folder per binary and plan. Validation checks hashes and a 216-input prediction. A lock excludes other writers. A changed identity or unverified report fails closed.
-- Set a process timeout within the session budget. Ctrl+C requests cancellation. Check exit status and the stage completion marker.
-- The optional decision observer scores cloned candidate boards with Expert, joins them to Hard by Position ID and leaves greedy play unchanged. It records mover-perspective predictions for both winners and all other searched moves.
+- Run `./GammonX.Mars.Training search --plan /path/plan.json --run /path/run --stage validate`. Without arguments the menu remains available.
+- Supply a v2 search plan with a nonempty experiment name, Backgammon checkpoint path relative to the plan, SHA-256 digests, resource limits, independent seeds and search options.
+- When `execution.remoteConsoleOnly` is true, set `MARS_REMOTE_RUN=1` on the designated host. The launcher verifies the host. The flag is an operator safeguard.
+- Validation checks the checkpoint and appended metadata against the expected cumulative architecture B model and runs a 216-feature prediction.
+- Use one run directory per binary and plan. A lock prevents concurrent changes. Check the exit code and stage completion marker. Ctrl+C requests cancellation.
+- A decision observer can score alternative boards before the move is played. It matches Expert evaluations by Position ID without changing the original ranked moves or TD labels.

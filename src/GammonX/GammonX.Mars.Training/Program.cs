@@ -5,6 +5,7 @@ using GammonX.Mars.NN.TorchSharp.Nets;
 using GammonX.Mars.NN.TorchSharp.Services;
 
 using GammonX.Mars.Training;
+using GammonX.Mars.Training.Batch;
 using GammonX.Mars.Training.Tournament;
 using GammonX.Mars.Training.Data;
 using GammonX.Mars.Training.Generator;
@@ -19,9 +20,9 @@ using System.Globalization;
 
 using static TorchSharp.torch;
 
-if (args.Length > 0 && args[0] == "gen15")
+if (args.Length > 0 && args[0] == "search")
 {
-    Environment.ExitCode = await GammonX.Mars.Training.Gen15.BatchCommand.RunAsync(args);
+    Environment.ExitCode = await SearchBatchCommand.RunAsync(args);
     return;
 }
 
