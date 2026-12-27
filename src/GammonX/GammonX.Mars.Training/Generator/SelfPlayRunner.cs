@@ -5,6 +5,7 @@ using GammonX.Engine.Services;
 using GammonX.Mars.NN.Models;
 using GammonX.Mars.NN.Services;
 
+using GammonX.Mars.Training.Gen15;
 using GammonX.Mars.Training.Sidecars;
 using GammonX.Mars.Training.Validation;
 
@@ -336,13 +337,14 @@ namespace GammonX.Mars.Training.Generator
         }
 
         internal static async Task PlayCaptureGameAsync(SelfPlayEntry model, IDiceService dice, bool whiteStarts,
-            Action<IBoardModel, bool, int> observeAfterstate)
+            Action<IBoardModel, bool, int> observeAfterstate, DecisionObserver? observer = null,
+            CancellationToken cancellationToken = default)
         {
             var service = BoardServiceFactory.Create(GameModus.Backgammon);
             var board = service.CreateBoard();
             var weights = GammonX.Mars.NN.EvalWeights.GetContactWeights(board.Modus);
             await PlayTurnsAsync(board, service, whiteStarts, 0, dice, weights,
-                model, null, whiteStarts, null, observeAfterstate);
+                model, null, whiteStarts, null, observeAfterstate, cancellationToken, observer);
         }
 
         private static async Task<(int TurnCount, GameResult WinnerResult, GameResult LoserResult, bool WhiteWon)> PlayTurnsAsync(
@@ -357,7 +359,8 @@ namespace GammonX.Mars.Training.Generator
             bool modelAWhite,
             SelfPlayRunner? training,
             Action<IBoardModel, bool, int>? observeAfterstate = null,
-            CancellationToken cancellationToken = default)
+            CancellationToken cancellationToken = default,
+            DecisionObserver? observer = null)
         {
             var modelAEvalService = FeatureEvalServiceFactory.Create(board.Modus, entryA?.EvalService!);
             var modelBEvalService = entryB?.EvalService == null ? null : FeatureEvalServiceFactory.Create(board.Modus, entryB.EvalService);
@@ -391,6 +394,11 @@ namespace GammonX.Mars.Training.Generator
                     ContactWeights = contactWeights,
                     TurnNumber = turnCount,
                 }, cancellationToken);
+
+                if (observer != null)
+                {
+                    await observer.ObserveAsync(board, activeEvalService, isWhite, turnCount, rolls, moveSequences, cancellationToken);
+                }
 
                 if (moveSequences.Count != 0)
                 {

@@ -168,3 +168,4 @@ Check dump collection on the target machine before a long run. Start a separate 
 - Use the training repository's gen15 v2 plan and matching checkpoint plus appended metadata. Keep the release directory layout.
 - Use one run folder per binary and plan. Validation checks hashes and a 216-input prediction. A lock excludes other writers. A changed identity or unverified report fails closed.
 - Set a process timeout within the session budget. Ctrl+C requests cancellation. Check exit status and the stage completion marker.
+- The optional decision observer scores cloned candidate boards with Expert, joins them to Hard by Position ID and leaves greedy play unchanged. It records mover-perspective predictions for both winners and all other searched moves.
