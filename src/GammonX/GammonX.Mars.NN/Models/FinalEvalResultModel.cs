@@ -91,6 +91,12 @@ namespace GammonX.Mars.NN.Models
         /// </summary>
         public NormalizedEvalResultModel EvalResult { get; }
 
+        /// <summary>
+        /// Gets the match winning chance of the moving player after the move sequence, or <c>null</c> when the
+        /// candidates were evaluated without a match score (money play).
+        /// </summary>
+        public double? MatchEquity { get; internal set; }
+
         public FinalEvalResultModel(
             double equity,
             float[]? prediction,

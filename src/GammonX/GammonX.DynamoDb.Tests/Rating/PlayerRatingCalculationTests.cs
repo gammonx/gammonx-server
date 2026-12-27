@@ -43,6 +43,30 @@ namespace GammonX.DynamoDb.Tests.Rating
             Assert.Equal(1200, stronger.Loser.Period.PlayerRating);
         }
 
+        [Fact]
+        public async Task PeriodsKeepTheRatingTheMatchProduced()
+        {
+            // Arrange.
+            var winner = ItemFactory.CreatePlayer();
+            var loser = ItemFactory.CreatePlayer();
+            var matchId = Guid.NewGuid();
+            var wonMatch = ItemFactory.CreateMatch(matchId, winner, MatchResult.Won, MatchVariant.Backgammon, MatchModus.Ranked, MatchType.SevenPointGame);
+            var lostMatch = ItemFactory.CreateMatch(matchId, loser, MatchResult.Lost, MatchVariant.Backgammon, MatchModus.Ranked, MatchType.SevenPointGame);
+            var repo = new Mock<IDynamoDbRepository>();
+            repo.Setup(r => r.GetItemsConsistentlyAsync<PlayerRatingItem>(It.IsAny<Guid>(), It.IsAny<string>()))
+                .ReturnsAsync(Array.Empty<PlayerRatingItem>());
+
+            // Act.
+            var pair = await repo.Object.CalculateMatchRatingsAsync(wonMatch, lostMatch);
+
+            // Assert.
+            Assert.Equal(pair.Winner.Rating.Rating, pair.Winner.Period.PostMatchRating);
+            Assert.Equal(pair.Winner.Rating.RatingDeviation, pair.Winner.Period.PostMatchRatingDeviation);
+            Assert.Equal(pair.Loser.Rating.Rating, pair.Loser.Period.PostMatchRating);
+            Assert.True(pair.Winner.Period.PostMatchRating > pair.Winner.Period.PlayerRating);
+            Assert.True(pair.Loser.Period.PostMatchRating < pair.Loser.Period.PlayerRating);
+        }
+
         [Theory]
         [InlineData(-1d)]
         [InlineData(0d)]

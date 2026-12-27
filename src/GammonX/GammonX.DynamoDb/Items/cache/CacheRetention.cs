@@ -30,6 +30,11 @@ internal static class CacheRetention
     internal static TimeSpan Sessions { get; } = TimeSpan.FromDays(7);
 
     /// <summary>
+    /// Gets how long a cached match analysis is kept after it was written.
+    /// </summary>
+    internal static TimeSpan Analyses { get; } = TimeSpan.FromDays(1);
+
+    /// <summary>
     /// Adds the TTL attribute to the item written by <paramref name="write"/>.
     /// </summary>
     /// <param name="write">A transaction write that puts an item.</param>

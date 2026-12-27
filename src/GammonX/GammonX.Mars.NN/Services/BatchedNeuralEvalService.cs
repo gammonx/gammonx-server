@@ -114,6 +114,11 @@ namespace GammonX.Mars.NN.Services
         // <inheritdoc />
         public int MaxBatchSize { get; }
 
+        /// <summary>
+        /// Gets the metadata of the served net, for example its name for analysis versions.
+        /// </summary>
+        public NetModelMetadata Metadata => _backend.Metadata;
+
         // <inheritdoc />
         public async Task<float[][]> PredictBatchAsync(float[][] features, CancellationToken cancellationToken)
         {

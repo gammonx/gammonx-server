@@ -52,6 +52,17 @@ namespace GammonX.Mars.NN.Models
             _ => throw new ArgumentException("Expected one, three, or five outcome heads.", nameof(predictions))
         };
 
+        /// <summary>
+        /// Converts network outputs of one side into the canonical outcome probabilities of the other side.
+        /// </summary>
+        /// <param name="predictions">Neural net probability predictions with one, three or five heads.</param>
+        /// <returns>The canonical predictions (pWin, gWin, bgWin, gLose, bgLose) of the other side.</returns>
+        public static float[] InvertPerspective(ReadOnlySpan<float> predictions)
+        {
+            var canonical = ToCanonical(predictions);
+            return [1f - canonical[0], canonical[3], canonical[4], canonical[1], canonical[2]];
+        }
+
         public GameOutcomeModel(float[] netPredictions)
         {
             ArgumentNullException.ThrowIfNull(netPredictions);

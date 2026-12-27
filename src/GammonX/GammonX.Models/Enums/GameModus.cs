@@ -14,15 +14,15 @@
         /// </summary>
         Tavla = 1,
         /// <summary>
-        /// Represents the first game type of a Tavlia match.
+        /// Represents the first game type of a Tavli match.
         /// </summary>
         Portes = 2,
         /// <summary>
-        /// Represents the second game type of a Tavlia match.
+        /// Represents the second game type of a Tavli match.
         /// </summary>
         Plakoto = 3,
         /// <summary>
-        /// Represents the third game type of a Tavlia match.
+        /// Represents the third game type of a Tavli match.
         /// </summary>
         Fevga = 4,
         /// <summary>

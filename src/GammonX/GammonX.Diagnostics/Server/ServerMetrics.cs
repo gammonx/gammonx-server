@@ -12,6 +12,10 @@ internal static class ServerMetrics
     internal const string MeterName = "GammonX.Server";
 
     private static readonly Meter Meter = new(MeterName);
+    internal static readonly Histogram<double> AnalysisQueueWait = Meter.CreateHistogram<double>("gammonx.server.analysis.queue.wait", "ms");
+    internal static readonly Counter<long> AnalysisDeferred = Meter.CreateCounter<long>("gammonx.server.analysis.deferred", "{game}");
+    internal static readonly Counter<long> AnalysisRejected = Meter.CreateCounter<long>("gammonx.server.analysis.rejected", "{game}");
+    internal static readonly Counter<long> AnalysisMisses = Meter.CreateCounter<long>("gammonx.server.analysis.missing", "{game}");
     internal static readonly Histogram<double> CommandDuration = Meter.CreateHistogram<double>("gammonx.server.command.duration", "ms");
     internal static readonly Histogram<double> MoveGenerationDuration = Meter.CreateHistogram<double>("gammonx.server.moves.duration", "ms");
     internal static readonly Histogram<long> SequenceCount = Meter.CreateHistogram<long>("gammonx.server.moves.sequences", "{sequence}");

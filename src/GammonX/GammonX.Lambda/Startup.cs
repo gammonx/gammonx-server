@@ -53,6 +53,8 @@ namespace GammonX.Lambda
             services.AddKeyedTransient<ICacheRepository, SessionRepository>(typeof(SessionCommands));
             services.AddKeyedTransient<IApiLambdaHandler, SessionHandler>(typeof(SessionHandler));
 			services.AddKeyedTransient<IApiLambdaHandler, LobbyHandler>(typeof(LobbyHandler));
+			services.AddKeyedTransient<ICacheRepository, AnalysisCacheRepository>(typeof(AnalysisCommands));
+			services.AddKeyedTransient<IApiLambdaHandler, AnalysisHandler>(typeof(AnalysisHandler));
 		}
 
 		public static IServiceProvider Configure()
@@ -97,7 +99,7 @@ namespace GammonX.Lambda
 			services.AddKeyedTransient<ISqsLambdaHandler, PlayerStatsUpdatedHandler>(LambdaFunctions.PlayerStatsUpdatedFunc);
 			services.AddKeyedTransient<ISqsLambdaHandler, PlayerCreatedHandler>(LambdaFunctions.PlayerCreatedFunc);
 
-			// The lobby and session routes serve the DISTRIBUTED game service only. Without them the routes return 404.
+			// The lobby, session and analysis cache routes serve the DISTRIBUTED game service only. Without them the routes return 404.
 			var awsConfig = configuration.GetSection("AWS");
 			var dynamoDbOptions = awsConfig.Get<DynamoDbOptions>() ?? new DynamoDbOptions();
 			if (dynamoDbOptions.IsDistributedCache)
@@ -107,6 +109,8 @@ namespace GammonX.Lambda
 
 			services.AddKeyedTransient<IApiLambdaHandler, GetPlayerRatingHandler>(typeof(GetPlayerRatingHandler));
 			services.AddKeyedTransient<IApiLambdaHandler, GetPlayerGamesHandler>(typeof(GetPlayerGamesHandler));
+			services.AddKeyedTransient<IApiLambdaHandler, GetPlayerMatchesHandler>(typeof(GetPlayerMatchesHandler));
+			services.AddKeyedTransient<IApiLambdaHandler, GetMatchHistoryHandler>(typeof(GetMatchHistoryHandler));
 			services.AddKeyedTransient<IApiLambdaHandler, AuthConfigHandler>(typeof(AuthConfigHandler));
 			// -------------------------------------------------------------------------------
 			// DATABASE SETUP

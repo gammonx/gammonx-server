@@ -55,6 +55,32 @@ namespace GammonX.Server.Tests.Controllers
 			GC.SuppressFinalize(this);
 		}
 
+		[Theory]
+		[InlineData("http://localhost:8081", true)]
+		[InlineData("https://other.example", false)]
+		public async Task JoinPreflightOnlyAllowsLocalExpoOrigins(string origin, bool allowed)
+		{
+			// Arrange
+			using var client = _factory.CreateClient();
+			using var request = new HttpRequestMessage(HttpMethod.Options, "/game/api/matches/join");
+			request.Headers.Add("Origin", origin);
+			request.Headers.Add("Access-Control-Request-Method", "POST");
+			request.Headers.Add("Access-Control-Request-Headers", "content-type");
+
+			// Act
+			using var response = await client.SendAsync(request, TestContext.Current.CancellationToken);
+
+			// Assert
+			Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
+			Assert.Equal(allowed, response.Headers.Contains("Access-Control-Allow-Origin"));
+			if (allowed)
+			{
+				Assert.Equal(origin, Assert.Single(response.Headers.GetValues("Access-Control-Allow-Origin")));
+				Assert.Contains("POST", response.Headers.GetValues("Access-Control-Allow-Methods").Single());
+				Assert.Contains("Content-Type", response.Headers.GetValues("Access-Control-Allow-Headers").Single());
+			}
+		}
+
 		[Fact]
 		public async Task ControllerRequestsWakeTheWorkersButHealthChecksDoNot()
 		{

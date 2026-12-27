@@ -7,11 +7,9 @@ the handoff to the SignalR match hub. It describes both matchmaking providers:
 
 The distributed provider stores tickets, player reservations, and pre-start
 lobbies in the DynamoDB cache table through the Lambda API. Ratings still come
-from the existing storage repository. Selecting distributed matchmaking does
-not make SignalR connections or group delivery distributed; see the
-[connection and disconnect guide](./disconnect.md), the
-[cache-table schema](./dynamodb-cache-table.md), and the
-[stateless implementation notes](./poc/stateless-implementation.md).
+from the existing storage repository. SignalR connections and group delivery
+remain local to each server. See the [connection and disconnect guide](./disconnect.md)
+and the [cache-table schema](./dynamodb-cache-table.md).
 
 `DISTRIBUTED` requires `REPOSITORY__BASEURL` to point at the API Gateway stage
 that serves the `lobby` and `session` routes. That Lambda only serves them with
@@ -271,6 +269,18 @@ Local cleanup removes lobby/session state and reservations from memory.
 Distributed cleanup retires the lobby, releases reservations, and removes its
 durable deadlines in one transaction. The transaction checks the session
 revision to preserve a concurrently started match.
+
+### Analysis links after play
+
+Once a game has concluded, its result is final. Between rounds the allowed
+commands are `StartGame` and `ResignMatch`. A repeated `ResignGame` is rejected.
+
+End events without a concluded game omit the analysis link.
+The `game-ended` event carries `analysisUrl` for the completed game's summary.
+The `match-ended` event carries `analysisUrl` for the match summary, including
+the final game's aggregates. The server sends each player their own link in
+`EventMatchStatePayload`. Ranked match-end events also carry `ratingUrl` for
+independent rating polling. See the [analysis polling contract](match-analysis.md#after-a-game-or-match-ends).
 
 ## Local and Distributed Differences
 

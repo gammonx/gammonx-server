@@ -14,14 +14,34 @@ namespace GammonX.Models.History
 		HistoryFormat Format { get; }
 
 		/// <summary>
+		/// Gets the id of the game.
+		/// </summary>
+		Guid Id { get; }
+
+		/// <summary>
+		/// Gets the id of the player who plays the white checkers.
+		/// </summary>
+		Guid Player1Id { get; }
+
+		/// <summary>
+		/// Gets the id of the player who plays the black checkers.
+		/// </summary>
+		Guid Player2Id { get; }
+
+		/// <summary>
 		/// Gets the player id of the game winner.
 		/// </summary>
 		Guid Winner { get; }
 
 		/// <summary>
-		/// Gets the amount of points awared to the winner.
+		/// Gets the amount of points awarded to the winner.
 		/// </summary>
 		int Points { get; }
+
+		/// <summary>
+		/// Gets whether play ended while the final roll still had legal moves.
+		/// </summary>
+		bool InterruptedTurn { get; }
 
 		/// <summary>
 		/// Gets the date time when the game started.

@@ -40,6 +40,8 @@ namespace GammonX.Server.Models
 		// <inheritdoc />
 		public HistoryFormat Format => HistoryFormat.MAT;
 
+		private bool InterruptedTurn { get; init; }
+
 		private GameHistoryImpl()
 		{
 			BoardHistory = BoardHistoryFactory.CreateEmpty();
@@ -62,6 +64,8 @@ namespace GammonX.Server.Models
 				WinnerPlayerId = winnerPlayerId,
 				StartedAt = model.StartedAt ?? throw new InvalidOperationException("Cannot create history for a game that has not started."),
 				EndedAt = model.EndedAt ?? throw new InvalidOperationException("Cannot create history for a game that has not ended."),
+				InterruptedTurn = model.Result.WinnerResult == GameResult.Resign && model.DiceRolls.Count > 0
+					&& model.CanMove(model.ActivePlayer == player1),
 				BoardHistory = model.BoardModel.History
 			};
 		}
@@ -81,6 +85,10 @@ namespace GammonX.Server.Models
 			stringBuilder.AppendLine($";[Points '{Points}']");
 			stringBuilder.AppendLine($";[Started At '{DateTimeHelper.FormatUtc(StartedAt)}']");
 			stringBuilder.AppendLine($";[Ended At '{DateTimeHelper.FormatUtc(EndedAt)}']");
+			if (InterruptedTurn)
+			{
+				stringBuilder.AppendLine(";[Interrupted Turn 'true']");
+			}
 			foreach (var historyEvent in  BoardHistory.Events.Reverse())
 			{
 				stringBuilder.AppendLine(historyEvent.ToString());

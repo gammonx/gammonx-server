@@ -2,8 +2,6 @@
 
 using GammonX.Mars.NN.Models;
 
-using GammonX.Models.Enums;
-
 namespace GammonX.Mars.NN.Services
 {
     /// <summary>
@@ -12,13 +10,17 @@ namespace GammonX.Mars.NN.Services
     public interface IFeatureEvalService
     {
         /// <summary>
-        /// Evaluates the cube decision for the match state in <see cref="FeatureEvalOptions.EvalCubeRequest"/>.
+        /// Evaluates the cube decisions for the match state in <see cref="FeatureEvalOptions.EvalCubeRequest"/>.
         /// </summary>
+        /// <remarks>
+        /// The offer is evaluated with the player on roll, the response with the opponent on roll. A player without
+        /// access to the cube is never advised to double.
+        /// </remarks>
         /// <param name="options">Evaluation options.</param>
-        /// <returns>Cube actions to take based on the evaluation.</returns>
         /// <param name="cancellationToken">Cancels evaluation without returning a partial result.</param>
+        /// <returns>The recommended cube actions and the match winning chances they are based on.</returns>
         /// <exception cref="OperationCanceledException">The cancellation token was cancelled.</exception>
-        Task<(CubeAction ShouldOffer, CubeAction ShouldTake)> EvalCubeAsync(FeatureEvalOptions options, CancellationToken cancellationToken);
+        Task<CubeEvalResultModel> EvalCubeAsync(FeatureEvalOptions options, CancellationToken cancellationToken);
 
         /// <summary>
         /// Calculates a rating for the board state in <see cref="FeatureEvalOptions.EvalBoardRequest"/> based on weights in <see cref="FeatureEvalOptions.ContactWeights"/>.

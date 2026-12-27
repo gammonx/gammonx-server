@@ -121,22 +121,24 @@ if (botServiceOptions != null && !string.IsNullOrEmpty(botServiceOptions.MARS))
         new MarsBotService(sp.GetRequiredService<MarsClient>()));
 }
 // -------------------------------------------------------------------------------
+// MATCH ANALYSIS SETUP
+// -------------------------------------------------------------------------------
+builder.Services.AddAnalysisServices(builder.Configuration);
+// -------------------------------------------------------------------------------
 // AUTHENTICATION + AUTHORIZATION SETUP
 // -------------------------------------------------------------------------------
 builder.Services.AddAuthenticationConfig();
 // -------------------------------------------------------------------------------
 // CORS SETUP
 // -------------------------------------------------------------------------------
-builder.Services.AddCors(options =>
+if (isDevelopment)
 {
-    options.AddDefaultPolicy(policy =>
-    {
-        policy
-            .AllowAnyOrigin()
-            .AllowAnyMethod()
-            .AllowAnyHeader();
-    });
-});
+    builder.Services.AddCors(options => options.AddDefaultPolicy(policy => policy
+        .WithOrigins("http://localhost:8081", "http://127.0.0.1:8081")
+        .WithMethods("GET", "POST")
+        .WithHeaders("Content-Type", "Authorization")
+        .WithExposedHeaders("Retry-After")));
+}
 // -------------------------------------------------------------------------------
 // CORE SETUP
 // -------------------------------------------------------------------------------
@@ -203,6 +205,11 @@ app.Use((context, next) =>
 // APP CONFIGURATION
 // -------------------------------------------------------------------------------
 app.UseHttpsRedirection();
+if (app.Environment.IsDevelopment())
+{
+    // Expo Web sends an OPTIONS preflight before JSON requests, without a player token.
+    app.UseCors();
+}
 app.UseAuthentication();
 app.UseAuthorization();
 app.MapHub<MatchLobbyHub>("/matchhub");
@@ -214,6 +221,7 @@ Log.Information("ASPNETCORE LOGLEVEL: {AspNetCoreLogLevel}", Environment.GetEnvi
 Log.Information("WILDBG BOT SERVICE URL: {BotServiceUrl}", Environment.GetEnvironmentVariable("BOT_SERVICE__WILDBG"));
 Log.Information("MARS BOT SERVICE URL: {BotServiceUrl}", Environment.GetEnvironmentVariable("BOT_SERVICE__MARS"));
 Log.Information("BOT SERVICE TIMEOUT: {BotServiceTimeout}s", Environment.GetEnvironmentVariable("BOT_SERVICE__TIMEOUT_SECONDS"));
+Log.Information("BOT SERVICE ANALYSIS TIMEOUT: {AnalysisTimeout}s", botOptions.ANALYSIS_TIMEOUT_SECONDS);
 Log.Information("GAME SERVICE BASEPATH: {GameServiceBasePath}", Environment.GetEnvironmentVariable("GAME_SERVICE__BASEPATH"));
 
 app.Run();

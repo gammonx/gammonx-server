@@ -310,11 +310,11 @@ namespace GammonX.Mars.NN.Tests.Services
 
             var service = new DefaultFeatureEvalService(neural.Object, GameModus.Backgammon);
 
-            var (shouldOffer, shouldTake) = await service.EvalCubeAsync(
+            var cubeEval = await service.EvalCubeAsync(
                 CreateRequest(isWhite: true, pointsAwayPlayer: 1, pointsAwayOpp: 4, cubeValue: 1), TestContext.Current.CancellationToken);
 
-            Assert.Equal(CubeAction.Pass, shouldTake);
-            Assert.Equal(CubeAction.NoDouble, shouldOffer);
+            Assert.Equal(CubeAction.Pass, cubeEval.ShouldTake);
+            Assert.Equal(CubeAction.NoDouble, cubeEval.ShouldOffer);
         }
 
         [Theory]
@@ -339,14 +339,14 @@ namespace GammonX.Mars.NN.Tests.Services
 
             var service = new DefaultFeatureEvalService(neural.Object, GameModus.Backgammon);
 
-            var (shouldOffer, shouldTake) = await service.EvalCubeAsync(CreateRequest(
+            var cubeEval = await service.EvalCubeAsync(CreateRequest(
                 pointsAwayPlayer: 1,
                 pointsAwayOpp: 4,
                 isWhite: isWhite,
                 cubeValue: 1), TestContext.Current.CancellationToken);
 
-            Assert.Equal(CubeAction.Pass, shouldTake);
-            Assert.Equal(CubeAction.NoDouble, shouldOffer);
+            Assert.Equal(CubeAction.Pass, cubeEval.ShouldTake);
+            Assert.Equal(CubeAction.NoDouble, cubeEval.ShouldOffer);
         }
 
         [Theory]
@@ -371,14 +371,14 @@ namespace GammonX.Mars.NN.Tests.Services
 
             var service = new DefaultFeatureEvalService(neural.Object, GameModus.Backgammon);
 
-            var (shouldOffer, shouldTake) = await service.EvalCubeAsync(CreateRequest(
+            var cubeEval = await service.EvalCubeAsync(CreateRequest(
                 isWhite: true,
                 pointsAwayPlayer: pointsAwayPlayer,
                 pointsAwayOpp: pointsAwayOpp,
                 cubeValue: cubeValue), TestContext.Current.CancellationToken);
 
-            Assert.Equal(CubeAction.Take, shouldTake);
-            Assert.Equal(CubeAction.NoDouble, shouldOffer);
+            Assert.Equal(CubeAction.Take, cubeEval.ShouldTake);
+            Assert.Equal(CubeAction.NoDouble, cubeEval.ShouldOffer);
         }
 
         [Fact]
@@ -401,12 +401,12 @@ namespace GammonX.Mars.NN.Tests.Services
 
             var service = new DefaultFeatureEvalService(neural.Object, GameModus.Backgammon);
 
-            var (shouldOffer, shouldTake) = await service.EvalCubeAsync(
+            var cubeEval = await service.EvalCubeAsync(
                 CreateRequest(isWhite: true, pointsAwayPlayer: 1, pointsAwayOpp: 4, cubeValue: 1), TestContext.Current.CancellationToken);
 
             // Opponent would pass, and the pass equity exceeds no-double equity.
-            Assert.Equal(CubeAction.NoDouble, shouldOffer);
-            Assert.Equal(CubeAction.Take, shouldTake);
+            Assert.Equal(CubeAction.NoDouble, cubeEval.ShouldOffer);
+            Assert.Equal(CubeAction.Take, cubeEval.ShouldTake);
         }
 
         [Fact]
@@ -429,12 +429,12 @@ namespace GammonX.Mars.NN.Tests.Services
 
             var service = new DefaultFeatureEvalService(neural.Object, GameModus.Backgammon);
 
-            var (shouldOffer, shouldTake) = await service.EvalCubeAsync(
+            var cubeEval = await service.EvalCubeAsync(
                 CreateRequest(isWhite: true, pointsAwayPlayer: 1, pointsAwayOpp: 4, cubeValue: 1), TestContext.Current.CancellationToken);
 
             // Opponent would pass, but playing on for gammon/backgammon is even better.
-            Assert.Equal(CubeAction.NoDouble, shouldOffer);
-            Assert.Equal(CubeAction.Take, shouldTake);
+            Assert.Equal(CubeAction.NoDouble, cubeEval.ShouldOffer);
+            Assert.Equal(CubeAction.Take, cubeEval.ShouldTake);
         }
 
         [Fact]
@@ -475,7 +475,7 @@ namespace GammonX.Mars.NN.Tests.Services
                 BotLevel = BotLevel.Hard
             };
 
-            var (shouldOffer, shouldTake) = await service.EvalCubeAsync(new FeatureEvalOptions
+            var cubeEval = await service.EvalCubeAsync(new FeatureEvalOptions
             {
                 EvalCubeRequest = request,
                 IsWhite = request.IsWhite,
@@ -484,8 +484,8 @@ namespace GammonX.Mars.NN.Tests.Services
 
             // At double match point (1-away, 1-away): doubleTake = noDouble = WinP
             // Doubling has no equity benefit since any win wins the match regardless of cube
-            Assert.Equal(CubeAction.NoDouble, shouldOffer);
-            Assert.Equal(CubeAction.Take, shouldTake);
+            Assert.Equal(CubeAction.NoDouble, cubeEval.ShouldOffer);
+            Assert.Equal(CubeAction.Take, cubeEval.ShouldTake);
         }
 
         [Theory]
@@ -683,6 +683,156 @@ namespace GammonX.Mars.NN.Tests.Services
             Assert.Equal(CreateRaceFields(), board.Fields);
             Assert.Equal(0, board.BearOffCountWhite);
             Assert.Equal(0, board.BearOffCountBlack);
+        }
+
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public async Task EvalCubeEvaluatesTheOfferWithThePlayerOnRollAndTheResponseWithTheOpponentOnRoll(bool isWhite)
+        {
+            // Arrange
+            // the player wins 85 % when on roll (opponent's after-state: opponent wins 15 %),
+            // but only 15 % when the opponent is on roll (player's after-state: player wins 15 %)
+            var neural = new Mock<INeuralEvalService>();
+            neural.Setup(x => x.PredictAsync(
+                    It.IsAny<NormalizedEvalResultModel>(),
+                    It.IsAny<IBoardModel>(),
+                    It.IsAny<bool>(), It.IsAny<CancellationToken>()))
+                .Returns(Task.FromResult(new[] { 0.15f, 0f, 0f, 0f, 0f }));
+            var service = new DefaultFeatureEvalService(neural.Object, GameModus.Backgammon);
+            var request = CreateRequest(isWhite, pointsAwayPlayer: 5, pointsAwayOpp: 5, cubeValue: 1);
+
+            // Act
+            var cubeEval = await service.EvalCubeAsync(request, TestContext.Current.CancellationToken);
+
+            // Assert
+            neural.Verify(x => x.PredictAsync(It.IsAny<NormalizedEvalResultModel>(), It.IsAny<IBoardModel>(), isWhite, It.IsAny<CancellationToken>()), Times.Once);
+            neural.Verify(x => x.PredictAsync(It.IsAny<NormalizedEvalResultModel>(), It.IsAny<IBoardModel>(), !isWhite, It.IsAny<CancellationToken>()), Times.Once);
+            Assert.Equal(CubeAction.Double, cubeEval.ShouldOffer);
+            Assert.Equal(CubeAction.Pass, cubeEval.ShouldTake);
+            Assert.True(cubeEval.DoublePass > cubeEval.NoDouble);
+            Assert.True(cubeEval.Pass > cubeEval.Take);
+            Assert.Equal(MatchEquityCalculator.GetMET(4, 5), cubeEval.DoublePass, 10);
+            Assert.Equal(MatchEquityCalculator.GetMET(5, 4), cubeEval.Pass, 10);
+        }
+
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public async Task EvalCubeDoesNotDoubleASlightlyFavouredPositionEarlyInTheMatch(bool isWhite)
+        {
+            // Arrange
+            // the player wins 51 % on roll and 49 % with the opponent on roll, without gammons; a cubeless model
+            // would double, but the double hands the cube to the opponent
+            var neural = new Mock<INeuralEvalService>();
+            neural.Setup(x => x.PredictAsync(
+                    It.IsAny<NormalizedEvalResultModel>(),
+                    It.IsAny<IBoardModel>(),
+                    It.IsAny<bool>(), It.IsAny<CancellationToken>()))
+                .Returns(Task.FromResult(new[] { 0.49f, 0f, 0f, 0f, 0f }));
+            var service = new DefaultFeatureEvalService(neural.Object, GameModus.Backgammon);
+            var request = CreateRequest(isWhite, pointsAwayPlayer: 7, pointsAwayOpp: 7, cubeValue: 1);
+
+            // Act
+            var cubeEval = await service.EvalCubeAsync(request, TestContext.Current.CancellationToken);
+
+            // Assert
+            Assert.Equal(CubeAction.NoDouble, cubeEval.ShouldOffer);
+            Assert.Equal(CubeAction.Take, cubeEval.ShouldTake);
+            Assert.True(cubeEval.NoDouble > cubeEval.DoubleTake);
+        }
+
+        [Theory]
+        [InlineData(true, false)]
+        [InlineData(false, true)]
+        public async Task EvalCubeNeverOffersADoubleWithoutCubeAccess(bool isWhite, bool cubeOwner)
+        {
+            // Arrange
+            // a strong pre-roll position for the player, but the opponent owns the cube
+            var neural = new Mock<INeuralEvalService>();
+            neural.Setup(x => x.PredictAsync(
+                    It.IsAny<NormalizedEvalResultModel>(),
+                    It.IsAny<IBoardModel>(),
+                    It.IsAny<bool>(), It.IsAny<CancellationToken>()))
+                .Returns(Task.FromResult(new[] { 0.15f, 0f, 0f, 0f, 0f }));
+            var service = new DefaultFeatureEvalService(neural.Object, GameModus.Backgammon);
+            var request = CreateRequest(isWhite, pointsAwayPlayer: 7, pointsAwayOpp: 7, cubeValue: 2);
+            request.EvalCubeRequest!.Board.DoublingCubeOwner = cubeOwner;
+
+            // Act
+            var cubeEval = await service.EvalCubeAsync(request, TestContext.Current.CancellationToken);
+
+            // Assert
+            Assert.Equal(CubeAction.NoDouble, cubeEval.ShouldOffer);
+        }
+
+        [Fact]
+        public async Task CandidatesAreRankedByMatchWinningChanceWhenAScoreIsGiven()
+        {
+            // Arrange
+            // candidate A wins more often, candidate B wins more gammons and has the higher money equity
+            var predictionA = new[] { 0.60f, 0f, 0f, 0f, 0f };
+            var predictionB = new[] { 0.52f, 0.35f, 0f, 0f, 0f };
+            var neural = new Mock<INeuralEvalService>();
+            neural.SetupGet(x => x.MaxBatchSize).Returns(32);
+            neural.Setup(x => x.PredictBatchAsync(It.IsAny<float[][]>(), It.IsAny<CancellationToken>()))
+                .Returns(Task.FromResult(new[] { predictionA, predictionB }));
+            var service = new DefaultFeatureEvalService(neural.Object, GameModus.Backgammon);
+
+            var boardService = BoardServiceFactory.Create(GameModus.Backgammon);
+            var board = boardService.CreateBoard();
+            var candidates = boardService.GetUniqueLegalMoveSequences(board, true, [6, 5], TestContext.Current.CancellationToken).Take(2).ToArray();
+            var moneyPlay = CreateCandidateRequest(board, candidates, pointsAwayPlayer: null, pointsAwayOpp: null);
+            // gammons are worthless to a player who needs one point
+            var oneAway = CreateCandidateRequest(board, candidates, pointsAwayPlayer: 1, pointsAwayOpp: 5);
+
+            // Act
+            var moneyRanking = await service.EvalMoveSequenceCandidatesAsync(moneyPlay, TestContext.Current.CancellationToken);
+            var scoreRanking = await service.EvalMoveSequenceCandidatesAsync(oneAway, TestContext.Current.CancellationToken);
+
+            // Assert
+            Assert.Equal(candidates[1], moneyRanking[0].MoveSequence);
+            Assert.All(moneyRanking, eval => Assert.Null(eval.MatchEquity));
+            Assert.Equal(candidates[0], scoreRanking[0].MoveSequence);
+            Assert.All(scoreRanking, eval => Assert.NotNull(eval.MatchEquity));
+            Assert.True(scoreRanking[0].MatchEquity > scoreRanking[1].MatchEquity);
+        }
+
+        [Fact]
+        public async Task CandidateRankingRejectsAScoreOfOnlyOnePlayer()
+        {
+            // Arrange
+            var neural = new Mock<INeuralEvalService>();
+            var service = new DefaultFeatureEvalService(neural.Object, GameModus.Backgammon);
+            var boardService = BoardServiceFactory.Create(GameModus.Backgammon);
+            var board = boardService.CreateBoard();
+            var candidates = boardService.GetUniqueLegalMoveSequences(board, true, [6, 5], TestContext.Current.CancellationToken);
+            var request = CreateCandidateRequest(board, candidates, pointsAwayPlayer: 3, pointsAwayOpp: null);
+
+            // Act
+            var evaluate = () => service.EvalMoveSequenceCandidatesAsync(request, TestContext.Current.CancellationToken);
+
+            // Assert
+            await Assert.ThrowsAsync<ArgumentException>(evaluate);
+        }
+
+        private static FeatureEvalOptions CreateCandidateRequest(
+            IBoardModel board,
+            IReadOnlyList<MoveSequenceModel> candidates,
+            int? pointsAwayPlayer,
+            int? pointsAwayOpp)
+        {
+            return new FeatureEvalOptions
+            {
+                BoardContract = board.ToContract(false),
+                Candidates = candidates,
+                IsWhite = true,
+                TurnNumber = 1,
+                BotLevel = BotLevel.Hard,
+                ContactWeights = new ContactWeightModel(),
+                PointsAwayPlayer = pointsAwayPlayer,
+                PointsAwayOpp = pointsAwayOpp,
+            };
         }
 
         private static FeatureEvalOptions CreateRequest(bool isWhite, int pointsAwayPlayer, int pointsAwayOpp, int cubeValue)

@@ -38,5 +38,29 @@ namespace GammonX.Server.Repository
         /// <param name="cancellationToken">Cancellation token.</param>
         /// <returns>An instance of <see cref="PlayerGamesResponseContract"/>.</returns>
         Task<PlayerGamesResponseContract?> GetPlayersGames(Guid playerId, CancellationToken cancellationToken);
+
+        /// <summary>
+        /// Gets one page of the matches of the given <paramref name="playerId"/>, newest first.
+        /// </summary>
+        /// <remarks>
+        /// GET /players/{id}/matches?limit=&amp;cursor=
+        /// </remarks>
+        /// <param name="playerId">Player to search for.</param>
+        /// <param name="limit">Maximum number of matches of the page.</param>
+        /// <param name="cursor">The <see cref="PlayerMatchesResponseContract.NextCursor"/> of the previous page, or <c>null</c> for the first page.</param>
+        /// <param name="cancellationToken">Cancellation token.</param>
+        /// <returns>The page, or <c>null</c> if the repository could not be read.</returns>
+        Task<PlayerMatchesResponseContract?> GetPlayerMatchesAsync(Guid playerId, int limit, string? cursor, CancellationToken cancellationToken);
+
+        /// <summary>
+        /// Gets the stored history of the given <paramref name="matchId"/>.
+        /// </summary>
+        /// <remarks>
+        /// GET /matches/{id}/history
+        /// </remarks>
+        /// <param name="matchId">Match to read.</param>
+        /// <param name="cancellationToken">Cancellation token.</param>
+        /// <returns>The history (<see cref="MatchHistoryResponseContract.Found"/> tells whether one is stored), or <c>null</c> if the repository could not be read.</returns>
+        Task<MatchHistoryResponseContract?> GetMatchHistoryAsync(Guid matchId, CancellationToken cancellationToken);
     }
 }

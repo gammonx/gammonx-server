@@ -27,7 +27,7 @@ namespace GammonX.Mars.NN.Services
         }
 
         // <inheritdoc />
-        public async Task<(CubeAction ShouldOffer, CubeAction ShouldTake)> EvalCubeAsync(FeatureEvalOptions options, CancellationToken cancellationToken)
+        public async Task<CubeEvalResultModel> EvalCubeAsync(FeatureEvalOptions options, CancellationToken cancellationToken)
         {
             cancellationToken.ThrowIfCancellationRequested();
             
@@ -42,95 +42,112 @@ namespace GammonX.Mars.NN.Services
             }
 
             var contract = options.EvalCubeRequest;
-            var boardContract = contract.Board;
-            var board = BoardService.CreateBoard(boardContract);
+            var board = BoardService.CreateBoard(contract.Board);
             var isWhite = options.IsWhite.Value;
-            var turnNumber = options.TurnNumber.Value;
 
-            if (board is IDoublingCubeModel cubeModel)
+            if (board is not IDoublingCubeModel cubeModel)
             {
-                // TODO: Audit cube offer/take timing: training evaluates after-states from the player who just moved.
-                // Pre-roll evaluation may need the previous mover's perspective and inverted outcome probabilities.
-                var eval = CalculateEvalModelWithDiagnostics(board, turnNumber, isWhite);
-
-                var normalizedEvalResult = NormalizedEvalResultModel.From(eval, BoardService.Modus);
-                var predictions = await _neuralEvalService.PredictAsync(normalizedEvalResult, board, isWhite, cancellationToken);
-                
-                cancellationToken.ThrowIfCancellationRequested();
-                
-                // we calculate the game equity
-                var outcome = new GameOutcomeModel(predictions);
-                var equityModel = new GameEquityModel(outcome);
-
-                var cubeValue = cubeModel.DoublingCubeValue;
-
-                // match equity without doubling (game continues at current cube value)
-                var noDouble = MatchEquityCalculator.CalculateEquity(
-                    equityModel,
-                    contract.PointsAwayPlayer,
-                    contract.PointsAwayOpp,
-                    cubeValue);
-                // match equity if player doubles and opponent passes (game ends, player wins cube value)
-                var equityIfOppPasses = MatchEquityCalculator.GetMET(
-                    contract.PointsAwayPlayer - cubeValue,
-                    contract.PointsAwayOpp);
-                // match equity if opponent doubles and player passes (game ends, opponent wins cube value)
-                var equityIfPlayerPasses = MatchEquityCalculator.GetMET(
-                    contract.PointsAwayPlayer,
-                    contract.PointsAwayOpp - cubeValue);
-                // match equity if opponent redoubles after taking the players double offer
-                var equityIfOppTakes = MatchEquityCalculator.CalculateEquityAfterAcceptedDouble(
-                    equityModel,
-                    contract.PointsAwayPlayer,
-                    contract.PointsAwayOpp,
-                    cubeValue,
-                    currentPlayerIsTaker: false);
-                // match equity if player redoubles after taking the opponents double offer
-                var equityIfPlayerTakes = MatchEquityCalculator.CalculateEquityAfterAcceptedDouble(
-                    equityModel,
-                    contract.PointsAwayPlayer,
-                    contract.PointsAwayOpp,
-                    cubeValue,
-                    currentPlayerIsTaker: true);
-
-                CubeAction shouldOffer;
-                CubeAction shouldTake;
-
-                // we expect the opponent takes if their equity from taking >= their equity from passing:
-                if (equityIfOppTakes <= equityIfOppPasses)
-                {
-                    // we expect the opponent would take; compare the accepted double with no double.
-                    shouldOffer = equityIfOppTakes > noDouble ? CubeAction.Double : CubeAction.NoDouble;
-                }
-                else
-                {
-                    // we expect opponent would pass
-                    if (noDouble > equityIfOppPasses)
-                    {
-                        // we expect playing on for gammon/backgammon is better than forcing a pass
-                        shouldOffer = CubeAction.TooGood;
-                    }
-                    else
-                    {
-                        // we expect forcing a pass is better than playing on
-                        shouldOffer = CubeAction.Double;
-                    }
-                }
-
-                // we expect the player takes if their accepted-double equity is at least their pass equity.
-                if (equityIfPlayerTakes >= equityIfPlayerPasses)
-                {
-                    shouldTake = CubeAction.Take;
-                }
-                else
-                {
-                    shouldTake = CubeAction.Pass;
-                }
-
-                return new(shouldOffer, shouldTake);
+                throw new InvalidDataException($"Game modus '{contract.Modus.GetName()}' does not support doubling cube evaluation.");
             }
 
-            throw new InvalidDataException($"Game modus '{contract.Modus.GetName()}' does not support doubling cube evaluation.");
+            // The net scores after-states: the side that just moved is evaluated while the other side is on roll.
+            // An offer is decided with the player on roll, which is the opponent's after-state seen inverted.
+            // A response is decided with the opponent on roll, which is the player's own after-state.
+            // Both after-states were created by the previous turn.
+            var afterStateTurn = Math.Max(0, options.TurnNumber.Value - 1);
+            var opponentAfterStateTask = PredictAfterStateAsync(board, afterStateTurn, !isWhite, cancellationToken);
+            var playerAfterStateTask = PredictAfterStateAsync(board, afterStateTurn, isWhite, cancellationToken);
+            await Task.WhenAll(opponentAfterStateTask, playerAfterStateTask);
+
+            cancellationToken.ThrowIfCancellationRequested();
+
+            var playerOnRoll = new GameEquityModel(new GameOutcomeModel(GameOutcomeModel.InvertPerspective(opponentAfterStateTask.Result)));
+            var opponentOnRoll = new GameEquityModel(new GameOutcomeModel(GameOutcomeModel.ToCanonical(playerAfterStateTask.Result)));
+
+            var cubeValue = cubeModel.DoublingCubeValue;
+            var pointsAway = contract.PointsAwayPlayer;
+            var pointsAwayOpp = contract.PointsAwayOpp;
+            var ownership = GetOwnership(cubeModel, isWhite);
+            var winOnRoll = WinProbability(playerOnRoll);
+            var winOpponentOnRoll = WinProbability(opponentOnRoll);
+
+            // every value blends the cubeless (dead cube) match equity with a fully live cube (Janowski), so a
+            // double also pays for the cube ownership it hands to the opponent
+            // match equity without doubling (game continues at current cube value)
+            var noDouble = CubefulEquityCalculator.CalculateEquity(
+                MatchEquityCalculator.CalculateEquity(playerOnRoll, pointsAway, pointsAwayOpp, cubeValue),
+                winOnRoll,
+                pointsAway,
+                pointsAwayOpp,
+                cubeValue,
+                ownership);
+            // match equity if player doubles and opponent passes (game ends, player wins cube value)
+            var doublePass = MatchEquityCalculator.GetMET(pointsAway - cubeValue, pointsAwayOpp);
+            // match equity if player doubles and opponent takes (the opponent owns the doubled cube)
+            var doubleTake = CubefulEquityCalculator.CalculateEquity(
+                MatchEquityCalculator.CalculateEquityAfterAcceptedDouble(
+                    playerOnRoll,
+                    pointsAway,
+                    pointsAwayOpp,
+                    cubeValue,
+                    currentPlayerIsTaker: false),
+                winOnRoll,
+                pointsAway,
+                pointsAwayOpp,
+                cubeValue * 2,
+                CubeOwnership.Opponent);
+            // match equity if the opponent doubles and player passes (game ends, opponent wins cube value)
+            var pass = MatchEquityCalculator.GetMET(pointsAway, pointsAwayOpp - cubeValue);
+            // match equity if the opponent doubles and player takes (the player owns the doubled cube)
+            var take = CubefulEquityCalculator.CalculateEquity(
+                MatchEquityCalculator.CalculateEquityAfterAcceptedDouble(
+                    opponentOnRoll,
+                    pointsAway,
+                    pointsAwayOpp,
+                    cubeValue,
+                    currentPlayerIsTaker: true),
+                winOpponentOnRoll,
+                pointsAway,
+                pointsAwayOpp,
+                cubeValue * 2,
+                CubeOwnership.Player);
+
+            CubeAction shouldOffer;
+            var mayDouble = cubeModel.CanOfferDoublingCube(isWhite);
+            if (!mayDouble)
+            {
+                // the opponent owns the cube or the cube is at its maximum
+                shouldOffer = CubeAction.NoDouble;
+            }
+            else if (doubleTake <= doublePass)
+            {
+                // we expect the opponent takes; compare the accepted double with no double.
+                shouldOffer = doubleTake > noDouble ? CubeAction.Double : CubeAction.NoDouble;
+            }
+            else if (noDouble > doublePass)
+            {
+                // we expect the opponent passes, but playing on for gammon/backgammon is better than forcing a pass
+                shouldOffer = CubeAction.TooGood;
+            }
+            else
+            {
+                // we expect the opponent passes and forcing a pass is better than playing on
+                shouldOffer = CubeAction.Double;
+            }
+
+            // we expect the player takes if their accepted-double equity is at least their pass equity.
+            var shouldTake = take >= pass ? CubeAction.Take : CubeAction.Pass;
+
+            return new CubeEvalResultModel
+            {
+                ShouldOffer = shouldOffer,
+                ShouldTake = shouldTake,
+                NoDouble = noDouble,
+                DoubleTake = doubleTake,
+                DoublePass = doublePass,
+                Take = take,
+                Pass = pass,
+            };
         }
 
         // <inheritdoc />
@@ -204,6 +221,8 @@ namespace GammonX.Mars.NN.Services
                 TurnNumber = options.TurnNumber,
                 ContactWeights = options.ContactWeights,
                 MaxCandidates = options.MaxCandidates,
+                PointsAwayPlayer = contract.PointsAwayPlayer,
+                PointsAwayOpp = contract.PointsAwayOpp,
             }, board, cancellationToken);
 
             return [.. evalResult];
@@ -262,6 +281,8 @@ namespace GammonX.Mars.NN.Services
                 BotLevel = options.BotLevel,
                 TurnNumber = options.TurnNumber,
                 ContactWeights = options.ContactWeights,
+                PointsAwayPlayer = options.PointsAwayPlayer,
+                PointsAwayOpp = options.PointsAwayOpp,
             }, cancellationToken);
             return evalResult[0];
         }
@@ -276,6 +297,12 @@ namespace GammonX.Mars.NN.Services
             ArgumentNullException.ThrowIfNull(options.Candidates);
             ArgumentNullException.ThrowIfNull(options.ContactWeights);
             ArgumentNullException.ThrowIfNull(options.IsWhite);
+
+            var hasScore = options.PointsAwayPlayer.HasValue;
+            if (hasScore != options.PointsAwayOpp.HasValue)
+            {
+                throw new ArgumentException("The points away of both players must be given together.", nameof(options));
+            }
 
             var evalCount = Math.Min(options.MaxCandidates ?? options.Candidates.Count, options.Candidates.Count);
 
@@ -307,6 +334,19 @@ namespace GammonX.Mars.NN.Services
             }
 
             cancellationToken.ThrowIfCancellationRequested();
+
+            if (options.PointsAwayPlayer is int pointsAway && options.PointsAwayOpp is int pointsAwayOpp && _neuralEvalService != null)
+            {
+                // at a match score the candidates are ranked by match winning chance, so gammons count as much as
+                // the score makes them worth
+                var cubeValue = board is IDoublingCubeModel cube ? cube.DoublingCubeValue : 1;
+                foreach (var eval in evals)
+                {
+                    eval.MatchEquity = CalculateMatchEquity(eval, pointsAway, pointsAwayOpp, cubeValue);
+                }
+
+                return evals.OrderByDescending(e => e.MatchEquity);
+            }
 
             // Stable sorting preserves original candidate order for equal evals.
             return evals.OrderByDescending(e => e.Equity);
@@ -605,6 +645,55 @@ namespace GammonX.Mars.NN.Services
             // we use a linear score as equity for non-inference evals
             var score = EvalScoreCalculator.CalculateScore(eval, contactWeights, board.Modus);
             return new EvalResult(score, null);
+        }
+
+        /// <summary>
+        /// Calculates the match winning chance of the moving player for an evaluated candidate.
+        /// </summary>
+        /// <param name="eval">The evaluated candidate.</param>
+        /// <param name="pointsAway">The points the moving player still needs.</param>
+        /// <param name="pointsAwayOpp">The points the opponent still needs.</param>
+        /// <param name="cubeValue">The current doubling cube value.</param>
+        /// <returns>The match winning chance between 0 and 1.</returns>
+        internal static double CalculateMatchEquity(FinalEvalResultModel eval, int pointsAway, int pointsAwayOpp, int cubeValue)
+        {
+            // TODO: Tavla and Tavli have no doubling cube; replace the Kazaross-XG2 table, which assumes cube play,
+            // with a cubeless match equity table per game modus.
+            if (eval.Prediction != null)
+            {
+                var outcome = new GameOutcomeModel(GameOutcomeModel.ToCanonical(eval.Prediction));
+                return MatchEquityCalculator.CalculateEquity(new GameEquityModel(outcome), pointsAway, pointsAwayOpp, cubeValue);
+            }
+
+            // without outcome probabilities (for example a draw) we map the cubeless equity linearly between
+            // losing and winning a single game at the current cube
+            var current = MatchEquityCalculator.GetMET(pointsAway, pointsAwayOpp);
+            var win = MatchEquityCalculator.GetMET(pointsAway - cubeValue, pointsAwayOpp);
+            var lose = MatchEquityCalculator.GetMET(pointsAway, pointsAwayOpp - cubeValue);
+            return current + eval.Equity * (win - lose) / 2d;
+        }
+
+        private static CubeOwnership GetOwnership(IDoublingCubeModel cubeModel, bool isWhite)
+        {
+            // the owner flag is true for white and false for black; null is a centred cube
+            if (cubeModel.DoublingCubeOwner is not bool ownerIsWhite)
+            {
+                return CubeOwnership.Centered;
+            }
+
+            return ownerIsWhite == isWhite ? CubeOwnership.Player : CubeOwnership.Opponent;
+        }
+
+        private static double WinProbability(GameEquityModel model)
+        {
+            return model.WinSingleP + model.WinGammonP + model.WinBackgammonP;
+        }
+
+        private async Task<float[]> PredictAfterStateAsync(IBoardModel board, int turnNumber, bool isWhite, CancellationToken cancellationToken)
+        {
+            var eval = CalculateEvalModelWithDiagnostics(board, turnNumber, isWhite);
+            var normalizedEval = NormalizedEvalResultModel.From(eval, BoardService.Modus);
+            return await _neuralEvalService!.PredictAsync(normalizedEval, board, isWhite, cancellationToken);
         }
 
         private static int GetRequestBatchSize(INeuralEvalService neural)
