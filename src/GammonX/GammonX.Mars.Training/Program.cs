@@ -19,6 +19,12 @@ using System.Globalization;
 
 using static TorchSharp.torch;
 
+if (args.Length > 0 && args[0] == "gen15")
+{
+    Environment.ExitCode = await GammonX.Mars.Training.Gen15.BatchCommand.RunAsync(args);
+    return;
+}
+
 Console.WriteLine("===========================================");
 Console.WriteLine("  GammonX Mars � Training Console");
 Console.WriteLine("===========================================");

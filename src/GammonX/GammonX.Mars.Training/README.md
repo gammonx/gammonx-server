@@ -161,3 +161,10 @@ To finish a larger run, generate the remaining games under a fresh basename. In 
 Copy [diagnose-mars.sh](../../../scripts/diagnose-mars.sh) beside the Linux executable and run `bash ./diagnose-mars.sh`. The script records console output, memory use and thread counts in the private directory printed at startup. It enables full crash dumps for the self-contained single-file Linux publish. That publish does not support JSON crash reports.
 
 Check dump collection on the target machine before a long run. Start a separate test instance with the launcher and leave it at the initial mode selection prompt. From another terminal, find the PID in that instance's `host.txt`, verify it with `ps -p PID -o pid,args`, and run `kill -s SEGV PID` with that PID to deliberately crash the idle test instance. Confirm that a nonempty `mars-*.dmp` appears and review `createdump.log`. This test must use an idle instance so it cannot interrupt data generation. Full dumps contain process memory and may be large. Keep them private.
+
+## Gen15 batch execution
+
+- On the Linux training host set `MARS_REMOTE_RUN=1` and run `./GammonX.Mars.Training gen15 --plan /absolute/plan.json --run /absolute/run --stage validate`.
+- Use the training repository's gen15 v2 plan and matching checkpoint plus appended metadata. Keep the release directory layout.
+- Use one run folder per binary and plan. Validation checks hashes and a 216-input prediction. A lock excludes other writers. A changed identity or unverified report fails closed.
+- Set a process timeout within the session budget. Ctrl+C requests cancellation. Check exit status and the stage completion marker.
