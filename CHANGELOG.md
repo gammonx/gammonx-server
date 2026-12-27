@@ -1,5 +1,8 @@
 # Changelog
 
+## 27.12.2026
+- promoted the Mars default net to gen14-5 run 1 for Backgammon, Tavla and Portes
+
 ## 08.12.2026 (2)
 - engine move generation no longer allocates per search step: identical results, a 2-ply evaluation allocates 57 MB instead of 353 MB and is 16–33 % faster on a fast core
 	- unique move generation deduplicates positions with flat integer keys in a reusable `PositionIndex` instead of board copies
