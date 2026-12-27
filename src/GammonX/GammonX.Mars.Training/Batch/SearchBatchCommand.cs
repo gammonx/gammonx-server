@@ -4,6 +4,7 @@ using System.Text.Json;
 using GammonX.Mars.NN.Nets;
 using GammonX.Mars.NN.TorchSharp.Services;
 using GammonX.Mars.Training.Data;
+using GammonX.Mars.Training.Generator;
 using GammonX.Models.Enums;
 
 namespace GammonX.Mars.Training.Batch;
@@ -135,7 +136,8 @@ internal static class SearchBatchCommand
                 }
                 else
                 {
-                    throw new NotSupportedException("Decision capture is pending.");
+                    var pilot = new SearchPilot(plan, dir, request.Stage == "smoke");
+                    await pilot.RunAsync(model, net, stop);
                 }
             }
             finally
@@ -159,6 +161,15 @@ internal static class SearchBatchCommand
         if (BatchFiles.Load<string>(marker) != BatchFiles.Digest(report))
         {
             throw new InvalidDataException($"Stale report: {report}");
+        }
+
+        if (Path.GetFileName(report) != "validate.json")
+        {
+            var digest = BatchFiles.Load<JsonElement>(report).GetProperty("timings").GetProperty("shardIndex").GetString();
+            if (digest != SearchPilot.ShardIndex(Path.GetDirectoryName(report)!, true))
+            {
+                throw new InvalidDataException("Shard index changed.");
+            }
         }
     }
 }
