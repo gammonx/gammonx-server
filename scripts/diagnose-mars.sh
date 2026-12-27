@@ -10,9 +10,12 @@ fi
 logdir=$(mktemp -d "$HOME/mars-crash.XXXXXXXX")
 printf 'Private diagnostics directory: %s\n' "$logdir"
 export DOTNET_DbgEnableMiniDump=1
-export DOTNET_DbgMiniDumpType=1
+# The Linux single-file publish supports full dumps. Requesting a JSON crash
+# report aborts createdump before it writes the dump.
+export DOTNET_DbgMiniDumpType=4
 export DOTNET_DbgMiniDumpName="$logdir/mars-%p-%t.dmp"
-export DOTNET_EnableCrashReport=1
+unset DOTNET_EnableCrashReport DOTNET_EnableCrashReportOnly
+unset COMPlus_EnableCrashReport COMPlus_EnableCrashReportOnly
 export DOTNET_CreateDumpDiagnostics=1
 export DOTNET_CreateDumpLogToFile="$logdir/createdump.log"
 
@@ -53,4 +56,4 @@ memdir="/sys/fs/cgroup$cg"
         cat "$memdir/memory.events"
     fi
 ) </dev/null >> "$logdir/memory.log" 2>&1 &
-exec "$app" 2> >(tee "$logdir/stderr.log" >&2)
+exec "$app" > >(tee "$logdir/stdout.log") 2> >(tee "$logdir/stderr.log" >&2)

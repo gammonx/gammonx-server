@@ -155,3 +155,9 @@ python3 scripts/recover-mars.py /data/.mars-dataset-REPLACE_WITH_ID /data/recove
 Recovery preserves the stored training and validation split, row order and labels. It writes `recovered.csv`, `recovered.val.csv`, both matching trajectory files and `recovered.games.csv`. It excludes incomplete games and rows without complete metadata. Rows held only in memory and optional diagnostic sidecars cannot be recovered by this script. Keep the scratch directory until you have verified the results.
 
 To finish a larger run, generate the remaining games under a fresh basename. In mode 3 include both partitions of each dataset, use the original validation seed and choose a new output basename.
+
+### Diagnose a Linux process crash
+
+Copy [diagnose-mars.sh](../../../scripts/diagnose-mars.sh) beside the Linux executable and run `bash ./diagnose-mars.sh`. The script records console output, memory use and thread counts in the private directory printed at startup. It enables full crash dumps for the self-contained single-file Linux publish. That publish does not support JSON crash reports.
+
+Check dump collection on the target machine before a long run. Start a separate test instance with the launcher and leave it at the initial mode selection prompt. From another terminal, find the PID in that instance's `host.txt`, verify it with `ps -p PID -o pid,args`, and run `kill -s SEGV PID` with that PID to deliberately crash the idle test instance. Confirm that a nonempty `mars-*.dmp` appears and review `createdump.log`. This test must use an idle instance so it cannot interrupt data generation. Full dumps contain process memory and may be large. Keep them private.
