@@ -48,6 +48,33 @@ internal static class BatchFiles
             ?? throw new InvalidDataException($"Empty file: {path}");
     }
 
+    /// <summary>Rejects a changed request before any prior stage output is reused.</summary>
+    /// <param name="folder">Isolated directory.</param>
+    /// <param name="name">Manifest filename.</param>
+    /// <param name="value">Stable request parameters.</param>
+    /// <typeparam name="T">Identity type.</typeparam>
+    internal static void Pin<T>(string folder, string name, T value)
+    {
+        var path = Path.Combine(folder, name);
+        var bytes = JsonSerializer.SerializeToUtf8Bytes(value, SearchBatchPlan.Json);
+        if (File.Exists(path))
+        {
+            if (!File.ReadAllBytes(path).SequenceEqual(bytes))
+            {
+                throw new InvalidDataException("Changed stage inputs. Start a fresh run.");
+            }
+
+            return;
+        }
+
+        if (Directory.EnumerateFileSystemEntries(folder).Any())
+        {
+            throw new InvalidDataException("Unrecognized stage directory.");
+        }
+
+        Save(path, value);
+    }
+
     /// <summary>Initializes a locked directory or verifies the existing manifest.</summary>
     /// <param name="folder">Locked run directory.</param>
     /// <param name="expected">Current inputs and executable.</param>

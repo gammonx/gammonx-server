@@ -15,7 +15,8 @@ internal sealed record CheckpointOptions(string Path, string Sha256, string Meta
 /// <summary>Separates game dice from audit sampling.</summary>
 /// <param name="Pilot">Self-play dice seed.</param>
 /// <param name="Sampling">Independent audit seed.</param>
-internal sealed record SearchSeeds(int Pilot, int Sampling);
+/// <param name="Training">Independent training order seed.</param>
+internal sealed record SearchSeeds(int Pilot, int Sampling, int Training = 0);
 /// <summary>Specifies the execution environment.</summary>
 /// <param name="RemoteConsoleOnly">Require the remote launcher flag.</param>
 internal sealed record BatchExecution(bool RemoteConsoleOnly);
@@ -45,6 +46,14 @@ internal sealed record SearchBatchPlan(int SchemaVersion, string Experiment, str
     /// <summary>Gets the optional frozen dataset settings.</summary>
     [JsonInclude]
     internal DatasetOptions? Preparation { get; init; }
+
+    /// <summary>Gets the optional training parameters.</summary>
+    [JsonInclude]
+    internal TrialTraining? Training { get; init; }
+
+    /// <summary>Gets the game count for a predeclared screening match.</summary>
+    [JsonInclude]
+    internal TrialEvaluation? Evaluation { get; init; }
 
     /// <summary>Shared JSON contract for plans and batch results.</summary>
     internal static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)

@@ -184,3 +184,13 @@ Check dump collection on the target machine before a long run. Start a separate 
 - Reserve unbiased audits for the random pool. Mine complete A/B pairs and shifted agreements from selective decisions. Generate separate seeded Hard replay via the existing TD recorder. Keep row IDs and pair roles in adjacent JSONL. Do not supply these maps to trajectory readers.
 - `prepare/datasets.json` records file hashes, split counts, quotas and timings. The random, hard and mixed directories share `prepare/training.val.csv`. Mixed uses 50% hard, 15% agreement, 10% random and 25% replay. Below the minimum, keep source shards and report zero published rows.
 - The run lock and completion hash protect publication. An interrupted preparation rebuilds the pools in original order from verified games. Use an empty run directory for a different plan.
+
+## Resumable search trials
+
+- After smoke, use `search --plan /path/plan.json --run /path/run --stage trial --recipe mixed --name candidate`. Choose random, hard or mixed. Supply `--import-run /path/other-run` for a verified preparation from an identical plan and teacher. A separate run per student isolates checkpoints and caches.
+- Set the trial deadline under `limits.taskMinutes.trial`, training seed under `seeds.training`, and `training` fields epochsMax, batchSize (even), learningRate, earlyStoppingPatience and minimumDelta. Set `evaluation.screenHardGames` to at least 100.
+- Each epoch stores a normal model, metadata, AdamW state, CPU RNG state and row-weighted metrics in a dedicated directory. Resume by repeating the command. The scheduler replays validation loss history. Epoch zero competes for best BCE. A single ordered producer and seeded two-row groups preserve pairs.
+- Each trial reloads the selected weights for full-candidate benchmark scoring. Distinct students play independent Hard games with alternating colors. Each ordinal has one saved result. A missing interval or discard fails the match. An unchanged parent skips screening.
+- For isolated process tests append `--exercise --pause-after 1`. Exit 124 after the sealed epoch is intentional. Repeat without the pause to resume. Exercise reports are diagnostic only and may screen the last distinct checkpoint when epoch zero wins.
+- For a separate fixed match use `--stage match --challenger /path/a.dat --opponent /path/b.dat --depth Hard --games 10000 --seed 51001`. Use a fresh run after smoke and a unique seed for each match. The deadline is `limits.taskMinutes.confirm`. Expert is also supported.
+- With `--opponent wildbg`, verify the running service on localhost port 8082 and provide its immutable image ID in `MARS_WILDBG_IMAGE`. The service controls dice in that mode. The report records the image and dice policy.

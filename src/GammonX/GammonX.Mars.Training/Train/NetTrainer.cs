@@ -1,4 +1,4 @@
-﻿using System.Diagnostics;
+using System.Diagnostics;
 
 using GammonX.Mars.NN.Services;
 using GammonX.Mars.NN.TorchSharp.Nets;
@@ -10,8 +10,11 @@ using static TorchSharp.torch.nn;
 
 namespace GammonX.Mars.Training.Train;
 
-public static class NetTrainer
+/// <summary>Trains Mars networks and evaluates row-weighted BCE.</summary>
+public static partial class NetTrainer
 {
+    /// <summary>Trains a configured model from the interactive console.</summary>
+    /// <param name="model">Network with its input and output settings.</param>
     public static void Train(INetModel model)
     {
         var training = model.Metadata.Training
@@ -187,7 +190,8 @@ public static class NetTrainer
         Loss<Tensor, Tensor, Tensor> diagnosticLoss,
         IEnumerable<(Tensor features, Tensor labels)> batches,
         int outputCount,
-        bool train)
+        bool train,
+        Action? updated = null)
     {
         using var metrics = new EpochMetricsAccumulator(
             outputCount,
@@ -210,6 +214,7 @@ public static class NetTrainer
                     l.backward();
                     // optimize weights
                     optimizer.step();
+                    updated?.Invoke();
                 }
 
                 using (no_grad())

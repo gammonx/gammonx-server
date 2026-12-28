@@ -5,6 +5,7 @@ using GammonX.Mars.NN.Nets;
 using GammonX.Mars.NN.TorchSharp.Services;
 using GammonX.Mars.Training.Data;
 using GammonX.Mars.Training.Generator;
+using GammonX.Mars.Training.Train;
 using GammonX.Models.Enums;
 
 namespace GammonX.Mars.Training.Batch;
@@ -13,21 +14,24 @@ namespace GammonX.Mars.Training.Batch;
 /// <param name="Plan">Absolute plan filename.</param>
 /// <param name="Run">Absolute run directory.</param>
 /// <param name="Stage">Stage requested by the operator.</param>
-internal sealed record SearchBatchRequest(string Plan, string Run, string Stage)
+/// <param name="Trial">Optional training request.</param>
+/// <param name="Match">Optional independent match.</param>
+internal sealed record SearchBatchRequest(string Plan, string Run, string Stage, TrialRequest? Trial = null, MatchRequest? Match = null)
 {
     /// <summary>Parses the noninteractive search subcommand.</summary>
     /// <param name="args">Complete command line excluding the executable.</param>
     /// <returns>A request with absolute paths.</returns>
     internal static SearchBatchRequest Parse(string[] args)
     {
-        if (args is not ["search", "--plan", var plan, "--run", var run, "--stage", var stage] ||
-            stage is not ("validate" or "smoke" or "pilot" or "prepare") ||
+        if (args is not ["search", "--plan", var plan, "--run", var run, "--stage", var stage, .. var rest] ||
+            stage is not ("validate" or "smoke" or "pilot" or "prepare" or "trial" or "match") || (stage is not ("trial" or "match") && rest.Length != 0) ||
             string.IsNullOrWhiteSpace(run) || string.IsNullOrWhiteSpace(plan))
         {
-            throw new ArgumentException("Usage: search --plan PATH --run DIR --stage validate|smoke|pilot|prepare");
+            throw new ArgumentException("Usage: search --plan PATH --run DIR --stage validate|smoke|pilot|prepare|trial|match");
         }
 
-        return new SearchBatchRequest(Path.GetFullPath(plan), Path.GetFullPath(run), stage);
+        return new SearchBatchRequest(Path.GetFullPath(plan), Path.GetFullPath(run), stage,
+            stage == "trial" ? TrialRequest.Parse(rest) : null, stage == "match" ? MatchRequest.Parse(rest) : null);
     }
 }
 
@@ -64,7 +68,8 @@ internal static class SearchBatchCommand
             Directory.CreateDirectory(request.Run);
             using var lease = File.Open(Path.Combine(request.Run, ".run.lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
             var manifest = BatchFiles.Bind(request.Run, identity);
-            var deadline = identity.StartedUtc.AddMinutes(plan.Limits.TaskMinutes[request.Stage]);
+            string budget = request.Stage == "match" ? "confirm" : request.Stage;
+            var deadline = identity.StartedUtc.AddMinutes(plan.Limits.TaskMinutes[budget]);
             var cutoff = manifest.StartedUtc.AddHours(plan.Limits.RunHoursMax);
             var remaining = (deadline < cutoff ? deadline : cutoff) - DateTimeOffset.UtcNow
                 - TimeSpan.FromSeconds(plan.Limits.ShutdownGraceSeconds);
@@ -103,11 +108,27 @@ internal static class SearchBatchCommand
         Directory.CreateDirectory(dir);
         var done = Path.Combine(dir, "done.json");
         var report = Path.Combine(dir, request.Stage + ".json");
-        var previous = request.Stage switch { "pilot" or "prepare" => "smoke", "smoke" => "validate", _ => null };
+        var previous = request.Stage switch { "pilot" or "prepare" or "trial" or "match" => "smoke", "smoke" => "validate", _ => null };
         if (previous != null)
         {
             var prior = Path.Combine(request.Run, previous);
             Verify(Path.Combine(prior, "done.json"), Path.Combine(prior, previous + ".json"));
+        }
+
+        request.Match?.Bind(dir);
+        if (request.Trial is { } trial)
+        {
+            var source = trial.ImportRun ?? request.Run;
+            var origin = BatchFiles.Load<SearchRunManifest>(Path.Combine(source, "manifest.json"));
+            if (origin.PlanHash != BatchFiles.Digest(request.Plan) || origin.ModelHash != plan.Parent.Sha256 ||
+                origin.MetadataHash != plan.Parent.MetadataSha256)
+            {
+                throw new InvalidDataException("Imported plan or teacher differs.");
+            }
+
+            string manifest = BatchFiles.Digest(Path.Combine(source, "prepare", "datasets.json"));
+            var identity = new { trial.Recipe, trial.Name, source, manifest, trial.Exercise };
+            BatchFiles.Pin(dir, "identity.json", identity);
         }
 
         if (File.Exists(done))
@@ -133,6 +154,16 @@ internal static class SearchBatchCommand
                     }
 
                     BatchFiles.Save(report, new { features = 216, outputs = 5, backend = "TorchSharp CPU", plan.Seeds, plan.Search, plan.Limits });
+                }
+                else if (request.Match != null)
+                {
+                    var result = await request.Match.RunAsync(dir, stop.Token);
+                    BatchFiles.Save(report, result);
+                }
+                else if (request.Trial != null)
+                {
+                    var result = await SearchTrial.RunAsync(request, plan, model, net, stop.Token);
+                    BatchFiles.Save(report, result);
                 }
                 else if (request.Stage == "prepare")
                 {
@@ -175,7 +206,17 @@ internal static class SearchBatchCommand
         {
             DatasetManifest.Open(Path.GetDirectoryName(report)!);
         }
-        else if (Path.GetFileName(report) != "validate.json")
+        else if (Path.GetFileName(report) == "trial.json")
+        {
+            var result = BatchFiles.Load<JsonElement>(report);
+            var output = DatasetManifest.Resolve(Path.GetDirectoryName(report)!, result.GetProperty("selected").GetString()!);
+            if (BatchFiles.Digest(output) != result.GetProperty("result").GetProperty("weights").GetString() ||
+                BatchFiles.Digest(NetModelMetadata.GetPath(output)) != result.GetProperty("metadata").GetString())
+            {
+                throw new InvalidDataException("Published student changed.");
+            }
+        }
+        else if (Path.GetFileName(report) is "smoke.json" or "pilot.json")
         {
             var digest = BatchFiles.Load<JsonElement>(report).GetProperty("timings").GetProperty("shardIndex").GetString();
             if (digest != SearchCapture.ShardIndex(Path.GetDirectoryName(report)!, true))

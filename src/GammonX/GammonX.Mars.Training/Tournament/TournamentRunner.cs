@@ -20,6 +20,7 @@ using MatchType = GammonX.Models.Enums.MatchType;
 
 namespace GammonX.Mars.Training.Tournament
 {
+    /// <summary>Runs cubeless matches and computes point-equity confidence intervals.</summary>
     public static class TournamentRunner
     {
         private const int MinimumCompletedGames = 100;
@@ -150,7 +151,29 @@ namespace GammonX.Mars.Training.Tournament
             };
         }
 
-        private static async Task<TournamentGameResult> PlayGameAsync(GameModus modus, TournamentEntry entryA, TournamentEntry entryB, ContactWeightModel contactWeights)
+        /// <summary>Runs an assigned game with independent dice or the WildBG match service.</summary>
+        /// <param name="a">Evaluated model.</param>
+        /// <param name="b">Opponent or null for WildBG.</param>
+        /// <param name="ordinal">Zero-based game ordinal determining colors.</param>
+        /// <param name="dice">Independent model-match dice stream.</param>
+        /// <param name="token">Cancels evaluation.</param>
+        /// <returns>White's result with completion status.</returns>
+        internal static async Task<TournamentGameResult> PlayScheduledAsync(TournamentEntry a, TournamentEntry? b,
+            int ordinal, IDiceService dice, CancellationToken token)
+        {
+            var (first, second) = AssignColors(a, b, ordinal % 2 == 0);
+            const GameModus modus = GameModus.Backgammon;
+            var weights = GammonX.Mars.NN.EvalWeights.GetContactWeights(modus);
+            if (second == null)
+            {
+                return await PlayAgainstBotServiceGameAsync(modus, first, weights).WaitAsync(token);
+            }
+
+            return await PlayGameAsync(modus, first, second, weights, dice, token);
+        }
+
+        private static async Task<TournamentGameResult> PlayGameAsync(GameModus modus, TournamentEntry entryA, TournamentEntry entryB, ContactWeightModel contactWeights,
+            IDiceService? gameDice = null, CancellationToken token = default)
         {
             ArgumentNullException.ThrowIfNull(entryA.Service);
             ArgumentNullException.ThrowIfNull(entryB.Service);
@@ -159,9 +182,9 @@ namespace GammonX.Mars.Training.Tournament
             var board = boardService.CreateBoard();
             var evalServiceA = FeatureEvalServiceFactory.Create(modus, entryA.Service);
             var evalServiceB = FeatureEvalServiceFactory.Create(modus, entryB.Service);
-            var diceService = new DiceServiceFactory().Create(DiceServiceType.Simple);
+            var diceService = gameDice ?? new DiceServiceFactory().Create(DiceServiceType.Simple);
 
-            var isWhite = Random.Shared.Next(2) == 0;
+            var isWhite = gameDice == null ? Random.Shared.Next(2) == 0 : diceService.Roll(1, 2)[0] == 1;
             const int maxTurns = 250;
             var turnCount = 0;
 
@@ -193,7 +216,7 @@ namespace GammonX.Mars.Training.Tournament
                     EvalMoveRequest = evalRequest,
                     ContactWeights = contactWeights,
                     TurnNumber = turnCount,
-                }, CancellationToken.None);
+                }, token);
 
                 foreach (var move in result.Moves)
                 {
