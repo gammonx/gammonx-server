@@ -2,8 +2,28 @@ using static TorchSharp.torch;
 
 namespace GammonX.Mars.Training.Tests.Data;
 
+/// <summary>Checks training cache conversion and producer completion.</summary>
 public sealed class BinaryBatchEnumeratorTests
 {
+    /// <summary>Verifies idle producer slots and file-open failures do not strand a reader.</summary>
+    /// <returns>The bounded completion checks.</returns>
+    [Fact]
+    public async Task EmptyAndMissingCachesComplete()
+    {
+        var missing = CreateTempPath(".bin");
+        var empty = new BinaryBatchEnumerator(missing, 1, 1, 1, [], CPU);
+        var one = new BinaryBatchEnumerator(missing, 1, 1, 1, [0], CPU);
+        var token = TestContext.Current.CancellationToken;
+        var limit = TimeSpan.FromSeconds(10);
+
+        var result = await Task.Run(empty.ToList, token).WaitAsync(limit, token);
+        var error = await Assert.ThrowsAsync<AggregateException>(() => Task.Run(one.ToList, token).WaitAsync(limit, token));
+
+        Assert.Empty(result);
+        Assert.IsType<FileNotFoundException>(Assert.Single(error.InnerExceptions));
+    }
+
+    /// <summary>Rejects a truncated row even with more producers than batches.</summary>
     [Fact]
     public void Enumerator_ThrowsWhenBinaryRowIsTruncated()
     {

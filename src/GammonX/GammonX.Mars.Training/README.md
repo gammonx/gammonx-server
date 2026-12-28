@@ -138,6 +138,8 @@ Press **Ctrl+C** during self-play to stop early and publish the completed games 
 
 Publishing a generated dataset removes earlier exploration and search sidecars for its output basename when the corresponding diagnostic is disabled. The average turns per game includes every returned game result with a turn count, even when its samples were discarded. The console omits the average when there are no such results.
 
+The binary reader schedules only nonempty producer ranges. An empty selection finishes immediately and cache read errors propagate to the consumer.
+
 **Train Mode** builds row-order arrays in memory and has a separate dataset size limit.
 
 Choose a number at the `Select mode:` prompt and follow the prompts for paths, model settings, and other options. Most modes read or write CSV files in the current working directory unless another path is provided.

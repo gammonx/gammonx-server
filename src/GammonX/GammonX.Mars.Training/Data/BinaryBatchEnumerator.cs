@@ -151,7 +151,7 @@ public sealed class BinaryBatchEnumerator : IEnumerable<(Tensor features, Tensor
         return new ValueTuple<int, int, string>(featureCount, rowCount, header);
     }
 
-    // <inheritdoc />
+    /// <inheritdoc />
     public IEnumerator<(Tensor features, Tensor labels)> GetEnumerator()
     {
         // We expect a bounded capacity to limit memory: producers block when the queue is full
@@ -166,40 +166,33 @@ public sealed class BinaryBatchEnumerator : IEnumerable<(Tensor features, Tensor
             allBatchStarts.Add(b);
         }
 
-        var remaining = _producerCount;
-        var producers = new Task[_producerCount];
-
-        for (var p = 0; p < _producerCount; p++)
+        if (allBatchStarts.Count == 0)
         {
-            // We slice of batch starts for this producer
-            var chunkSize = (allBatchStarts.Count + _producerCount - 1) / _producerCount;
+            yield break;
+        }
+
+        // Count only actual producers before any can finish. An idle slot must never be
+        // responsible for completing the queue after the last worker has already exited.
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(_producerCount);
+        var chunkSize = 1 + (allBatchStarts.Count - 1) / _producerCount;
+        var active = 1 + (allBatchStarts.Count - 1) / chunkSize;
+        var remaining = active;
+        var producers = new Task[active];
+        for (var p = 0; p < active; p++)
+        {
             var start = p * chunkSize;
-            var end = Math.Min(start + chunkSize, allBatchStarts.Count);
-            var count = end - start;
-
-            if (count <= 0)
-            {
-                // This producer has no work to do
-                Interlocked.Decrement(ref remaining);
-                continue;
-            }
-
+            var count = Math.Min(chunkSize, allBatchStarts.Count - start);
             var myBatchStarts = allBatchStarts.GetRange(start, count);
 
             producers[p] = Task.Factory.StartNew(() =>
             {
-                // We let each producer owns its own buffers and file handles
-                var featBuf = new float[_batchSize * _featureCount];
-                var lblBuf = new float[_batchSize * _labelCount];
-
-                using SafeFileHandle handle = File.OpenHandle(
-                    _binaryPath,
-                    FileMode.Open,
-                    FileAccess.Read,
-                    FileShare.Read);
-
                 try
                 {
+                    var featBuf = new float[_batchSize * _featureCount];
+                    var lblBuf = new float[_batchSize * _labelCount];
+                    using SafeFileHandle handle = File.OpenHandle(
+                        _binaryPath, FileMode.Open, FileAccess.Read, FileShare.Read);
+
                     foreach (var batchStart in myBatchStarts)
                     {
                         var batchLength = Math.Min(_batchSize, totalRows - batchStart);
@@ -250,9 +243,10 @@ public sealed class BinaryBatchEnumerator : IEnumerable<(Tensor features, Tensor
                 }
                 finally
                 {
-                    // We let the last producer to finish marks the queue complete
                     if (Interlocked.Decrement(ref remaining) == 0)
+                    {
                         queue.CompleteAdding();
+                    }
                 }
             }, TaskCreationOptions.LongRunning);
         }
@@ -264,7 +258,7 @@ public sealed class BinaryBatchEnumerator : IEnumerable<(Tensor features, Tensor
         }
 
         // We propagate any producer exceptions
-        Task.WaitAll(producers.Where(p => p != null!).ToArray());
+        Task.WaitAll(producers);
     }
 
     IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
