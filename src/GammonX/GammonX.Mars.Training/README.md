@@ -175,3 +175,12 @@ Check dump collection on the target machine before a long run. Start a separate 
 - A sibling JSON marker binds each complete shard to its SHA-256, game range, schema and counts. Resume replays one game per shard and recovers from the first unsealed range. Progress and the final report live in the stage directory. The pilot counts the first requested eligible decisions and reports final-shard overshoot.
 - Pilot selection simulates the configured policies on random full audits. Reported policy recall excludes the audit override. Full and selective timings replay the first game of each shard separately. Bear-off denotes a race where the mover has borne off a checker.
 - The pilot data is diagnostic only. The stage leaves existing network files, CSVs and trajectories unchanged.
+
+## Frozen search datasets
+
+- Run the `search` command with `--stage prepare` after smoke. Supply a new plan with the selected gap, K and audit probability under `search`. The original pilot remains separate.
+- `preparation` specifies validation and benchmark sizes, train, extraRandom and replay budgets, maximum combined turns, goal and minimum rows, lambda, shardGames and distinct seeds named validation, benchmark, train, random and replay.
+- Whole games belong to one stream. Reserve validation and benchmark decisions (position and dice) and all their afterstates first. Draw a uniform validation candidate before filtering. Score the student on every benchmark candidate and use exact terminal scores.
+- Reserve unbiased audits for the random pool. Mine complete A/B pairs and shifted agreements from selective decisions. Generate separate seeded Hard replay via the existing TD recorder. Keep row IDs and pair roles in adjacent JSONL. Do not supply these maps to trajectory readers.
+- `prepare/datasets.json` records file hashes, split counts, quotas and timings. The random, hard and mixed directories share `prepare/training.val.csv`. Mixed uses 50% hard, 15% agreement, 10% random and 25% replay. Below the minimum, keep source shards and report zero published rows.
+- The run lock and completion hash protect publication. An interrupted preparation rebuilds the pools in original order from verified games. Use an empty run directory for a different plan.

@@ -42,6 +42,10 @@ internal sealed record BatchLimits(int PilotDecisions, int ShardGames, int Worke
 internal sealed record SearchBatchPlan(int SchemaVersion, string Experiment, string Game, CheckpointOptions Parent, BatchExecution Execution,
     BatchLimits Limits, SearchPolicyOptions Search, SearchSeeds Seeds)
 {
+    /// <summary>Gets the optional frozen dataset settings.</summary>
+    [JsonInclude]
+    internal DatasetOptions? Preparation { get; init; }
+
     /// <summary>Shared JSON contract for plans and batch results.</summary>
     internal static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
     {
@@ -78,6 +82,8 @@ internal sealed record SearchBatchPlan(int SchemaVersion, string Experiment, str
         {
             throw new InvalidDataException("Invalid resource or time limits.");
         }
+
+        Preparation?.Validate(this);
 
         if (Search.AuditProbability is <= 0 or > 1 || Search.PilotTopK < 2 || Search.PilotGapMax < 0 ||
             Search.PolicyGaps.Length == 0 || Search.PolicyTopK.Length == 0 || Search.PolicyGaps.Any(g => g < 0) ||

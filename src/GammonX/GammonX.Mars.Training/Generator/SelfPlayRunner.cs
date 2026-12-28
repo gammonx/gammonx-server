@@ -366,6 +366,41 @@ namespace GammonX.Mars.Training.Generator
                 model, null, whiteStarts, null, observeAfterstate, cancellationToken, observer);
         }
 
+        /// <summary>Records one complete Hard game with deterministic dice for overlap-safe TD replay.</summary>
+        /// <param name="dice">Independent game stream.</param>
+        /// <param name="whiteStarts">Whether White plays first.</param>
+        /// <param name="token">Cancels play.</param>
+        /// <returns>Recorded training rows and their pre-move and next-roller IDs.</returns>
+        internal async Task<List<ReplayTurn>> RecordReplayAsync(IDiceService dice, bool whiteStarts, CancellationToken token)
+        {
+            var service = BoardServiceFactory.Create(_modus);
+            var board = service.CreateBoard();
+            var weights = GammonX.Mars.NN.EvalWeights.GetContactWeights(_modus);
+            var keys = new List<(string Before, int[] Roll)>();
+            var result = await PlayTurnsAsync(board, service, whiteStarts, 0, dice, weights, _entryA,
+                null, whiteStarts, this, cancellationToken: token, observer: (position, _, white, _, roll, _, _) =>
+                {
+                    keys.Add((PositionId.Encode(position, white), [.. roll]));
+                    return Task.CompletedTask;
+                });
+
+            if (result.WinnerResult == GameResult.Unknown)
+            {
+                throw new InvalidDataException("Incomplete replay game.");
+            }
+
+            var (trajectory, samples) = _recorder.Finalize(result.WinnerResult, result.LoserResult, result.WhiteWon);
+            var turns = new List<ReplayTurn>();
+            for (int i = 0; i < keys.Count; i++)
+            {
+                var id = i + 1 < keys.Count ? keys[i + 1].Before : PositionId.Encode(board, !result.WhiteWon);
+                var turn = new ReplayTurn(keys[i].Before, keys[i].Roll, id, trajectory.Positions[i], samples[i].Label);
+                turns.Add(turn);
+            }
+
+            return turns;
+        }
+
         private static async Task<(int TurnCount, GameResult WinnerResult, GameResult LoserResult, bool WhiteWon)> PlayTurnsAsync(
             IBoardModel board, 
             IBoardService boardService, 

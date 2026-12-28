@@ -29,7 +29,10 @@ internal sealed record SearchShard(int Schema, int FirstGame, int Games, int Row
 /// <param name="plan">Validated search settings.</param>
 /// <param name="directory">Stage output directory.</param>
 /// <param name="smoke">Whether to use the short independent verification stream.</param>
-internal sealed class SearchPilot(SearchBatchPlan plan, string directory, bool smoke)
+/// <param name="consume">Optional dataset consumer for each verified eligible turn.</param>
+/// <param name="complete">Stops dataset capture once the requested quota is satisfied.</param>
+internal sealed class SearchCapture(SearchBatchPlan plan, string directory, bool smoke,
+    Action<SearchDecision>? consume = null, Func<bool>? complete = null)
 {
     private readonly SearchPilotStats _stats = new(plan.Search);
     private readonly int _seed = smoke ? ~plan.Seeds.Pilot : plan.Seeds.Pilot;
@@ -66,7 +69,7 @@ internal sealed class SearchPilot(SearchBatchPlan plan, string directory, bool s
             }
 
             int shardSize = smoke ? 10 : plan.Limits.ShardGames;
-            while (smoke ? _games < 20 : _stats.Eligible < plan.Limits.PilotDecisions)
+            while (smoke ? _games < 20 : _stats.Eligible < plan.Limits.PilotDecisions && complete?.Invoke() != true)
             {
                 stop.Token.ThrowIfCancellationRequested();
                 string path = Path.Combine(directory, $"games-{_games:D8}.jsonl.gz");
@@ -93,6 +96,11 @@ internal sealed class SearchPilot(SearchBatchPlan plan, string directory, bool s
                 var progress = new { games = _games, eligible = _stats.Eligible, bytes = _bytes, seconds = _seconds, utc = DateTimeOffset.UtcNow };
                 BatchFiles.Save(Path.Combine(directory, "progress.json"), progress);
                 Console.WriteLine(JsonSerializer.Serialize(progress));
+            }
+
+            if (consume != null)
+            {
+                return;
             }
 
             var timings = new
@@ -149,7 +157,7 @@ internal sealed class SearchPilot(SearchBatchPlan plan, string directory, bool s
             while (await timer.WaitForNextTickAsync(end))
             {
                 var count = Interlocked.Read(ref _processed);
-                Console.WriteLine($"{DateTimeOffset.UtcNow:O} turns processed {count}, verified games {_games}");
+                Console.WriteLine($"{DateTimeOffset.UtcNow:O} {Path.GetFileName(directory)} turns processed {count}, verified games {_games}");
                 if (count != previous)
                 {
                     previous = count;
@@ -332,6 +340,10 @@ internal sealed class SearchPilot(SearchBatchPlan plan, string directory, bool s
             if (smoke || _stats.Eligible < plan.Limits.PilotDecisions)
             {
                 _stats.Add(d);
+                if (d.Legal >= 2 && complete?.Invoke() != true)
+                {
+                    consume?.Invoke(d);
+                }
             }
             else if (d.Legal >= 2)
             {

@@ -21,10 +21,10 @@ internal sealed record SearchBatchRequest(string Plan, string Run, string Stage)
     internal static SearchBatchRequest Parse(string[] args)
     {
         if (args is not ["search", "--plan", var plan, "--run", var run, "--stage", var stage] ||
-            stage is not ("validate" or "smoke" or "pilot") ||
+            stage is not ("validate" or "smoke" or "pilot" or "prepare") ||
             string.IsNullOrWhiteSpace(run) || string.IsNullOrWhiteSpace(plan))
         {
-            throw new ArgumentException("Usage: search --plan PATH --run DIR --stage validate|smoke|pilot");
+            throw new ArgumentException("Usage: search --plan PATH --run DIR --stage validate|smoke|pilot|prepare");
         }
 
         return new SearchBatchRequest(Path.GetFullPath(plan), Path.GetFullPath(run), stage);
@@ -103,7 +103,7 @@ internal static class SearchBatchCommand
         Directory.CreateDirectory(dir);
         var done = Path.Combine(dir, "done.json");
         var report = Path.Combine(dir, request.Stage + ".json");
-        var previous = request.Stage switch { "pilot" => "smoke", "smoke" => "validate", _ => null };
+        var previous = request.Stage switch { "pilot" or "prepare" => "smoke", "smoke" => "validate", _ => null };
         if (previous != null)
         {
             var prior = Path.Combine(request.Run, previous);
@@ -134,9 +134,17 @@ internal static class SearchBatchCommand
 
                     BatchFiles.Save(report, new { features = 216, outputs = 5, backend = "TorchSharp CPU", plan.Seeds, plan.Search, plan.Limits });
                 }
+                else if (request.Stage == "prepare")
+                {
+                    var options = plan.Preparation ?? throw new InvalidDataException("Missing preparation settings.");
+                    var builder = new SearchDatasetBuilder(plan, options, dir);
+                    var datasets = await builder.BuildAsync(model, net, stop);
+                    BatchFiles.Save(Path.Combine(dir, "datasets.json"), datasets);
+                    BatchFiles.Save(report, new { datasets = BatchFiles.Digest(Path.Combine(dir, "datasets.json")) });
+                }
                 else
                 {
-                    var pilot = new SearchPilot(plan, dir, request.Stage == "smoke");
+                    var pilot = new SearchCapture(plan, dir, request.Stage == "smoke");
                     await pilot.RunAsync(model, net, stop);
                 }
             }
@@ -163,10 +171,14 @@ internal static class SearchBatchCommand
             throw new InvalidDataException($"Stale report: {report}");
         }
 
-        if (Path.GetFileName(report) != "validate.json")
+        if (Path.GetFileName(report) == "prepare.json")
+        {
+            DatasetManifest.Open(Path.GetDirectoryName(report)!);
+        }
+        else if (Path.GetFileName(report) != "validate.json")
         {
             var digest = BatchFiles.Load<JsonElement>(report).GetProperty("timings").GetProperty("shardIndex").GetString();
-            if (digest != SearchPilot.ShardIndex(Path.GetDirectoryName(report)!, true))
+            if (digest != SearchCapture.ShardIndex(Path.GetDirectoryName(report)!, true))
             {
                 throw new InvalidDataException("Shard index changed.");
             }

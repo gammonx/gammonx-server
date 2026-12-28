@@ -47,10 +47,10 @@ public sealed class SearchPilotTests
         var row = Example();
         var bytes = JsonSerializer.SerializeToUtf8Bytes(row, SearchBatchPlan.Json);
         var saved = JsonSerializer.Deserialize<SearchDecision>(bytes, SearchBatchPlan.Json)!;
-        SearchPilot.CheckReplay(saved, row);
-        Assert.Throws<InvalidDataException>(() => SearchPilot.CheckReplay(saved, row with { Winner = 0 }));
+        SearchCapture.CheckReplay(saved, row);
+        Assert.Throws<InvalidDataException>(() => SearchCapture.CheckReplay(saved, row with { Winner = 0 }));
         var reranked = row with { Candidates = [row.Candidates[0] with { HardRank = 2 }, .. row.Candidates[1..]] };
-        Assert.Throws<InvalidDataException>(() => SearchPilot.CheckReplay(saved, reranked));
+        Assert.Throws<InvalidDataException>(() => SearchCapture.CheckReplay(saved, reranked));
         saved.Candidates[0].Features[2] = float.NaN;
         Assert.Throws<InvalidDataException>(() => SearchDecisionObserver.Check(saved.Candidates[0]));
         Assert.Throws<InvalidDataException>(() => SearchDecisionObserver.Check(saved.Candidates[1] with { Target = [] }));
@@ -65,14 +65,14 @@ public sealed class SearchPilotTests
         try
         {
             string path = Path.Combine(dir.FullName, "games-00000000.jsonl.gz");
-            string empty = SearchPilot.ShardIndex(dir.FullName, true);
+            string empty = SearchCapture.ShardIndex(dir.FullName, true);
             File.WriteAllText(path, "partial");
-            Assert.Equal(empty, SearchPilot.ShardIndex(dir.FullName, true));
+            Assert.Equal(empty, SearchCapture.ShardIndex(dir.FullName, true));
             var shard = new SearchShard(1, 0, 1, 1, 1, BatchFiles.Digest(path), 1, 0);
             BatchFiles.Save(path + ".json", shard);
-            Assert.NotEqual(empty, SearchPilot.ShardIndex(dir.FullName, true));
+            Assert.NotEqual(empty, SearchCapture.ShardIndex(dir.FullName, true));
             File.AppendAllText(path, "damaged");
-            Assert.Throws<InvalidDataException>(() => SearchPilot.ShardIndex(dir.FullName, true));
+            Assert.Throws<InvalidDataException>(() => SearchCapture.ShardIndex(dir.FullName, true));
         }
         finally
         {
