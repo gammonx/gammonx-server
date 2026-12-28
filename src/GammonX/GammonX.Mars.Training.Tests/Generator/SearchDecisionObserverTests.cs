@@ -13,6 +13,21 @@ namespace GammonX.Mars.Training.Tests.Generator;
 /// <summary>Checks decision ranking and isolation from self-play.</summary>
 public sealed class SearchDecisionObserverTests
 {
+    /// <summary>Accepts float roundoff but rejects invalid probabilities and inconsistent equity.</summary>
+    [Fact]
+    public void ProbabilityHierarchyUsesMarsToleranceWithoutChangingLabels()
+    {
+        float[] p = [0.5f, MathF.BitIncrement(0.5f), 0, 0, 0];
+        var row = new SearchCandidate("test", [], false, new float[216], 1, 0, [0.5f, 0, 0, 0, 0], 1, p[1], p);
+
+        SearchDecisionObserver.Check(row);
+
+        Assert.Equal(MathF.BitIncrement(0.5f), row.Target[1]);
+        Assert.Throws<InvalidDataException>(() => SearchDecisionObserver.Check(row with { Expert = 0.55 }));
+        Assert.Throws<InvalidDataException>(() => SearchDecisionObserver.Check(row with { Target = [0.5f, 0.51f, 0, 0, 0], Expert = 0.51 }));
+        Assert.Throws<InvalidDataException>(() => SearchDecisionObserver.Check(row with { Target = [1.0000001f, 0, 0, 0, 0], Expert = 1 }));
+    }
+
     /// <summary>Uses actual deeper ranks including ties and restricted alternatives.</summary>
     [Fact]
     public void ComparesTheOriginalWinnerEvenWhenItFallsToThird()

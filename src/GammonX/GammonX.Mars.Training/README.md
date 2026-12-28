@@ -174,7 +174,7 @@ Check dump collection on the target machine before a long run. Start a separate 
 - Each stage writes ordered gzip JSON Lines shards. Each row identifies a game, turn, Position ID, roll, phase, search reason and timing. The nested candidates are in Hard rank order. Each includes a next-roller ID, moves, features and mover-perspective predictions and ranks. `winner` is the zero-based Expert choice. The first entry is the Hard choice. The array length gives search coverage against `legal`. The next roller is the opposite of `white`. The run and stage identify the stream.
 - A sibling JSON marker binds each complete shard to its SHA-256, game range, schema and counts. Resume replays one game per shard and recovers from the first unsealed range. Progress and the final report live in the stage directory. The pilot counts the first requested eligible decisions and reports final-shard overshoot.
 - Pilot selection simulates the configured policies on random full audits. Reported policy recall excludes the audit override. Full and selective timings replay the first game of each shard separately. Bear-off denotes a race where the mover has borne off a checker.
-- The pilot data is diagnostic only. The stage leaves existing network files, CSVs and trajectories unchanged.
+- The pilot data is diagnostic only. The observer checks finite probabilities in [0, 1], cumulative hierarchy at the Mars validation tolerance (1e-6) and equity within 1e-5. It logs small hierarchy inversions without changing teacher outputs. The stage leaves existing network files, CSVs and trajectories unchanged.
 
 ## Frozen search datasets
 

@@ -103,7 +103,14 @@ internal sealed class SearchDecisionObserver(int game, INeuralEvalService net, S
             var candidate = new SearchCandidate(id, moves, terminal, features, i + 1, raw.Equity,
                 raw.Prediction ?? throw new InvalidDataException("Missing Hard prediction."), teacher.rank, teacher.item.Equity,
                 teacher.item.Prediction ?? throw new InvalidDataException("Missing Expert prediction."));
-            Check(candidate);
+            try
+            {
+                Check(candidate);
+            }
+            catch (InvalidDataException error)
+            {
+                throw new InvalidDataException($"Game {game}, turn {turn}, afterstate {id}: {error.Message}", error);
+            }
             candidates[i] = candidate;
         }
 
@@ -166,16 +173,28 @@ internal sealed class SearchDecisionObserver(int game, INeuralEvalService net, S
             throw new InvalidDataException("Invalid candidate features.");
         }
 
-        Validate(candidate.Raw, candidate.Hard);
-        Validate(candidate.Target, candidate.Expert);
+        Validate("Hard", candidate.Raw, candidate.Hard);
+        Validate("Expert", candidate.Target, candidate.Expert);
 
-        static void Validate(float[] p, double equity)
+        static void Validate(string source, float[] p, double equity)
         {
             if (p.Length != 5 || p.Any(x => !float.IsFinite(x) || x < 0 || x > 1) ||
-                p[2] > p[1] || p[1] > p[0] || p[4] > p[3] || p[3] > 1 - p[0] + 1e-6 ||
                 !double.IsFinite(equity) || Math.Abs(RolloutPositionResult.Equity(p) - equity) > 1e-5)
             {
-                throw new InvalidDataException("Invalid prediction or mover equity.");
+                throw new InvalidDataException($"Invalid {source} vector [{string.Join(",", p)}] for equity {equity:R}.");
+            }
+
+            // Opponent probabilities are complemented and averaged before conversion to float.
+            // Keep the teacher output intact and use the same hierarchy tolerance as Mars validation.
+            if (p[2] > p[1] || p[1] > p[0] || p[4] > p[3] || p[3] > 1d - p[0] + GameOutcomeConstraintValidator.DefaultTolerance)
+            {
+                var report = GameOutcomeConstraintValidator.Validate(p);
+                if (!report.IsValid)
+                {
+                    throw new InvalidDataException($"Invalid {source} hierarchy [{string.Join(",", p)}] for equity {equity:R}.");
+                }
+
+                Console.WriteLine($"{source} hierarchy within tolerance: [{string.Join(",", p)}], equity {equity:R}.");
             }
         }
     }
